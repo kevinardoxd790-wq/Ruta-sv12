@@ -85,6 +85,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.components.LocationInputSheet
 import com.example.ui.components.MapsforgeMapView
 import com.example.ui.components.SavePlaceDialog
+import com.example.ui.components.WazeBlackTopManeuverBar
 import com.example.ui.theme.AppIcons
 import com.example.util.CoordinateParser
 import com.graphhopper.util.Instruction
@@ -246,6 +247,7 @@ fun MapScreen(
                     distanceToTurnMeters = uiState.distanceToNextTurnMeters,
                     destinationLabel = uiState.destination?.label.orEmpty(),
                     isRouting = uiState.isRouting,
+                    signToIcon = ::signToIcon,
                     onOpenSteps = {
                         if (route != null) onShowStepsSheet(true)
                     },
@@ -870,109 +872,6 @@ fun MapScreen(
             onDismiss = { onShowSaveDialog(false) },
             onSave = onSavePlace
         )
-    }
-}
-
-@Composable
-private fun WazeBlackTopManeuverBar(
-    step: RouteStep?,
-    thenStep: RouteStep?,
-    distanceToTurnMeters: Double,
-    destinationLabel: String,
-    isRouting: Boolean,
-    onOpenSteps: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.Start
-    ) {
-        Surface(
-            color = Color(0xFF000000),
-            shadowElevation = 8.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpenSteps)
-                .testTag("maneuver_top_bar")
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = signToIcon(step?.sign ?: Instruction.CONTINUE_ON_STREET),
-                    contentDescription = "Siguiente giro",
-                    tint = Color.White,
-                    modifier = Modifier.size(48.dp)
-                )
-                Spacer(Modifier.width(18.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isRouting) "Calculando…" else MainViewModel.formatDistance(distanceToTurnMeters),
-                        color = Color.White,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = step?.streetName?.takeIf { it.isNotBlank() }
-                            ?: step?.instructionText
-                            ?: destinationLabel,
-                        color = Color(0xFF29B6F6),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        if (!isRouting && thenStep != null && (step?.distanceMeters ?: Double.MAX_VALUE) <= 450.0) {
-            Surface(
-                color = Color(0xFF1F2937),
-                shape = RoundedCornerShape(bottomEnd = 16.dp),
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .clickable(onClick = onOpenSteps)
-                    .testTag("maneuver_then_pill")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Luego",
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Icon(
-                        imageVector = signToIcon(thenStep.sign),
-                        contentDescription = "Maniobra posterior",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    val thenRoad = thenStep.streetName.takeIf { it.isNotBlank() }
-                    if (thenRoad != null) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = thenRoad,
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 180.dp)
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 

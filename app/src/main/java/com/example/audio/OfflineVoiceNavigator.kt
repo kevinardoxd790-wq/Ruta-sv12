@@ -6,6 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.example.map.OfflineRouteResult
@@ -21,7 +22,28 @@ private enum class VoiceThreshold {
     IMMEDIATE_35
 }
 
-class OfflineVoiceNavigator(context: Context) {
+private data class NavProgressSnapshot(
+    val route: OfflineRouteResult,
+    val activeStepIndex: Int,
+    val distanceToTurnMeters: Double,
+    val isNavigating: Boolean,
+    val isVoiceEnabled: Boolean
+)
+
+private data class PendingSpeechDispatch(
+    val text: String,
+    val utteranceId: String
+)
+
+internal interface VoiceSpeechBackend {
+    fun setOnUtteranceFinished(listener: (String) -> Unit)
+    fun speak(text: String, utteranceId: String): Boolean
+    fun isSpeaking(): Boolean
+    fun stop()
+    fun shutdown()
+}
+
+private class AndroidTtsSpeechBackend(context: Context) : VoiceSpeechBackend {
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -29,11 +51,10 @@ class OfflineVoiceNavigator(context: Context) {
     private var tts: TextToSpeech? = null
     @Volatile
     private var isReady: Boolean = false
-    private var pendingUtterance: String? = null
+    private var pendingUtterance: Pair<String, String>? = null
     private var focusRequest: AudioFocusRequest? = null
-
-    private var lastRouteRef: OfflineRouteResult? = null
-    private val announcedByTargetStep = HashMap<Int, MutableSet<VoiceThreshold>>()
+    @Volatile
+    private var onFinishedListener: ((String) -> Unit)? = null
 
     init {
         runCatching {
@@ -41,24 +62,97 @@ class OfflineVoiceNavigator(context: Context) {
                 if (status == TextToSpeech.SUCCESS) {
                     configureSpanishLocale()
                     isReady = true
-                    pendingUtterance?.let { queued ->
-                        pendingUtterance = null
-                        speakNow(queued)
+                    val queued = synchronized(this) {
+                        pendingUtterance.also { pendingUtterance = null }
+                    }
+                    if (queued != null) {
+                        val started = speakNow(queued.first, queued.second)
+                        if (!started) {
+                            onFinishedListener?.invoke(queued.second)
+                        }
+                    }
+                } else {
+                    val failed = synchronized(this) {
+                        pendingUtterance.also { pendingUtterance = null }
+                    }
+                    if (failed != null) {
+                        onFinishedListener?.invoke(failed.second)
                     }
                 }
             }.apply {
                 setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) = Unit
+
                     override fun onDone(utteranceId: String?) {
                         abandonAudioFocus()
+                        if (utteranceId != null) {
+                            onFinishedListener?.invoke(utteranceId)
+                        }
                     }
+
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        abandonAudioFocus()
+                        if (utteranceId != null) {
+                            onFinishedListener?.invoke(utteranceId)
+                        }
+                    }
+
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
                         abandonAudioFocus()
+                        if (utteranceId != null) {
+                            onFinishedListener?.invoke(utteranceId)
+                        }
+                    }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        abandonAudioFocus()
+                        if (utteranceId != null) {
+                            onFinishedListener?.invoke(utteranceId)
+                        }
                     }
                 })
             }
         }
+    }
+
+    override fun setOnUtteranceFinished(listener: (String) -> Unit) {
+        onFinishedListener = listener
+    }
+
+    override fun speak(text: String, utteranceId: String): Boolean {
+        if (!isReady) {
+            synchronized(this) {
+                pendingUtterance = text to utteranceId
+            }
+            return tts != null
+        }
+        return speakNow(text, utteranceId)
+    }
+
+    override fun isSpeaking(): Boolean {
+        val hasPending = synchronized(this) { pendingUtterance != null }
+        return hasPending || runCatching { tts?.isSpeaking == true }.getOrDefault(false)
+    }
+
+    override fun stop() {
+        synchronized(this) {
+            pendingUtterance = null
+        }
+        runCatching { tts?.stop() }
+        abandonAudioFocus()
+    }
+
+    override fun shutdown() {
+        synchronized(this) {
+            pendingUtterance = null
+        }
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+        }
+        tts = null
+        abandonAudioFocus()
     }
 
     private fun configureSpanishLocale() {
@@ -80,132 +174,20 @@ class OfflineVoiceNavigator(context: Context) {
         engine.setSpeechRate(1.02f)
     }
 
-    fun onNavigationProgress(
-        route: OfflineRouteResult?,
-        activeStepIndex: Int,
-        distanceToTurnMeters: Double,
-        isNavigating: Boolean,
-        isVoiceEnabled: Boolean
-    ) {
-        if (!isVoiceEnabled || !isNavigating || route == null || route.steps.isEmpty()) {
-            return
-        }
-
-        val isNewRoute = lastRouteRef !== route
-        if (isNewRoute) {
-            lastRouteRef = route
-            announcedByTargetStep.clear()
-        }
-
-        val clampedActive = activeStepIndex.coerceIn(0, route.steps.lastIndex)
-        val targetIndex = if (clampedActive < route.steps.lastIndex) clampedActive + 1 else clampedActive
-        val targetStep = route.steps[targetIndex]
-        val currentStep = route.steps[clampedActive]
-
-        val spokenSet = announcedByTargetStep.getOrPut(targetIndex) { mutableSetOf() }
-
-        // 1. Immediate turn / arrival cue (<= 40 m)
-        if (distanceToTurnMeters <= 40.0 && spokenSet.add(VoiceThreshold.IMMEDIATE_35)) {
-            val phrase = if (targetStep.sign == Instruction.FINISH) {
-                "Has llegado a tu destino."
-            } else {
-                buildManeuverPhrase(targetStep, now = true)
-            }
-            speak(phrase)
-            return
-        }
-
-        // 2. Near cue (75 m .. 150 m)
-        if (distanceToTurnMeters in 75.0..150.0 && spokenSet.add(VoiceThreshold.NEAR_120)) {
-            val rounded = roundMetersForSpeech(distanceToTurnMeters)
-            val phrase = if (targetStep.sign == Instruction.FINISH) {
-                "En $rounded, llegarás a tu destino."
-            } else {
-                "En $rounded, ${buildManeuverPhrase(targetStep, now = false)}"
-            }
-            speak(phrase)
-            return
-        }
-
-        // 3. Far cue (260 m .. 430 m)
-        if (distanceToTurnMeters in 260.0..430.0 && spokenSet.add(VoiceThreshold.FAR_350)) {
-            val rounded = roundMetersForSpeech(distanceToTurnMeters)
-            val phrase = if (targetStep.sign == Instruction.FINISH) {
-                "En $rounded, llegarás a tu destino."
-            } else {
-                "En $rounded, ${buildManeuverPhrase(targetStep, now = false)}"
-            }
-            speak(phrase)
-            return
-        }
-
-        // 4. Segment start / route start cue when there is > 180m ahead
-        if (distanceToTurnMeters > 180.0 && spokenSet.add(VoiceThreshold.START_SEGMENT)) {
-            val rounded = roundMetersForSpeech(distanceToTurnMeters)
-            val street = currentStep.streetName.takeIf { it.isNotBlank() }
-            val phrase = if (isNewRoute) {
-                val firstAction = if (street != null) {
-                    "Continúa por $street durante $rounded"
-                } else {
-                    "Continúa recto durante $rounded"
-                }
-                if (targetStep.sign == Instruction.FINISH) {
-                    "$firstAction hacia tu destino."
-                } else {
-                    "$firstAction, luego ${buildManeuverPhrase(targetStep, now = false)}"
-                }
-            } else {
-                if (street != null) {
-                    "Continúa recto por $street durante $rounded."
-                } else {
-                    "Continúa recto durante $rounded."
-                }
-            }
-            speak(phrase)
-        }
-    }
-
-    fun resetRouteState() {
-        lastRouteRef = null
-        announcedByTargetStep.clear()
-        pendingUtterance = null
-        runCatching { tts?.stop() }
-        abandonAudioFocus()
-    }
-
-    fun setVoiceEnabled(enabled: Boolean) {
-        if (!enabled) {
-            pendingUtterance = null
-            runCatching { tts?.stop() }
-            abandonAudioFocus()
-        }
-    }
-
-    fun shutdown() {
-        pendingUtterance = null
-        runCatching {
-            tts?.stop()
-            tts?.shutdown()
-        }
-        tts = null
-        abandonAudioFocus()
-    }
-
-    private fun speak(text: String) {
-        if (!isReady) {
-            pendingUtterance = text
-            return
-        }
-        speakNow(text)
-    }
-
-    private fun speakNow(text: String) {
-        val engine = tts ?: return
+    private fun speakNow(text: String, utteranceId: String): Boolean {
+        val engine = tts ?: return false
         requestAudioFocus()
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
         }
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, "rutasv_${System.nanoTime()}")
+        val res = runCatching {
+            engine.speak(text, TextToSpeech.QUEUE_ADD, params, utteranceId)
+        }.getOrDefault(TextToSpeech.ERROR)
+        if (res != TextToSpeech.SUCCESS) {
+            abandonAudioFocus()
+            return false
+        }
+        return true
     }
 
     private fun requestAudioFocus() {
@@ -243,6 +225,255 @@ class OfflineVoiceNavigator(context: Context) {
             }
         }
     }
+}
+
+class OfflineVoiceNavigator internal constructor(
+    private val speechBackend: VoiceSpeechBackend,
+    private val elapsedMsProvider: () -> Long = { SystemClock.elapsedRealtime() }
+) {
+    constructor(context: Context) : this(
+        speechBackend = AndroidTtsSpeechBackend(context.applicationContext)
+    )
+
+    private val lock = Any()
+    private var lastRouteRef: OfflineRouteResult? = null
+    private val announcedByTargetStep = HashMap<Int, MutableSet<VoiceThreshold>>()
+    private var pendingNewRouteAnnouncement: Boolean = false
+    private var latestSnapshot: NavProgressSnapshot? = null
+
+    private var activeUtteranceId: String? = null
+    private var activeUtteranceStartedAtMs: Long = 0L
+    private var utteranceSequence: Long = 0L
+
+    init {
+        speechBackend.setOnUtteranceFinished { completedId ->
+            handleUtteranceFinished(completedId)
+        }
+    }
+
+    fun onNavigationProgress(
+        route: OfflineRouteResult?,
+        activeStepIndex: Int,
+        distanceToTurnMeters: Double,
+        isNavigating: Boolean,
+        isVoiceEnabled: Boolean
+    ) {
+        val dispatch: PendingSpeechDispatch? = synchronized(lock) {
+            if (!isVoiceEnabled || !isNavigating || route == null || route.steps.isEmpty()) {
+                latestSnapshot = null
+                return@synchronized null
+            }
+
+            latestSnapshot = NavProgressSnapshot(
+                route = route,
+                activeStepIndex = activeStepIndex,
+                distanceToTurnMeters = distanceToTurnMeters,
+                isNavigating = isNavigating,
+                isVoiceEnabled = isVoiceEnabled
+            )
+
+            if (lastRouteRef !== route) {
+                lastRouteRef = route
+                announcedByTargetStep.clear()
+                pendingNewRouteAnnouncement = true
+            }
+
+            // Never interrupt an active spoken phrase; wait until it finishes cleanly.
+            if (isSpeechActiveLocked()) {
+                return@synchronized null
+            }
+
+            evaluateAndReserveSpeechLocked()
+        }
+
+        if (dispatch != null) {
+            dispatchSpeech(dispatch)
+        }
+    }
+
+    fun resetRouteState() {
+        synchronized(lock) {
+            lastRouteRef = null
+            announcedByTargetStep.clear()
+            pendingNewRouteAnnouncement = false
+            latestSnapshot = null
+            activeUtteranceId = null
+            activeUtteranceStartedAtMs = 0L
+        }
+        speechBackend.stop()
+    }
+
+    fun setVoiceEnabled(enabled: Boolean) {
+        if (!enabled) {
+            synchronized(lock) {
+                latestSnapshot = latestSnapshot?.copy(isVoiceEnabled = false)
+                activeUtteranceId = null
+                activeUtteranceStartedAtMs = 0L
+            }
+            speechBackend.stop()
+        }
+    }
+
+    fun shutdown() {
+        synchronized(lock) {
+            lastRouteRef = null
+            announcedByTargetStep.clear()
+            pendingNewRouteAnnouncement = false
+            latestSnapshot = null
+            activeUtteranceId = null
+            activeUtteranceStartedAtMs = 0L
+        }
+        speechBackend.shutdown()
+    }
+
+    private fun handleUtteranceFinished(completedId: String) {
+        val nextDispatch: PendingSpeechDispatch? = synchronized(lock) {
+            if (activeUtteranceId != completedId) {
+                return@synchronized null
+            }
+            activeUtteranceId = null
+            activeUtteranceStartedAtMs = 0L
+            // Re-evaluate live route progress: if the next point already passed, skip it;
+            // if it has not been passed yet, speak it right away.
+            evaluateAndReserveSpeechLocked()
+        }
+
+        if (nextDispatch != null) {
+            dispatchSpeech(nextDispatch)
+        }
+    }
+
+    private fun isSpeechActiveLocked(): Boolean {
+        val activeId = activeUtteranceId ?: return false
+        if (activeId.isEmpty()) return false
+        val elapsed = elapsedMsProvider() - activeUtteranceStartedAtMs
+        if (elapsed > STALE_SPEECH_GRACE_MS && !speechBackend.isSpeaking()) {
+            activeUtteranceId = null
+            activeUtteranceStartedAtMs = 0L
+            return false
+        }
+        return true
+    }
+
+    private fun evaluateAndReserveSpeechLocked(): PendingSpeechDispatch? {
+        val snap = latestSnapshot ?: return null
+        if (!snap.isVoiceEnabled || !snap.isNavigating || snap.route.steps.isEmpty()) {
+            return null
+        }
+
+        val route = snap.route
+        val clampedActive = snap.activeStepIndex.coerceIn(0, route.steps.lastIndex)
+        val targetIndex = if (clampedActive < route.steps.lastIndex) clampedActive + 1 else clampedActive
+        val targetStep = route.steps[targetIndex]
+        val currentStep = route.steps[clampedActive]
+        val distance = snap.distanceToTurnMeters
+
+        val spokenSet = announcedByTargetStep.getOrPut(targetIndex) { mutableSetOf() }
+
+        // 1. Immediate turn / arrival cue (<= 45 m)
+        if (distance <= IMMEDIATE_CUE_MAX_METERS && spokenSet.add(VoiceThreshold.IMMEDIATE_35)) {
+            spokenSet.add(VoiceThreshold.START_SEGMENT)
+            spokenSet.add(VoiceThreshold.FAR_350)
+            spokenSet.add(VoiceThreshold.NEAR_120)
+            pendingNewRouteAnnouncement = false
+            val phrase = if (targetStep.sign == Instruction.FINISH) {
+                "Has llegado a tu destino."
+            } else {
+                buildManeuverPhrase(targetStep, now = true)
+            }
+            return reserveUtteranceLocked(phrase)
+        }
+
+        // 2. Near cue (75 m .. 160 m)
+        if (distance in NEAR_CUE_MIN_METERS..NEAR_CUE_MAX_METERS &&
+            spokenSet.add(VoiceThreshold.NEAR_120)
+        ) {
+            spokenSet.add(VoiceThreshold.START_SEGMENT)
+            spokenSet.add(VoiceThreshold.FAR_350)
+            pendingNewRouteAnnouncement = false
+            val rounded = roundMetersForSpeech(distance)
+            val phrase = if (targetStep.sign == Instruction.FINISH) {
+                "En $rounded, llegarás a tu destino."
+            } else {
+                "En $rounded, ${buildManeuverPhrase(targetStep, now = false)}"
+            }
+            return reserveUtteranceLocked(phrase)
+        }
+
+        // 3. Far cue (260 m .. 430 m)
+        if (distance in FAR_CUE_MIN_METERS..FAR_CUE_MAX_METERS &&
+            spokenSet.add(VoiceThreshold.FAR_350)
+        ) {
+            spokenSet.add(VoiceThreshold.START_SEGMENT)
+            val wasNewRoute = pendingNewRouteAnnouncement
+            pendingNewRouteAnnouncement = false
+            val rounded = roundMetersForSpeech(distance)
+            val phrase = if (wasNewRoute) {
+                buildNewRoutePhrase(currentStep, targetStep, rounded)
+            } else if (targetStep.sign == Instruction.FINISH) {
+                "En $rounded, llegarás a tu destino."
+            } else {
+                "En $rounded, ${buildManeuverPhrase(targetStep, now = false)}"
+            }
+            return reserveUtteranceLocked(phrase)
+        }
+
+        // 4. Segment start / route start cue when > 180 m ahead
+        if (distance > START_CUE_MIN_METERS && spokenSet.add(VoiceThreshold.START_SEGMENT)) {
+            val wasNewRoute = pendingNewRouteAnnouncement
+            pendingNewRouteAnnouncement = false
+            val rounded = roundMetersForSpeech(distance)
+            val street = currentStep.streetName.takeIf { it.isNotBlank() }
+            val phrase = if (wasNewRoute) {
+                buildNewRoutePhrase(currentStep, targetStep, rounded)
+            } else if (street != null) {
+                "Continúa recto por $street durante $rounded."
+            } else {
+                "Continúa recto durante $rounded."
+            }
+            return reserveUtteranceLocked(phrase)
+        }
+
+        return null
+    }
+
+    private fun reserveUtteranceLocked(text: String): PendingSpeechDispatch {
+        utteranceSequence += 1L
+        val utteranceId = "rutasv_$utteranceSequence"
+        activeUtteranceId = utteranceId
+        activeUtteranceStartedAtMs = elapsedMsProvider()
+        return PendingSpeechDispatch(text = text, utteranceId = utteranceId)
+    }
+
+    private fun dispatchSpeech(dispatch: PendingSpeechDispatch) {
+        val started = speechBackend.speak(dispatch.text, dispatch.utteranceId)
+        if (!started) {
+            synchronized(lock) {
+                if (activeUtteranceId == dispatch.utteranceId) {
+                    activeUtteranceId = null
+                    activeUtteranceStartedAtMs = 0L
+                }
+            }
+        }
+    }
+
+    private fun buildNewRoutePhrase(
+        currentStep: RouteStep,
+        targetStep: RouteStep,
+        rounded: String
+    ): String {
+        val street = currentStep.streetName.takeIf { it.isNotBlank() }
+        val firstAction = if (street != null) {
+            "Continúa por $street durante $rounded"
+        } else {
+            "Continúa recto durante $rounded"
+        }
+        return if (targetStep.sign == Instruction.FINISH) {
+            "$firstAction hacia tu destino."
+        } else {
+            "$firstAction, luego ${buildManeuverPhrase(targetStep, now = false)}"
+        }
+    }
 
     private fun buildManeuverPhrase(step: RouteStep, now: Boolean): String {
         val street = step.streetName.takeIf { it.isNotBlank() }
@@ -272,6 +503,14 @@ class OfflineVoiceNavigator(context: Context) {
     }
 
     companion object {
+        private const val STALE_SPEECH_GRACE_MS = 2_000L
+        private const val IMMEDIATE_CUE_MAX_METERS = 45.0
+        private const val NEAR_CUE_MIN_METERS = 75.0
+        private const val NEAR_CUE_MAX_METERS = 160.0
+        private const val FAR_CUE_MIN_METERS = 260.0
+        private const val FAR_CUE_MAX_METERS = 430.0
+        private const val START_CUE_MIN_METERS = 180.0
+
         fun roundMetersForSpeech(meters: Double): String {
             return when {
                 meters < 60.0 -> "${((meters / 10.0).roundToInt() * 10).coerceAtLeast(10)} metros"
