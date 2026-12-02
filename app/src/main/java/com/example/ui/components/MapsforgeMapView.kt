@@ -4,14 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.BitmapDrawable
 import android.os.SystemClock
 import android.view.MotionEvent
-import android.view.View
 import android.view.ViewConfiguration
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -48,26 +45,29 @@ import com.example.ui.SelectedPoint
 import com.example.util.RouteGeometry
 import kotlinx.coroutines.isActive
 import org.mapsforge.core.graphics.Style
+import org.mapsforge.core.model.BoundingBox
 import org.mapsforge.core.model.LatLong
 import org.mapsforge.core.model.Point
 import org.mapsforge.core.model.Rotation
 import org.mapsforge.core.util.MercatorProjection
 import org.mapsforge.core.util.Parameters
 import org.mapsforge.map.android.graphics.AndroidGraphicFactory
+import org.mapsforge.map.android.rendertheme.AssetsRenderTheme
 import org.mapsforge.map.android.util.AndroidUtil
 import org.mapsforge.map.android.view.MapView
+import org.mapsforge.map.layer.Layer
 import org.mapsforge.map.layer.cache.TileCache
 import org.mapsforge.map.layer.overlay.Circle
 import org.mapsforge.map.layer.overlay.Marker
 import org.mapsforge.map.layer.overlay.Polyline
 import org.mapsforge.map.layer.renderer.TileRendererLayer
 import org.mapsforge.map.reader.MapFile
-import org.mapsforge.map.rendertheme.internal.MapsforgeThemes
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.sin
 
 @SuppressLint("ClickableViewAccessibility", "UnusedBoxWithConstraintsScope")
@@ -82,6 +82,7 @@ fun MapsforgeMapView(
     manualOrigin: SelectedPoint?,
     destination: SelectedPoint?,
     routeResult: OfflineRouteResult?,
+    activeStepIndex: Int = 0,
     savedPlaces: List<SavedPlaceEntity>,
     focusTarget: MapFocusTarget?,
     zoomCommandNonce: Int,
@@ -129,6 +130,13 @@ fun MapsforgeMapView(
         label = "map_scale_y"
     )
 
+    val lightRenderTheme = remember(context) {
+        AssetsRenderTheme(context.assets, "", "themes/waze_light_theme.xml")
+    }
+    val nightRenderTheme = remember(context) {
+        AssetsRenderTheme(context.assets, "", "themes/waze_night_theme.xml")
+    }
+
     val markerBitmaps = remember(context) {
         MarkerBitmaps(
             destination = createPinBitmap(context, 0xFFEF4444.toInt(), 0xFFFFFFFF.toInt()),
@@ -159,31 +167,20 @@ fun MapsforgeMapView(
         }
     }
 
-    // Night driving filter and route stroke palette
-    LaunchedEffect(isNightMode, mapViewRef, overlayHolderRef) {
+    // Native minimalist Waze light/night render theme switching and route stroke palette
+    LaunchedEffect(isNightMode, mapViewRef, tileRendererRef, tileCacheRef, overlayHolderRef) {
         val mv = mapViewRef ?: return@LaunchedEffect
+        val tileRenderer = tileRendererRef
         val holder = overlayHolderRef
-        if (isNightMode) {
-            val nightMatrix = ColorMatrix(
-                floatArrayOf(
-                    -1f, 0f, 0f, 0f, 232f,
-                    0f, -1f, 0f, 0f, 238f,
-                    0f, 0f, -1f, 0f, 250f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-            val paint = Paint().apply {
-                colorFilter = ColorMatrixColorFilter(nightMatrix)
-            }
-            mv.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
-        } else {
-            mv.setLayerType(View.LAYER_TYPE_NONE, null)
+        if (tileRenderer != null) {
+            tileRenderer.setXmlRenderTheme(if (isNightMode) nightRenderTheme else lightRenderTheme)
+            tileCacheRef?.purge()
         }
         if (holder != null) {
-            holder.outlinePaint.color = if (isNightMode) 0xFF0F172A.toInt() else 0xFF2E1065.toInt()
+            holder.outlinePaint.color = if (isNightMode) 0xFF0C4A6E.toInt() else 0xFF3B0764.toInt()
             holder.routePaint.color = if (isNightMode) 0xFF38BDF8.toInt() else 0xFF7C2AE8.toInt()
-            mv.layerManager.redrawLayers()
         }
+        mv.layerManager.redrawLayers()
     }
 
     // Explicit center/zoom requests (destination selected, recenter, start navigation)
@@ -230,8 +227,8 @@ fun MapsforgeMapView(
         mv.layerManager.redrawLayers()
     }
 
-    // Update static pins (origin, destination) and off-road dashed tail only when they change
-    LaunchedEffect(mapViewRef, overlayHolderRef, manualOrigin, destination, routeResult) {
+    // Update static pins (origin, destination), off-road dashed tail, and turn arrows when route or active step changes
+    LaunchedEffect(mapViewRef, overlayHolderRef, manualOrigin, destination, routeResult, activeStepIndex) {
         val mv = mapViewRef ?: return@LaunchedEffect
         val holder = overlayHolderRef ?: return@LaunchedEffect
 
@@ -266,12 +263,26 @@ fun MapsforgeMapView(
                 holder.routePolyline.setPoints(routeResult.routePoints)
                 holder.outlinePolyline.isVisible = true
                 holder.routePolyline.isVisible = true
+                holder.turnArrowsLayer.update(
+                    route = routeResult,
+                    cumulativeDistances = cumulativeDistances,
+                    activeStepIndex = activeStepIndex,
+                    trimDistanceMeters = 0.0
+                )
+            } else {
+                holder.turnArrowsLayer.update(
+                    route = routeResult,
+                    cumulativeDistances = cumulativeDistances,
+                    activeStepIndex = activeStepIndex,
+                    trimDistanceMeters = animState.currentProgressMeters
+                )
             }
         } else {
             holder.outlinePolyline.setPoints(emptyList())
             holder.routePolyline.setPoints(emptyList())
             holder.outlinePolyline.isVisible = false
             holder.routePolyline.isVisible = false
+            holder.turnArrowsLayer.update(null, DoubleArray(0), 0, 0.0)
         }
 
         animState.forceRenderDirty = true
@@ -361,6 +372,7 @@ fun MapsforgeMapView(
     // Dedicated 60 fps Choreographer frame loop for fluid vehicle motion, smooth camera/rotation, and Waze tip trimming
     val latestCursor by rememberUpdatedState(cursorPosition)
     val latestRoute by rememberUpdatedState(routeResult)
+    val latestActiveStepIndex by rememberUpdatedState(activeStepIndex)
     val latestCumulative by rememberUpdatedState(cumulativeDistances)
     val latestFollowing by rememberUpdatedState(isFollowingGps)
     val latestNavigating by rememberUpdatedState(isNavigating)
@@ -505,11 +517,25 @@ fun MapsforgeMapView(
                             holder.outlinePolyline.isVisible = false
                             holder.routePolyline.isVisible = false
                         }
+                        holder.turnArrowsLayer.update(
+                            route = route,
+                            cumulativeDistances = cumDist,
+                            activeStepIndex = latestActiveStepIndex,
+                            trimDistanceMeters = trimDistance
+                        )
                     } else if (route != null && route.routePoints.size >= 2) {
                         holder.outlinePolyline.setPoints(route.routePoints)
                         holder.routePolyline.setPoints(route.routePoints)
                         holder.outlinePolyline.isVisible = true
                         holder.routePolyline.isVisible = true
+                        holder.turnArrowsLayer.update(
+                            route = route,
+                            cumulativeDistances = cumDist,
+                            activeStepIndex = latestActiveStepIndex,
+                            trimDistanceMeters = 0.0
+                        )
+                    } else {
+                        holder.turnArrowsLayer.update(null, DoubleArray(0), 0, 0.0)
                     }
 
                     if (latestFollowing) {
@@ -532,7 +558,7 @@ fun MapsforgeMapView(
 
     BoxWithConstraints(
         modifier = modifier
-            .background(if (isNightMode) Color(0xFF0F172A) else Color(0xFFF3F5F7))
+            .background(if (isNightMode) Color(0xFF0B1220) else Color(0xFFFFFFFF))
             .clipToBounds()
     ) {
         val viewportHeightPx = with(density) { maxHeight.toPx() }
@@ -619,7 +645,7 @@ fun MapsforgeMapView(
                         return false
                     }
                 }.apply {
-                    setXmlRenderTheme(MapsforgeThemes.OSMARENDER)
+                    setXmlRenderTheme(if (isNightMode) nightRenderTheme else lightRenderTheme)
                 }
 
                 var lastCenterReportMs = 0L
@@ -636,13 +662,13 @@ fun MapsforgeMapView(
 
                 // Persistent reusable overlay layers in fixed Z-order
                 val outlinePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
-                    color = if (isNightMode) 0xFF0F172A.toInt() else 0xFF2E1065.toInt()
-                    strokeWidth = 22f
+                    color = if (isNightMode) 0xFF0C4A6E.toInt() else 0xFF3B0764.toInt()
+                    strokeWidth = (11.5f * density.density).coerceAtLeast(22f)
                     setStyle(Style.STROKE)
                 }
                 val routePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
                     color = if (isNightMode) 0xFF38BDF8.toInt() else 0xFF7C2AE8.toInt()
-                    strokeWidth = 14f
+                    strokeWidth = (8.0f * density.density).coerceAtLeast(14f)
                     setStyle(Style.STROKE)
                 }
                 val tailPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
@@ -703,11 +729,16 @@ fun MapsforgeMapView(
                     isVisible = false
                 }
 
+                val turnArrowsLayer = RouteTurnArrowsLayer(density = density.density).apply {
+                    isVisible = false
+                }
+
                 val holder = MapOverlayHolder(
                     outlinePaint = outlinePaint,
                     routePaint = routePaint,
                     outlinePolyline = outlinePolyline,
                     routePolyline = routePolyline,
+                    turnArrowsLayer = turnArrowsLayer,
                     offRoadTailPolyline = offRoadTailPolyline,
                     accuracyCircle = accuracyCircle,
                     vehicleMarker = vehicleMarker,
@@ -719,6 +750,7 @@ fun MapsforgeMapView(
                 layers.add(tileRenderer)
                 layers.add(outlinePolyline)
                 layers.add(routePolyline)
+                layers.add(turnArrowsLayer)
                 layers.add(offRoadTailPolyline)
                 layers.add(accuracyCircle)
                 layers.add(vehicleMarker)
@@ -767,6 +799,7 @@ private class MapOverlayHolder(
     val routePaint: org.mapsforge.core.graphics.Paint,
     val outlinePolyline: Polyline,
     val routePolyline: Polyline,
+    val turnArrowsLayer: RouteTurnArrowsLayer,
     val offRoadTailPolyline: Polyline,
     val accuracyCircle: Circle,
     val vehicleMarker: Marker,
@@ -774,6 +807,318 @@ private class MapOverlayHolder(
     val destinationMarker: Marker,
     val savedPlaceMarkers: MutableList<Marker> = mutableListOf()
 )
+
+private data class RouteArrowsSnapshot(
+    val route: OfflineRouteResult? = null,
+    val cumulativeDistances: DoubleArray = DoubleArray(0),
+    val activeStepIndex: Int = 0,
+    val trimDistanceMeters: Double = 0.0
+)
+
+private class RouteTurnArrowsLayer(private val density: Float) : Layer() {
+
+    private val lock = Any()
+    @Volatile
+    private var snapshot = RouteArrowsSnapshot()
+
+    private val turnOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x991E1B4B.toInt()
+        strokeWidth = 4.6f * density
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val turnWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        strokeWidth = 2.8f * density
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val arrowHeadOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x991E1B4B.toInt()
+        strokeWidth = 2.0f * density
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val arrowHeadFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.FILL
+    }
+
+    private val chevronOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x801E1B4B.toInt()
+        strokeWidth = 3.8f * density
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val chevronWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xF2FFFFFF.toInt()
+        strokeWidth = 2.2f * density
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    private val tempPath = Path()
+    private val headPath = Path()
+
+    fun update(
+        route: OfflineRouteResult?,
+        cumulativeDistances: DoubleArray,
+        activeStepIndex: Int,
+        trimDistanceMeters: Double
+    ) {
+        synchronized(lock) {
+            snapshot = RouteArrowsSnapshot(
+                route = route,
+                cumulativeDistances = cumulativeDistances,
+                activeStepIndex = activeStepIndex,
+                trimDistanceMeters = trimDistanceMeters
+            )
+            isVisible = route != null && route.routePoints.size >= 2
+        }
+    }
+
+    override fun draw(
+        boundingBox: BoundingBox,
+        zoomLevel: Byte,
+        canvas: org.mapsforge.core.graphics.Canvas,
+        topLeftPoint: Point,
+        rotation: Rotation
+    ) {
+        val snap: RouteArrowsSnapshot
+        synchronized(lock) {
+            snap = snapshot
+        }
+        val route = snap.route ?: return
+        val pts = route.routePoints
+        val cumDist = snap.cumulativeDistances
+        if (pts.size < 2 || cumDist.size != pts.size) return
+
+        val ac = AndroidGraphicFactory.getCanvas(canvas)
+        val mapSize = MercatorProjection.getMapSize(zoomLevel, displayModel.tileSize)
+        val margin = 90f * density
+        val minX = -margin
+        val minY = -margin
+        val maxX = ac.width + margin
+        val maxY = ac.height + margin
+
+        val pxArr = FloatArray(pts.size)
+        val pyArr = FloatArray(pts.size)
+        for (i in pts.indices) {
+            pxArr[i] = (MercatorProjection.longitudeToPixelX(pts[i].longitude, mapSize) - topLeftPoint.x).toFloat()
+            pyArr[i] = (MercatorProjection.latitudeToPixelY(pts[i].latitude, mapSize) - topLeftPoint.y).toFloat()
+        }
+
+        val drawnTurnCoords = ArrayList<Pair<Float, Float>>(route.steps.size)
+
+        synchronized(lock) {
+            // 1. Draw crisp white bent turn arrows on upcoming turn junctions
+            val steps = route.steps
+            val startStep = (snap.activeStepIndex + 1).coerceAtLeast(1)
+            for (sIdx in startStep until steps.size) {
+                val step = steps[sIdx]
+                if (step.sign == com.graphhopper.util.Instruction.FINISH ||
+                    step.sign == com.graphhopper.util.Instruction.CONTINUE_ON_STREET
+                ) {
+                    continue
+                }
+                val sx = (MercatorProjection.longitudeToPixelX(step.lon, mapSize) - topLeftPoint.x).toFloat()
+                val sy = (MercatorProjection.latitudeToPixelY(step.lat, mapSize) - topLeftPoint.y).toFloat()
+                if (sx < minX || sx > maxX || sy < minY || sy > maxY) continue
+
+                val turnIdx = findNearestRouteIndex(
+                    pts = pts,
+                    cumDist = cumDist,
+                    lat = step.lat,
+                    lon = step.lon,
+                    minDistMeters = (snap.trimDistanceMeters - 8.0).coerceAtLeast(0.0)
+                )
+                if (turnIdx < 0 || turnIdx >= pts.lastIndex) continue
+                if (cumDist[turnIdx] < snap.trimDistanceMeters - 2.0) continue
+
+                val legPx = 15f * density
+                val inPts = collectWalkPoints(pxArr, pyArr, turnIdx, -1, legPx)
+                val outPts = collectWalkPoints(pxArr, pyArr, turnIdx, +1, legPx)
+                if (inPts.isEmpty() && outPts.isEmpty()) continue
+
+                tempPath.reset()
+                var started = false
+                for (k in inPts.indices.reversed()) {
+                    val p = inPts[k]
+                    if (!started) {
+                        tempPath.moveTo(p.first, p.second)
+                        started = true
+                    } else {
+                        tempPath.lineTo(p.first, p.second)
+                    }
+                }
+                val tx = pxArr[turnIdx]
+                val ty = pyArr[turnIdx]
+                if (!started) {
+                    tempPath.moveTo(tx, ty)
+                } else {
+                    tempPath.lineTo(tx, ty)
+                }
+                for (p in outPts) {
+                    tempPath.lineTo(p.first, p.second)
+                }
+
+                ac.drawPath(tempPath, turnOutlinePaint)
+                ac.drawPath(tempPath, turnWhitePaint)
+
+                // Arrowhead at the outgoing tip
+                val tip = outPts.lastOrNull() ?: (tx to ty)
+                val prev = if (outPts.size >= 2) outPts[outPts.size - 2] else (tx to ty)
+                val dx = tip.first - prev.first
+                val dy = tip.second - prev.second
+                val len = hypot(dx, dy)
+                if (len > 1f) {
+                    val angleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                    val headSize = 5.4f * density
+                    headPath.reset()
+                    headPath.moveTo(headSize * 1.15f, 0f)
+                    headPath.lineTo(-headSize * 0.75f, -headSize * 0.8f)
+                    headPath.lineTo(-headSize * 0.45f, 0f)
+                    headPath.lineTo(-headSize * 0.75f, headSize * 0.8f)
+                    headPath.close()
+
+                    ac.save()
+                    ac.translate(tip.first, tip.second)
+                    ac.rotate(angleDeg)
+                    ac.drawPath(headPath, arrowHeadOutlinePaint)
+                    ac.drawPath(headPath, arrowHeadFillPaint)
+                    ac.restore()
+                }
+                drawnTurnCoords.add(tx to ty)
+            }
+
+            // 2. Draw crisp white forward chevrons along remaining straight stretches
+            val startIdx = findStartIndexAfterDistance(cumDist, snap.trimDistanceMeters)
+            val firstOffsetPx = 46f * density
+            val spacingPx = 92f * density
+            val turnClearanceSq = (30f * density) * (30f * density)
+            var nextTargetPx = firstOffsetPx
+            var accPx = 0f
+            var drawnChevrons = 0
+
+            for (i in startIdx until pts.lastIndex) {
+                if (drawnChevrons >= 24) break
+                val x1 = pxArr[i]
+                val y1 = pyArr[i]
+                val x2 = pxArr[i + 1]
+                val y2 = pyArr[i + 1]
+                val segDx = x2 - x1
+                val segDy = y2 - y1
+                val segLen = hypot(segDx, segDy)
+                if (segLen < 1f) continue
+
+                while (accPx + segLen >= nextTargetPx && drawnChevrons < 24) {
+                    val along = nextTargetPx - accPx
+                    val t = (along / segLen).coerceIn(0f, 1f)
+                    val cx = x1 + segDx * t
+                    val cy = y1 + segDy * t
+
+                    if (cx in minX..maxX && cy in minY..maxY) {
+                        var nearTurn = false
+                        for (tc in drawnTurnCoords) {
+                            val ddx = cx - tc.first
+                            val ddy = cy - tc.second
+                            if (ddx * ddx + ddy * ddy < turnClearanceSq) {
+                                nearTurn = true
+                                break
+                            }
+                        }
+                        if (!nearTurn) {
+                            val angleDeg = Math.toDegrees(atan2(segDy.toDouble(), segDx.toDouble())).toFloat()
+                            val cs = 4.8f * density
+                            tempPath.reset()
+                            tempPath.moveTo(-cs * 0.7f, -cs * 0.9f)
+                            tempPath.lineTo(cs * 0.65f, 0f)
+                            tempPath.lineTo(-cs * 0.7f, cs * 0.9f)
+
+                            ac.save()
+                            ac.translate(cx, cy)
+                            ac.rotate(angleDeg)
+                            ac.drawPath(tempPath, chevronOutlinePaint)
+                            ac.drawPath(tempPath, chevronWhitePaint)
+                            ac.restore()
+                            drawnChevrons++
+                        }
+                    }
+                    nextTargetPx += spacingPx
+                }
+                accPx += segLen
+            }
+        }
+    }
+
+    private fun findNearestRouteIndex(
+        pts: List<LatLong>,
+        cumDist: DoubleArray,
+        lat: Double,
+        lon: Double,
+        minDistMeters: Double
+    ): Int {
+        var bestIdx = -1
+        var bestDist = Double.MAX_VALUE
+        for (i in pts.indices) {
+            if (cumDist[i] < minDistMeters) continue
+            val d = OfflineLocationTracker.haversineMeters(lat, lon, pts[i].latitude, pts[i].longitude)
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = i
+            }
+        }
+        return if (bestDist <= 45.0) bestIdx else -1
+    }
+
+    private fun findStartIndexAfterDistance(cumDist: DoubleArray, distMeters: Double): Int {
+        for (i in 0 until cumDist.size - 1) {
+            if (cumDist[i + 1] >= distMeters) return i
+        }
+        return (cumDist.size - 2).coerceAtLeast(0)
+    }
+
+    private fun collectWalkPoints(
+        pxArr: FloatArray,
+        pyArr: FloatArray,
+        startIdx: Int,
+        dir: Int,
+        maxPx: Float
+    ): List<Pair<Float, Float>> {
+        val result = ArrayList<Pair<Float, Float>>(6)
+        var acc = 0f
+        var prevX = pxArr[startIdx]
+        var prevY = pyArr[startIdx]
+        var idx = startIdx + dir
+        while (idx in pxArr.indices && acc < maxPx) {
+            val nx = pxArr[idx]
+            val ny = pyArr[idx]
+            val seg = hypot(nx - prevX, ny - prevY)
+            if (seg > 0.5f) {
+                if (acc + seg >= maxPx) {
+                    val t = ((maxPx - acc) / seg).coerceIn(0f, 1f)
+                    result.add((prevX + (nx - prevX) * t) to (prevY + (ny - prevY) * t))
+                    break
+                } else {
+                    result.add(nx to ny)
+                    acc += seg
+                }
+            }
+            prevX = nx
+            prevY = ny
+            idx += dir
+        }
+        return result
+    }
+}
 
 private class RotationGestureDetector(private val onRotation: (Float) -> Unit) {
     private var pointerId1 = -1

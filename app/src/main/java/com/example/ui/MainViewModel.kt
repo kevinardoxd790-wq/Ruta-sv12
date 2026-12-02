@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.OfflineVoiceNavigator
 import com.example.data.ElSalvadorPlaces
 import com.example.data.local.AppDatabase
 import com.example.data.local.OfflinePlaceMatch
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -69,6 +71,7 @@ data class MainUiState(
     val remainingTimeMillis: Long = 0L,
     val currentRoadName: String? = null,
     val isNightMode: Boolean = false,
+    val isVoiceEnabled: Boolean = true,
     val isCrosshairMode: Boolean = false,
     val showStepsSheet: Boolean = false,
     val showSearchSheet: Boolean = false,
@@ -93,6 +96,7 @@ data class MapFocusTarget(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val mapDataManager = OfflineMapDataManager(application)
+    private val voiceNavigator = OfflineVoiceNavigator(application)
     private val db = AppDatabase.getInstance(application)
     private val repository = SavedPlaceRepository(db.savedPlaceDao())
     private val offlinePlaceRepository = OfflinePlaceRepository(db.offlinePlaceDao())
@@ -186,7 +190,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 var rerouteDest: SelectedPoint? = null
                 var rerouteProfile = RouteProfile.CAR
 
-                _uiState.update { state ->
+                val updatedState = _uiState.updateAndGet { state ->
                     val route = state.routeResult
                     val prevCursor = state.cursorPosition
                     val snap = if (route != null) {
@@ -249,6 +253,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     updatedNav
                 }
 
+                voiceNavigator.onNavigationProgress(
+                    route = updatedState.routeResult,
+                    activeStepIndex = updatedState.activeStepIndex,
+                    distanceToTurnMeters = updatedState.distanceToNextTurnMeters,
+                    isNavigating = updatedState.isNavigating,
+                    isVoiceEnabled = updatedState.isVoiceEnabled
+                )
+
                 if (shouldSilentReroute && rerouteDest != null) {
                     triggerSilentAutoReroute(pos, rerouteDest!!, rerouteProfile)
                 }
@@ -288,11 +300,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 result.onSuccess { newRoute ->
                     // Silently swap route without any dialog, toast, or alert to the driver
-                    _uiState.update { state ->
+                    val latest = _uiState.updateAndGet { state ->
                         if (state.destination?.latitude != dest.latitude ||
                             state.destination.longitude != dest.longitude
                         ) {
-                            return@update state
+                            return@updateAndGet state
                         }
                         val snap = RouteGeometry.analyzePositionOnRoute(gps.latitude, gps.longitude, newRoute)
                         val snapped = snap.distanceToRouteMeters <= SNAP_TO_ROUTE_MAX_METERS
@@ -315,6 +327,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             remainingTimeMillis = newRoute.totalTimeMillis
                         )
                     }
+                    voiceNavigator.onNavigationProgress(
+                        route = latest.routeResult,
+                        activeStepIndex = latest.activeStepIndex,
+                        distanceToTurnMeters = latest.distanceToNextTurnMeters,
+                        isNavigating = latest.isNavigating,
+                        isVoiceEnabled = latest.isVoiceEnabled
+                    )
                 }
             } finally {
                 isAutoRerouting = false
@@ -562,7 +581,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             result.fold(
                 onSuccess = { route ->
-                    _uiState.update { current ->
+                    val latest = _uiState.updateAndGet { current ->
                         val gps = current.gpsPosition
                         val snap = if (gps != null) {
                             RouteGeometry.analyzePositionOnRoute(gps.latitude, gps.longitude, route)
@@ -599,6 +618,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             mapFocusRequest = MapFocusTarget(focusLat, focusLon, zoom = 17.toByte())
                         )
                     }
+                    voiceNavigator.resetRouteState()
+                    voiceNavigator.onNavigationProgress(
+                        route = latest.routeResult,
+                        activeStepIndex = latest.activeStepIndex,
+                        distanceToTurnMeters = latest.distanceToNextTurnMeters,
+                        isNavigating = latest.isNavigating,
+                        isVoiceEnabled = latest.isVoiceEnabled
+                    )
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -626,25 +653,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cursor = _uiState.value.cursorPosition
         val focusLat = cursor?.latitude ?: _uiState.value.gpsPosition?.latitude ?: route.origin.latitude
         val focusLon = cursor?.longitude ?: _uiState.value.gpsPosition?.longitude ?: route.origin.longitude
-        _uiState.update {
+        val latest = _uiState.updateAndGet {
             it.copy(
                 isNavigating = true,
                 isFollowingGps = true,
                 activeStepIndex = 0,
+                distanceToNextTurnMeters = route.steps.firstOrNull()?.distanceMeters ?: 0.0,
                 remainingDistanceMeters = route.totalDistanceMeters,
                 remainingTimeMillis = route.totalTimeMillis,
                 mapFocusRequest = MapFocusTarget(focusLat, focusLon, zoom = 17.toByte())
             )
         }
+        voiceNavigator.resetRouteState()
+        voiceNavigator.onNavigationProgress(
+            route = latest.routeResult,
+            activeStepIndex = latest.activeStepIndex,
+            distanceToTurnMeters = latest.distanceToNextTurnMeters,
+            isNavigating = latest.isNavigating,
+            isVoiceEnabled = latest.isVoiceEnabled
+        )
     }
 
     fun stopNavigation() {
+        voiceNavigator.resetRouteState()
         _uiState.update { it.copy(isNavigating = false) }
     }
 
     fun clearRoute() {
         rerouteJob?.cancel()
         isAutoRerouting = false
+        voiceNavigator.resetRouteState()
         _uiState.update {
             it.copy(
                 destination = null,
@@ -661,6 +699,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleNightMode() {
         _uiState.update { it.copy(isNightMode = !it.isNightMode) }
+    }
+
+    fun toggleVoiceGuidance() {
+        val latest = _uiState.updateAndGet { it.copy(isVoiceEnabled = !it.isVoiceEnabled) }
+        voiceNavigator.setVoiceEnabled(latest.isVoiceEnabled)
+        if (latest.isVoiceEnabled && latest.isNavigating && latest.routeResult != null) {
+            voiceNavigator.onNavigationProgress(
+                route = latest.routeResult,
+                activeStepIndex = latest.activeStepIndex,
+                distanceToTurnMeters = latest.distanceToNextTurnMeters,
+                isNavigating = latest.isNavigating,
+                isVoiceEnabled = true
+            )
+        }
     }
 
     fun toggleCrosshairMode() {
@@ -781,6 +833,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        voiceNavigator.shutdown()
         mapDataManager.close()
     }
 

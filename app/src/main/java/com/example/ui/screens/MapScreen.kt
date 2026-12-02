@@ -103,6 +103,7 @@ fun MapScreen(
     onShowStepsSheet: (Boolean) -> Unit,
     onShowSaveDialog: (Boolean) -> Unit,
     onToggleNightMode: () -> Unit,
+    onToggleVoice: () -> Unit,
     onToggleCrosshairMode: () -> Unit,
     onSelectDestination: (Double, Double, String?) -> Unit,
     onSelectOrigin: (Double, Double, String?) -> Unit,
@@ -176,6 +177,7 @@ fun MapScreen(
                         manualOrigin = uiState.manualOrigin,
                         destination = uiState.destination,
                         routeResult = uiState.routeResult,
+                        activeStepIndex = uiState.activeStepIndex,
                         savedPlaces = savedPlaces,
                         focusTarget = uiState.mapFocusRequest,
                         zoomCommandNonce = zoomCommandNonce,
@@ -235,10 +237,12 @@ fun MapScreen(
             // TOP CHROME: Edge-to-edge Black Waze Banner when Route Active OR Floating Menu + GPS Pill
             if (isRouteActive) {
                 val route = uiState.routeResult
-                val activeStep = route?.steps?.getOrNull(uiState.activeStepIndex)
+                val upcomingStep = route?.steps?.getOrNull(uiState.activeStepIndex + 1)
                     ?: route?.steps?.lastOrNull()
+                val thenStep = route?.steps?.getOrNull(uiState.activeStepIndex + 2)
                 WazeBlackTopManeuverBar(
-                    step = activeStep,
+                    step = upcomingStep,
+                    thenStep = thenStep,
                     distanceToTurnMeters = uiState.distanceToNextTurnMeters,
                     destinationLabel = uiState.destination?.label.orEmpty(),
                     isRouting = uiState.isRouting,
@@ -335,13 +339,36 @@ fun MapScreen(
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(
-                            top = if (isRouteActive) 104.dp else 72.dp,
+                            top = if (isRouteActive) 114.dp else 72.dp,
                             end = 14.dp
                         ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     if (isRouteActive) {
+                        Surface(
+                            shape = CircleShape,
+                            tonalElevation = 6.dp,
+                            shadowElevation = 6.dp,
+                            color = if (uiState.isVoiceEnabled) MaterialTheme.colorScheme.surface
+                            else MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            IconButton(
+                                onClick = onToggleVoice,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("voice_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isVoiceEnabled) AppIcons.VolumeUp else AppIcons.VolumeOff,
+                                    contentDescription = if (uiState.isVoiceEnabled) "Silenciar voz de guía" else "Activar voz de guía",
+                                    tint = if (uiState.isVoiceEnabled) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+
                         Surface(
                             shape = CircleShape,
                             tonalElevation = 6.dp,
@@ -849,51 +876,101 @@ fun MapScreen(
 @Composable
 private fun WazeBlackTopManeuverBar(
     step: RouteStep?,
+    thenStep: RouteStep?,
     distanceToTurnMeters: Double,
     destinationLabel: String,
     isRouting: Boolean,
     onOpenSteps: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = Color(0xFF000000),
-        shadowElevation = 8.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenSteps)
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.Start
     ) {
-        Row(
+        Surface(
+            color = Color(0xFF000000),
+            shadowElevation = 8.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .clickable(onClick = onOpenSteps)
+                .testTag("maneuver_top_bar")
         ) {
-            Icon(
-                imageVector = signToIcon(step?.sign ?: Instruction.CONTINUE_ON_STREET),
-                contentDescription = "Siguiente giro",
-                tint = Color.White,
-                modifier = Modifier.size(48.dp)
-            )
-            Spacer(Modifier.width(18.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isRouting) "Calculando…" else MainViewModel.formatDistance(distanceToTurnMeters),
-                    color = Color.White,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = signToIcon(step?.sign ?: Instruction.CONTINUE_ON_STREET),
+                    contentDescription = "Siguiente giro",
+                    tint = Color.White,
+                    modifier = Modifier.size(48.dp)
                 )
-                Text(
-                    text = step?.streetName?.takeIf { it.isNotBlank() }
-                        ?: step?.instructionText
-                        ?: destinationLabel,
-                    color = Color(0xFF29B6F6),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Spacer(Modifier.width(18.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isRouting) "Calculando…" else MainViewModel.formatDistance(distanceToTurnMeters),
+                        color = Color.White,
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = step?.streetName?.takeIf { it.isNotBlank() }
+                            ?: step?.instructionText
+                            ?: destinationLabel,
+                        color = Color(0xFF29B6F6),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (!isRouting && thenStep != null && (step?.distanceMeters ?: Double.MAX_VALUE) <= 450.0) {
+            Surface(
+                color = Color(0xFF1F2937),
+                shape = RoundedCornerShape(bottomEnd = 16.dp),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .clickable(onClick = onOpenSteps)
+                    .testTag("maneuver_then_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Luego",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        imageVector = signToIcon(thenStep.sign),
+                        contentDescription = "Maniobra posterior",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    val thenRoad = thenStep.streetName.takeIf { it.isNotBlank() }
+                    if (thenRoad != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = thenRoad,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 180.dp)
+                        )
+                    }
+                }
             }
         }
     }

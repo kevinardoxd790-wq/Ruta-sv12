@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
                             onShowStepsSheet = viewModel::setStepsSheetVisible,
                             onShowSaveDialog = viewModel::setSaveDialogVisible,
                             onToggleNightMode = viewModel::toggleNightMode,
+                            onToggleVoice = viewModel::toggleVoiceGuidance,
                             onToggleCrosshairMode = viewModel::toggleCrosshairMode,
                             onSelectDestination = { lat, lon, label ->
                                 viewModel.setDestinationPoint(lat, lon, label, autoRoute = true)

@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rendertheme xmlns="http://mapsforge.org/renderTheme"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://mapsforge.org/renderTheme https://raw.githubusercontent.com/mapsforge/mapsforge/master/resources/renderTheme.xsd"
+    version="5"
+    map-background="#FFFFFF"
+    map-background-outside="#F1F5F9">
+
+    <!-- Minimalist Pure-White Waze-inspired Render Theme (100% Offline) -->
+    <!-- Clean white land with zero colorful blocks; subtle water, crisp road outlines, black names -->
+
+    <!-- Subtle pale tint only for lakes/sea/rivers so coastlines & lakes remain legible -->
+    <rule e="way" k="natural" v="sea|water">
+        <area fill="#F0F5FA" />
+    </rule>
+    <rule e="way" k="waterway" v="riverbank|dock">
+        <area fill="#F0F5FA" />
+    </rule>
+    <rule e="way" k="waterway" v="river|canal">
+        <line stroke="#E2ECF5" stroke-width="1.4" stroke-linecap="round" />
+    </rule>
+
+    <!-- Ultra-subtle building footprints at close zoom only, staying pure white -->
+    <rule e="way" k="building" v="*" zoom-min="16">
+        <area fill="#FFFFFF" stroke="#E8EDF3" stroke-width="0.45" />
+    </rule>
+
+    <!-- Roundabouts & road casings (subtle slate borders on pure white canvas) -->
+    <rule e="way" k="highway" v="service|track|pedestrian|footway|path" zoom-min="15">
+        <line stroke="#DCE3EC" stroke-width="1.2" stroke-linecap="round" />
+        <line stroke="#FFFFFF" stroke-width="0.8" stroke-linecap="round" />
+    </rule>
+
+    <rule e="way" k="highway" v="residential|unclassified|living_street|road" zoom-min="13">
+        <line stroke="#CBD5E1" stroke-width="2.1" stroke-linecap="round" />
+        <line stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" />
+    </rule>
+
+    <rule e="way" k="highway" v="tertiary|tertiary_link" zoom-min="11">
+        <line stroke="#B8C4D4" stroke-width="2.7" stroke-linecap="round" />
+        <line stroke="#FFFFFF" stroke-width="2.0" stroke-linecap="round" />
+    </rule>
+
+    <rule e="way" k="highway" v="secondary|secondary_link" zoom-min="10">
+        <line stroke="#A8B5C7" stroke-width="3.2" stroke-linecap="round" />
+        <line stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" />
+    </rule>
+
+    <rule e="way" k="highway" v="primary|primary_link" zoom-min="8">
+        <line stroke="#94A3B8" stroke-width="3.7" stroke-linecap="round" />
+        <line stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" />
+    </rule>
+
+    <rule e="way" k="highway" v="motorway|trunk|motorway_link|trunk_link" zoom-min="7">
+        <line stroke="#7C8BA1" stroke-width="4.2" stroke-linecap="round" />
+        <line stroke="#FFFFFF" stroke-width="3.1" stroke-linecap="round" />
+    </rule>
+
+    <!-- Administrative boundaries (ultra-faint gray dashed line) -->
+    <rule e="way" k="boundary" v="administrative" zoom-min="7" zoom-max="12">
+        <line stroke="#CBD5E1" stroke-width="0.8" stroke-dasharray="6,4" />
+    </rule>
+
+    <!-- Street & highway names in crisp black with thin white halo -->
+    <rule e="way" k="highway" v="motorway|trunk|primary" zoom-min="12">
+        <pathText k="name" font-style="bold" font-size="11.5" fill="#000000" stroke="#FFFFFF" stroke-width="2.6" />
+    </rule>
+    <rule e="way" k="highway" v="secondary|tertiary" zoom-min="13">
+        <pathText k="name" font-style="bold" font-size="10.8" fill="#111827" stroke="#FFFFFF" stroke-width="2.4" />
+    </rule>
+    <rule e="way" k="highway" v="residential|unclassified|living_street|service" zoom-min="15">
+        <pathText k="name" font-style="normal" font-size="10.0" fill="#111827" stroke="#FFFFFF" stroke-width="2.2" />
+    </rule>
+
+    <!-- Place names (cities, towns, neighborhoods) in crisp black only -->
+    <rule e="node" k="place" v="city" zoom-min="7">
+        <caption k="name" font-style="bold" font-size="15" fill="#000000" stroke="#FFFFFF" stroke-width="3.0" priority="100" />
+    </rule>
+    <rule e="node" k="place" v="town" zoom-min="9">
+        <caption k="name" font-style="bold" font-size="13.5" fill="#000000" stroke="#FFFFFF" stroke-width="2.8" priority="80" />
+    </rule>
+    <rule e="node" k="place" v="suburb|quarter" zoom-min="12">
+        <caption k="name" font-style="bold" font-size="12.5" fill="#000000" stroke="#FFFFFF" stroke-width="2.6" priority="60" />
+    </rule>
+    <rule e="node" k="place" v="village|neighbourhood|hamlet" zoom-min="13">
+        <caption k="name" font-style="bold" font-size="11.5" fill="#111827" stroke="#FFFFFF" stroke-width="2.4" priority="45" />
+    </rule>
+
+    <!-- Named POIs, landmarks, malls, hospitals, buildings in crisp black (no colored icons) -->
+    <rule e="node" k="amenity" v="hospital|clinic|university|bus_station|airport" zoom-min="13">
+        <caption k="name" font-style="bold" font-size="11.5" fill="#000000" stroke="#FFFFFF" stroke-width="2.5" priority="50" />
+    </rule>
+    <rule e="way" k="amenity" v="hospital|clinic|university|bus_station" zoom-min="13">
+        <caption k="name" font-style="bold" font-size="11.5" fill="#000000" stroke="#FFFFFF" stroke-width="2.5" priority="50" />
+    </rule>
+    <rule e="node" k="shop" v="mall|supermarket|department_store" zoom-min="13">
+        <caption k="name" font-style="bold" font-size="11.5" fill="#000000" stroke="#FFFFFF" stroke-width="2.5" priority="48" />
+    </rule>
+    <rule e="way" k="shop" v="mall|supermarket|department_store" zoom-min="13">
+        <caption k="name" font-style="bold" font-size="11.5" fill="#000000" stroke="#FFFFFF" stroke-width="2.5" priority="48" />
+    </rule>
+    <rule e="way" k="building" v="*" zoom-min="14">
+        <caption k="name" font-style="bold" font-size="11.0" fill="#111827" stroke="#FFFFFF" stroke-width="2.3" priority="35" />
+    </rule>
+    <rule e="node" k="office" v="*" zoom-min="14">
+        <caption k="name" font-style="bold" font-size="11.0" fill="#111827" stroke="#FFFFFF" stroke-width="2.3" priority="35" />
+    </rule>
+    <rule e="node" k="amenity|shop|tourism|leisure|healthcare" v="*" zoom-min="15">
+        <caption k="name" font-style="normal" font-size="10.5" fill="#111827" stroke="#FFFFFF" stroke-width="2.2" priority="20" />
+    </rule>
+    <rule e="way" k="tourism|leisure" v="*" zoom-min="14">
+        <caption k="name" font-style="bold" font-size="11.0" fill="#111827" stroke="#FFFFFF" stroke-width="2.3" priority="28" />
+    </rule>
+</rendertheme>
