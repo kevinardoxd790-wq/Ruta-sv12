@@ -45,6 +45,7 @@ graphhopper = "5.3"
 slf4j = "1.7.36"
 desugarJdkLibs = "2.1.4"
 kotlinxSerializationJson = "1.8.0"
+carApp = "1.7.0"
 
 
 [libraries]
@@ -110,6 +111,9 @@ slf4j-android = { group = "org.slf4j", name = "slf4j-android", version.ref = "sl
 slf4j-simple = { group = "org.slf4j", name = "slf4j-simple", version.ref = "slf4j" }
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
+androidx-car-app = { group = "androidx.car.app", name = "app", version.ref = "carApp" }
+androidx-car-app-projected = { group = "androidx.car.app", name = "app-projected", version.ref = "carApp" }
+androidx-car-app-testing = { group = "androidx.car.app", name = "app-testing", version.ref = "carApp" }
 
 
 [plugins]

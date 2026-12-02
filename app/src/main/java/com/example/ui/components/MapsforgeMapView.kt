@@ -43,6 +43,7 @@ import com.example.ui.CursorDisplayPosition
 import com.example.ui.MapFocusTarget
 import com.example.ui.SelectedPoint
 import com.example.util.RouteGeometry
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.isActive
 import org.mapsforge.core.graphics.Style
 import org.mapsforge.core.model.BoundingBox
@@ -70,6 +71,11 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.sin
 
+sealed interface CarMapGesture {
+    data class Scroll(val distanceX: Float, val distanceY: Float) : CarMapGesture
+    data class Scale(val scaleFactor: Float) : CarMapGesture
+}
+
 @SuppressLint("ClickableViewAccessibility", "UnusedBoxWithConstraintsScope")
 @Composable
 fun MapsforgeMapView(
@@ -88,6 +94,8 @@ fun MapsforgeMapView(
     zoomCommandNonce: Int,
     zoomDelta: Int,
     isCrosshairMode: Boolean = false,
+    tileCacheName: String = "sv_tile_cache",
+    externalMapGestures: Flow<CarMapGesture>? = null,
     onLongPressCoordinate: (Double, Double) -> Unit,
     onMapCenterChanged: (Double, Double) -> Unit,
     onUserPanMap: () -> Unit,
@@ -201,6 +209,35 @@ fun MapsforgeMapView(
         val cur = mv.model.mapViewPosition.zoomLevel.toInt()
         val next = (cur + zoomDelta).coerceIn(6, 20).toByte()
         mv.model.mapViewPosition.setZoomLevel(next)
+    }
+
+    // External map gestures (e.g. Android Auto SurfaceCallback scroll/scale)
+    LaunchedEffect(externalMapGestures, mapViewRef) {
+        val gestures = externalMapGestures ?: return@LaunchedEffect
+        val mv = mapViewRef ?: return@LaunchedEffect
+        var accumScale = 1f
+        gestures.collect { event ->
+            when (event) {
+                is CarMapGesture.Scroll -> {
+                    latestUserPan()
+                    mv.model.mapViewPosition.moveCenter(
+                        -event.distanceX.toDouble(),
+                        -event.distanceY.toDouble()
+                    )
+                }
+                is CarMapGesture.Scale -> {
+                    accumScale *= event.scaleFactor
+                    val cur = mv.model.mapViewPosition.zoomLevel.toInt()
+                    if (accumScale >= 1.35f) {
+                        accumScale = 1f
+                        mv.model.mapViewPosition.setZoomLevel((cur + 1).coerceIn(6, 20).toByte())
+                    } else if (accumScale <= 0.72f) {
+                        accumScale = 1f
+                        mv.model.mapViewPosition.setZoomLevel((cur - 1).coerceIn(6, 20).toByte())
+                    }
+                }
+            }
+        }
     }
 
     // Update static saved places markers only when savedPlaces list changes
@@ -621,7 +658,7 @@ fun MapsforgeMapView(
 
                 val tileCache = AndroidUtil.createTileCache(
                     ctx,
-                    "sv_tile_cache",
+                    tileCacheName,
                     mapView.model.displayModel.tileSize,
                     2.5f,
                     mapView.model.frameBufferModel.overdrawFactor * 1.5
