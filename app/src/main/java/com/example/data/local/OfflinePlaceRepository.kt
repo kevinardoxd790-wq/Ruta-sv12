@@ -30,11 +30,14 @@ class OfflinePlaceRepository(private val dao: OfflinePlaceDao) {
         rawQuery: String,
         userLat: Double?,
         userLon: Double?,
-        maxResults: Int = 25
+        maxResults: Int = 50
     ): List<OfflinePlaceMatch> {
         val ftsQuery = OfflinePlaceFtsEntity.buildFtsPrefixQuery(rawQuery) ?: return emptyList()
         val normalizedQuery = OfflinePlaceFtsEntity.normalizeText(rawQuery)
-        val candidates = dao.searchFts(ftsQuery, limit = 100)
+        val queryTokens = normalizedQuery.split(' ').filter { it.isNotBlank() }
+        val refLat = userLat ?: 13.6929
+        val refLon = userLon ?: -89.2182
+        val candidates = dao.searchFts(ftsQuery, refLat = refLat, refLon = refLon, limit = 500)
         if (candidates.isEmpty()) return emptyList()
 
         return candidates
@@ -46,12 +49,16 @@ class OfflinePlaceRepository(private val dao: OfflinePlaceDao) {
                 } else {
                     null
                 }
-                val exactMatch = entity.normalizedName == normalizedQuery
-                val startsWithMatch = entity.normalizedName.startsWith(normalizedQuery)
+                val normTitle = OfflinePlaceFtsEntity.normalizeText(entity.name)
+                val exactMatch = normTitle == normalizedQuery
+                val startsWithMatch = normTitle.startsWith(normalizedQuery)
+                val titleHasAllTokens = queryTokens.isNotEmpty() && queryTokens.all { normTitle.contains(it) }
+                val distancePenalty = if (dist != null) (dist / 1000.0 * 180.0).coerceAtMost(9_500.0) else 0.0
                 val relevanceScore =
-                    (if (exactMatch) 10_000.0 else if (startsWithMatch) 4_000.0 else 0.0) +
-                        (entity.rankPriority * 900.0) -
-                        ((dist ?: 0.0) / 1000.0 * 12.0)
+                    (if (exactMatch) 6_000.0 else if (startsWithMatch) 4_200.0 else 0.0) +
+                        (if (titleHasAllTokens) 2_600.0 else 0.0) +
+                        (entity.rankPriority * 1_100.0) -
+                        distancePenalty
 
                 relevanceScore to OfflinePlaceMatch(
                     name = entity.name,
@@ -64,7 +71,7 @@ class OfflinePlaceRepository(private val dao: OfflinePlaceDao) {
                 )
             }
             .sortedByDescending { it.first }
-            .distinctBy { "${OfflinePlaceFtsEntity.normalizeText(it.second.name)}_${(it.second.latitude * 200).toInt()}_${(it.second.longitude * 200).toInt()}" }
+            .distinctBy { "${OfflinePlaceFtsEntity.normalizeText(it.second.name)}_${(it.second.latitude * 250).toInt()}_${(it.second.longitude * 250).toInt()}" }
             .take(maxResults)
             .map { it.second }
     }

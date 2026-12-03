@@ -362,4 +362,51 @@ object RouteGeometry {
         val theta = Math.toDegrees(atan2(y, x))
         return ((theta + 360.0) % 360.0).toFloat()
     }
+
+    fun shortestAngleDiffDegrees(a: Float, b: Float): Float {
+        var diff = ((a - b + 540f) % 360f) - 180f
+        if (diff < -180f) diff += 360f
+        return abs(diff)
+    }
+
+    fun projectPointMeters(
+        lat: Double,
+        lon: Double,
+        bearingDegrees: Float,
+        distanceMeters: Double
+    ): Pair<Double, Double> {
+        val rad = Math.toRadians(bearingDegrees.toDouble())
+        val metersPerDegLat = 111_320.0
+        val metersPerDegLon = (111_320.0 * cos(Math.toRadians(lat))).coerceAtLeast(1000.0)
+        val dLat = (distanceMeters * cos(rad)) / metersPerDegLat
+        val dLon = (distanceMeters * sin(rad)) / metersPerDegLon
+        return (lat + dLat) to (lon + dLon)
+    }
+
+    /**
+     * Walks [offsetIntoSegmentMeters] forward along [route] starting from the point closest to
+     * ([anchorLat], [anchorLon]) so a wrong-way block circle sits cleanly INSIDE the target street
+     * rather than overlapping the intersection corner. Returns (lat, lon, directionBearing).
+     */
+    fun computeForwardBlockPointOnRoute(
+        route: OfflineRouteResult,
+        anchorLat: Double,
+        anchorLon: Double,
+        offsetIntoSegmentMeters: Double = 30.0
+    ): Triple<Double, Double, Float>? {
+        val points = route.routePoints
+        if (points.size < 2) return null
+        val cumulative = computeCumulativeDistances(points)
+        val total = cumulative.lastOrNull() ?: return null
+        if (total < 12.0) return null
+
+        val snap = analyzePositionOnRoute(anchorLat, anchorLon, route)
+        val targetDist = (snap.distanceAlongRouteMeters + offsetIntoSegmentMeters)
+            .coerceAtMost((total - 6.0).coerceAtLeast(snap.distanceAlongRouteMeters))
+        if (targetDist <= snap.distanceAlongRouteMeters + 4.0) return null
+
+        val sample = samplePointAtDistance(points, cumulative, targetDist, lookAheadMetersForBearing = 10.0)
+        return Triple(sample.latitude, sample.longitude, sample.bearingDegrees)
+    }
 }
+

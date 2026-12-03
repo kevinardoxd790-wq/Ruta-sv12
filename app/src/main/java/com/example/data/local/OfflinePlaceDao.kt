@@ -20,9 +20,15 @@ interface OfflinePlaceDao {
         """
         SELECT * FROM offline_places_fts
         WHERE normalizedName MATCH :ftsQuery
-        ORDER BY rankPriority DESC
+        ORDER BY rankPriority DESC,
+            ((latitude - :refLat) * (latitude - :refLat) + (longitude - :refLon) * (longitude - :refLon)) ASC
         LIMIT :limit
         """
     )
-    suspend fun searchFts(ftsQuery: String, limit: Int = 80): List<OfflinePlaceFtsEntity>
+    suspend fun searchFts(
+        ftsQuery: String,
+        refLat: Double = 13.6929,
+        refLon: Double = -89.2182,
+        limit: Int = 500
+    ): List<OfflinePlaceFtsEntity>
 }

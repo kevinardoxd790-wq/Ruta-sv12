@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import com.example.data.local.BlockedTurnEntity
 import com.example.data.local.OfflinePlaceMatch
 import com.example.data.local.SavedPlaceEntity
 import com.example.location.GpsPosition
@@ -57,6 +58,7 @@ data class MainUiState(
     val showMenuSheet: Boolean = false,
     val showRouteOptionsSheet: Boolean = false,
     val showSaveDialog: Boolean = false,
+    val showBlockedTurnsSheet: Boolean = false,
     val pendingMessage: String? = null,
     val mapFocusRequest: MapFocusTarget? = null,
     val searchQuery: String = "",
@@ -78,6 +80,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val uiState: StateFlow<MainUiState> = controller.uiState
     val savedPlaces: StateFlow<List<SavedPlaceEntity>> = controller.savedPlaces
+    val blockedTurns: StateFlow<List<BlockedTurnEntity>> = controller.blockedTurns
 
     fun initializeOfflineData() = controller.initializeOfflineData()
 
@@ -107,6 +110,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleRouteProfile() = controller.toggleRouteProfile()
 
     fun calculateCurrentRoute() = controller.calculateCurrentRoute()
+
+    fun reportWrongWayAndReroute() = controller.reportWrongWayAndReroute()
+
+    fun deleteBlockedTurn(id: Int) = controller.deleteBlockedTurn(id)
+
+    fun clearBlockedTurns() = controller.clearBlockedTurns()
+
+    fun setBlockedTurnsSheetVisible(visible: Boolean) =
+        controller.setBlockedTurnsSheetVisible(visible)
 
     fun startSanSalvadorFallbackOriginAndRoute() = controller.startSanSalvadorFallbackOriginAndRoute()
 

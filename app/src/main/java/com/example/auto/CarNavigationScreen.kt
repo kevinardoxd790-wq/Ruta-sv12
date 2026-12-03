@@ -162,6 +162,20 @@ class CarNavigationScreen(
                     }
                     .build()
             )
+            if (state.routeResult != null) {
+                actionStripBuilder.addAction(
+                    Action.Builder()
+                        .setIcon(
+                            CarIcon.Builder(
+                                IconCompat.createWithResource(carContext, R.drawable.ic_car_do_not_enter)
+                            ).build()
+                        )
+                        .setOnClickListener {
+                            controller.reportWrongWayAndReroute()
+                        }
+                        .build()
+                )
+            }
         } else {
             actionStripBuilder.addAction(
                 Action.Builder()

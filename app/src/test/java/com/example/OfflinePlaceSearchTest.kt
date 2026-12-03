@@ -120,9 +120,9 @@ class OfflinePlaceSearchTest {
         )
         v1Helper.writableDatabase.close()
 
-        // Open with Room v2 + MIGRATION_1_2
+        // Open with Room v3 + MIGRATION_1_2 + MIGRATION_2_3
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         try {
@@ -143,9 +143,42 @@ class OfflinePlaceSearchTest {
             )
             assertEquals(1, offlineRepo.count())
             assertEquals("Torre Futura", offlineRepo.search("torre", null, null).first().name)
+            assertEquals(0, migratedDb.blockedTurnDao().getAll().size)
         } finally {
             migratedDb.close()
             context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun bundledPoiAssetLoadsAllElSalvadorPlacesAndRanksLocalPlazasByDistance() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = OfflinePlaceRepository(db.offlinePlaceDao())
+            val total = com.example.map.OfflinePlaceIndexer.indexFromOfflineAssets(
+                context = context,
+                mapFile = null,
+                hopper = null,
+                onProgress = { _, _ -> },
+                onBatch = { batch -> repo.insertBatch(batch) }
+            )
+            assertTrue("Expected >40,000 El Salvador places from bundled dataset, got $total", total > 40_000)
+            assertEquals(total, repo.count())
+
+            // Searching "plaza" from Santa Tecla / San Salvador must surface local plazas nearby
+            val santaTeclaLat = 13.6769
+            val santaTeclaLon = -89.2797
+            val plazaMatches = repo.search("plaza", santaTeclaLat, santaTeclaLon, maxResults = 30)
+            assertTrue("Expected local plaza matches", plazaMatches.isNotEmpty())
+            assertTrue(
+                "Closest plaza should be near San Salvador/La Libertad (< 15 km), got ${plazaMatches.first().name} at ${plazaMatches.first().distanceMeters}",
+                (plazaMatches.first().distanceMeters ?: Double.MAX_VALUE) < 15_000.0
+            )
+        } finally {
+            db.close()
         }
     }
 }

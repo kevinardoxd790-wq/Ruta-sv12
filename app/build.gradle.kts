@@ -66,7 +66,7 @@ android {
     buildConfig = true
   }
   androidResources {
-    noCompress += listOf("map", "zip", "gh")
+    noCompress += listOf("map", "zip", "gh", "dat")
   }
   packaging {
     resources {

@@ -1,0 +1,223 @@
+package com.example
+
+import android.app.Application
+import android.location.LocationManager
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.AppDatabase
+import com.example.data.local.BlockedTurnRepository
+import com.example.location.GpsPosition
+import com.example.location.OfflineLocationTracker
+import com.example.map.OfflineMapDataManager
+import com.example.map.OfflineRouteResult
+import com.example.map.RouteBlockZone
+import com.example.map.RouteProfile
+import com.example.map.RouteStep
+import com.example.navigation.OfflineNavigationController
+import com.example.util.RouteGeometry
+import com.graphhopper.util.Instruction
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mapsforge.core.model.LatLong
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class BlockedTurnAndDetourTest {
+
+    private lateinit var db: AppDatabase
+    private lateinit var repo: BlockedTurnRepository
+
+    @Before
+    fun setUp() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repo = BlockedTurnRepository(db.blockedTurnDao())
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun autoMissedTurnsConfirmOnSecondOccurrenceAndRespectDirection() = runBlocking {
+        val lat = 13.7010
+        val lon = -89.2240
+
+        // First auto-miss northbound -> recorded but not permanently blocked yet
+        val first = repo.recordAutoMissedTurn("15 Calle Poniente", lat, lon, 10f)
+        assertEquals(1, first.missedCount)
+        assertFalse(first.isConfirmedBlocked)
+        assertTrue(repo.getConfirmedBlocked().isEmpty())
+
+        // Opposite direction at the same intersection (southbound, 190 deg) must stay separate
+        val opposite = repo.recordAutoMissedTurn("15 Calle Poniente", lat, lon, 190f)
+        assertEquals(1, opposite.missedCount)
+        assertFalse(opposite.isConfirmedBlocked)
+
+        // Second auto-miss in the original northbound direction -> auto-confirms permanently
+        val second = repo.recordAutoMissedTurn("15 Calle Poniente", lat, lon, 18f)
+        assertEquals(2, second.missedCount)
+        assertTrue(second.isConfirmedBlocked)
+        val confirmed = repo.getConfirmedBlocked()
+        assertEquals(1, confirmed.size)
+        assertEquals("15 Calle Poniente", confirmed.first().streetName)
+
+        // Delete & clear
+        repo.deleteById(confirmed.first().id)
+        assertTrue(repo.getConfirmedBlocked().isEmpty())
+    }
+
+    @Test
+    fun manualWrongWayConfirmsImmediately() = runBlocking {
+        val saved = repo.markConfirmedWrongWay("Av. Roosevelt", 13.6980, -89.2150, 90f)
+        assertTrue(saved.isConfirmedBlocked)
+        assertEquals(1, repo.getConfirmedBlocked().size)
+
+        repo.clearAll()
+        assertTrue(repo.getConfirmedBlocked().isEmpty())
+    }
+
+    @Test
+    fun filterSafeBlockZonesExcludesQueryPointOverlapsAndFormatsHint() {
+        val startLat = 13.7000
+        val startLon = -89.2000
+        val endLat = 13.7100
+        val endLon = -89.2000
+
+        // Too close to start (5m) and too close to end (8m) must be excluded; 500m away kept
+        val nearStart = RouteBlockZone(13.700045, -89.2000, 14.0)
+        val nearEnd = RouteBlockZone(13.70993, -89.2000, 14.0)
+        val midRoute = RouteBlockZone(13.7050, -89.2000, 14.0)
+
+        val filtered = OfflineMapDataManager.filterSafeBlockZones(
+            startLat = startLat,
+            startLon = startLon,
+            endLat = endLat,
+            endLon = endLon,
+            zones = listOf(nearStart, nearEnd, midRoute)
+        )
+        assertEquals(1, filtered.size)
+        assertEquals(13.7050, filtered.first().latitude, 1e-6)
+
+        val formatted = OfflineMapDataManager.formatBlockAreaHint(
+            listOf(midRoute, RouteBlockZone(13.7060, -89.2010, 16.0))
+        )
+        assertTrue(formatted.contains(";"))
+        assertTrue(formatted.contains("13.705000,-89.200000,14.0"))
+    }
+
+    @Test
+    fun gpsFilterSuppressesCoarseNetworkJumpsWhenGpsFresh() {
+        val now = 20_000L
+        val recentGpsAt = 17_000L
+
+        // Reject coarse network fix while GPS is recent
+        assertFalse(
+            OfflineLocationTracker.shouldAcceptLocationFix(
+                provider = LocationManager.NETWORK_PROVIDER,
+                accuracyMeters = 25f,
+                nowElapsedMs = now,
+                lastGpsFixElapsedMs = recentGpsAt,
+                hasAnyFix = true
+            )
+        )
+        // Reject very noisy GPS fix once we have a lock
+        assertFalse(
+            OfflineLocationTracker.shouldAcceptLocationFix(
+                provider = LocationManager.GPS_PROVIDER,
+                accuracyMeters = 140f,
+                nowElapsedMs = now,
+                lastGpsFixElapsedMs = recentGpsAt,
+                hasAnyFix = true
+            )
+        )
+        // Accept clean GPS fix
+        assertTrue(
+            OfflineLocationTracker.shouldAcceptLocationFix(
+                provider = LocationManager.GPS_PROVIDER,
+                accuracyMeters = 8f,
+                nowElapsedMs = now,
+                lastGpsFixElapsedMs = recentGpsAt,
+                hasAnyFix = true
+            )
+        )
+    }
+
+    @Test
+    fun autoMissedTurnDetectorAndBlockTargetWalkIntoTurnStreet() {
+        val approach = OfflineNavigationController.Companion.ApproachedTurnSnapshot(
+            streetName = "Calle Forbidden",
+            blockLat = 13.7012,
+            blockLon = -89.2000,
+            incomingBearing = 90f,
+            outgoingBearing = 0f,
+            recordedElapsedMs = 5_000L
+        )
+        // Drove straight East (92 deg) past the North (0 deg) turn -> should block
+        assertTrue(
+            OfflineNavigationController.shouldAutoBlockMissedTurn(
+                approach = approach,
+                gpsBearing = 92f,
+                gpsSpeedMps = 8f,
+                nowElapsedMs = 9_000L
+            )
+        )
+        // Actually turned North (5 deg) -> should NOT block
+        assertFalse(
+            OfflineNavigationController.shouldAutoBlockMissedTurn(
+                approach = approach,
+                gpsBearing = 5f,
+                gpsSpeedMps = 8f,
+                nowElapsedMs = 9_000L
+            )
+        )
+
+        // Build a synthetic L-shaped route going East then turning North onto "3a Calle"
+        val p0 = LatLong(13.7000, -89.2010)
+        val corner = LatLong(13.7000, -89.2000)
+        val p2 = LatLong(13.7008, -89.2000)
+        val steps = listOf(
+            RouteStep(0, Instruction.CONTINUE_ON_STREET, "Continúa", "Alameda", 108.0, 10_000L, p0.latitude, p0.longitude),
+            RouteStep(1, Instruction.TURN_LEFT, "Gira a la izquierda hacia 3a Calle", "3a Calle", 89.0, 9_000L, corner.latitude, corner.longitude),
+            RouteStep(2, Instruction.FINISH, "Llegaste", "", 0.0, 0L, p2.latitude, p2.longitude)
+        )
+        val route = OfflineRouteResult(
+            profile = RouteProfile.CAR,
+            origin = p0,
+            destination = p2,
+            routePoints = listOf(p0, corner, p2),
+            offRoadTailPoints = emptyList(),
+            offRoadTailMeters = 0.0,
+            totalDistanceMeters = 197.0,
+            totalTimeMillis = 19_000L,
+            steps = steps
+        )
+        val gps = GpsPosition(13.7000, -89.2005, 6f, 90f, 10f, LocationManager.GPS_PROVIDER, 1000L)
+        val target = OfflineNavigationController.determineWrongWayBlockTarget(
+            route = route,
+            activeStepIndex = 0,
+            distanceToNextTurnMeters = 54.0,
+            gps = gps,
+            cursor = null,
+            currentRoadName = "Alameda"
+        )
+        assertNotNull(target)
+        assertEquals("3a Calle", target!!.streetName)
+        // Block point must be ~30m North INSIDE 3a Calle, away from the corner
+        val distFromCorner = OfflineLocationTracker.haversineMeters(corner.latitude, corner.longitude, target.lat, target.lon)
+        assertTrue("Expected block inside 3a Calle (~30m from corner), got $distFromCorner", distFromCorner in 20.0..40.0)
+        assertTrue(RouteGeometry.shortestAngleDiffDegrees(target.bearingDeg, 0f) < 10f)
+    }
+}

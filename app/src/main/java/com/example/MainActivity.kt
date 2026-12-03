@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val savedPlaces by viewModel.savedPlaces.collectAsStateWithLifecycle()
+            val blockedTurns by viewModel.blockedTurns.collectAsStateWithLifecycle()
             val navController = rememberNavController()
 
             RutaSVTheme(darkTheme = uiState.isNightMode) {
@@ -62,6 +63,7 @@ class MainActivity : ComponentActivity() {
                         MapScreen(
                             uiState = uiState,
                             savedPlaces = savedPlaces,
+                            blockedTurns = blockedTurns,
                             onPermissionResult = viewModel::onLocationPermissionChanged,
                             onOpenSavedPlaces = { navController.navigate(RouteSavedPlaces) },
                             onShowSearchSheet = viewModel::setSearchSheetVisible,
@@ -69,6 +71,7 @@ class MainActivity : ComponentActivity() {
                             onShowRouteOptionsSheet = viewModel::setRouteOptionsSheetVisible,
                             onShowStepsSheet = viewModel::setStepsSheetVisible,
                             onShowSaveDialog = viewModel::setSaveDialogVisible,
+                            onShowBlockedTurnsSheet = viewModel::setBlockedTurnsSheetVisible,
                             onToggleNightMode = viewModel::toggleNightMode,
                             onToggleVoice = viewModel::toggleVoiceGuidance,
                             onToggleCrosshairMode = viewModel::toggleCrosshairMode,
@@ -83,6 +86,9 @@ class MainActivity : ComponentActivity() {
                             onSelectProfile = viewModel::selectProfile,
                             onToggleProfile = viewModel::toggleRouteProfile,
                             onCalculateRoute = viewModel::calculateCurrentRoute,
+                            onReportWrongWay = viewModel::reportWrongWayAndReroute,
+                            onDeleteBlockedTurn = viewModel::deleteBlockedTurn,
+                            onClearBlockedTurns = viewModel::clearBlockedTurns,
                             onClearRoute = viewModel::clearRoute,
                             onSavePlace = viewModel::saveCurrentDestination,
                             onOpenSavedPlace = viewModel::openSavedPlace,

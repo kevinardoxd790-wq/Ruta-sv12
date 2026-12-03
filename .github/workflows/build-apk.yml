@@ -47,7 +47,7 @@ jobs:
 
       - name: Verificar datos offline de El Salvador
         run: |
-          if [ ! -f app/src/main/assets/el-salvador.map ] || [ ! -f app/src/main/assets/el-salvador-gh53.zip ]; then
+          if [ ! -f app/src/main/assets/el-salvador.map ] || [ ! -f app/src/main/assets/el-salvador-gh53.zip ] || [ ! -f app/src/main/assets/el-salvador-pois.dat ]; then
             gradle :app:prepareElSalvadorOfflineData --no-configuration-cache
           fi
 

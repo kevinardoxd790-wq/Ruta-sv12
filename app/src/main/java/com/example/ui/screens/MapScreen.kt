@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.ElSalvadorPlaces
+import com.example.data.local.BlockedTurnEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.map.OfflineInitState
 import com.example.map.RouteProfile
@@ -96,6 +97,7 @@ import kotlin.math.roundToInt
 fun MapScreen(
     uiState: MainUiState,
     savedPlaces: List<SavedPlaceEntity>,
+    blockedTurns: List<BlockedTurnEntity>,
     onPermissionResult: (Boolean) -> Unit,
     onOpenSavedPlaces: () -> Unit,
     onShowSearchSheet: (Boolean) -> Unit,
@@ -103,6 +105,7 @@ fun MapScreen(
     onShowRouteOptionsSheet: (Boolean) -> Unit,
     onShowStepsSheet: (Boolean) -> Unit,
     onShowSaveDialog: (Boolean) -> Unit,
+    onShowBlockedTurnsSheet: (Boolean) -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleVoice: () -> Unit,
     onToggleCrosshairMode: () -> Unit,
@@ -115,6 +118,9 @@ fun MapScreen(
     onSelectProfile: (RouteProfile) -> Unit,
     onToggleProfile: () -> Unit,
     onCalculateRoute: () -> Unit,
+    onReportWrongWay: () -> Unit,
+    onDeleteBlockedTurn: (Int) -> Unit,
+    onClearBlockedTurns: () -> Unit,
     onClearRoute: () -> Unit,
     onSavePlace: (String, String, String) -> Unit,
     onOpenSavedPlace: (SavedPlaceEntity) -> Unit,
@@ -570,25 +576,54 @@ fun MapScreen(
                                 )
                             }
 
-                            // Clean circular Close/Exit route button on bottom-right
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFFFACC15),
-                                shadowElevation = 6.dp,
-                                modifier = Modifier.size(54.dp)
+                            // Right HUD controls: small circular Wrong-Way ("Sentido contrario") + yellow Exit button
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                IconButton(
-                                    onClick = onClearRoute,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("clear_destination_button")
+                                if (uiState.routeResult != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xFFDC2626),
+                                        border = BorderStroke(2.dp, Color.White),
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = onReportWrongWay,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .testTag("wrong_way_button")
+                                        ) {
+                                            Icon(
+                                                AppIcons.DoNotDisturbOn,
+                                                contentDescription = "Sentido contrario",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFFFACC15),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier.size(54.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "Finalizar ruta",
-                                        tint = Color(0xFF1A2230),
-                                        modifier = Modifier.size(26.dp)
-                                    )
+                                    IconButton(
+                                        onClick = onClearRoute,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("clear_destination_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Finalizar ruta",
+                                            tint = Color(0xFF1A2230),
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -743,11 +778,13 @@ fun MapScreen(
         WazeMenuBottomSheet(
             isNightMode = uiState.isNightMode,
             savedCount = savedPlaces.size,
+            blockedTurnsCount = blockedTurns.size,
             onDismiss = { onShowMenuSheet(false) },
             onOpenSaved = {
                 onShowMenuSheet(false)
                 onOpenSavedPlaces()
             },
+            onOpenBlockedTurns = { onShowBlockedTurnsSheet(true) },
             onEnableCrosshair = {
                 onShowMenuSheet(false)
                 onToggleCrosshairMode()
@@ -763,6 +800,7 @@ fun MapScreen(
     if (uiState.showRouteOptionsSheet && uiState.destination != null) {
         WazeRouteOptionsBottomSheet(
             uiState = uiState,
+            blockedTurnsCount = blockedTurns.size,
             onDismiss = { onShowRouteOptionsSheet(false) },
             onSelectProfile = { profile ->
                 onShowRouteOptionsSheet(false)
@@ -770,6 +808,7 @@ fun MapScreen(
             },
             onShowSteps = { onShowStepsSheet(true) },
             onSavePlace = { onShowSaveDialog(true) },
+            onOpenBlockedTurns = { onShowBlockedTurnsSheet(true) },
             onRecalculate = {
                 onShowRouteOptionsSheet(false)
                 onCalculateRoute()
@@ -871,6 +910,15 @@ fun MapScreen(
             longitude = uiState.destination.longitude,
             onDismiss = { onShowSaveDialog(false) },
             onSave = onSavePlace
+        )
+    }
+
+    if (uiState.showBlockedTurnsSheet) {
+        WazeBlockedTurnsBottomSheet(
+            blockedTurns = blockedTurns,
+            onDismiss = { onShowBlockedTurnsSheet(false) },
+            onDeleteTurn = onDeleteBlockedTurn,
+            onClearAll = onClearBlockedTurns
         )
     }
 }
@@ -1030,10 +1078,12 @@ private fun WazeCompactDriveBottomBar(
 @Composable
 private fun WazeRouteOptionsBottomSheet(
     uiState: MainUiState,
+    blockedTurnsCount: Int,
     onDismiss: () -> Unit,
     onSelectProfile: (RouteProfile) -> Unit,
     onShowSteps: () -> Unit,
     onSavePlace: () -> Unit,
+    onOpenBlockedTurns: () -> Unit,
     onRecalculate: () -> Unit,
     onClearRoute: () -> Unit
 ) {
@@ -1094,6 +1144,12 @@ private fun WazeRouteOptionsBottomSheet(
                     }
                     onSelectProfile(next)
                 }
+            )
+            MenuActionRow(
+                icon = AppIcons.DoNotDisturbOn,
+                title = "Calles en sentido contrario ($blockedTurnsCount)",
+                subtitle = "Ver o quitar giros bloqueados guardados",
+                onClick = onOpenBlockedTurns
             )
             MenuActionRow(
                 icon = Icons.Default.Refresh,
@@ -1296,8 +1352,10 @@ private fun WazeShortcutCard(
 private fun WazeMenuBottomSheet(
     isNightMode: Boolean,
     savedCount: Int,
+    blockedTurnsCount: Int,
     onDismiss: () -> Unit,
     onOpenSaved: () -> Unit,
+    onOpenBlockedTurns: () -> Unit,
     onEnableCrosshair: () -> Unit,
     onToggleNightMode: () -> Unit,
     onCenterGps: () -> Unit
@@ -1333,6 +1391,12 @@ private fun WazeMenuBottomSheet(
                 onClick = onOpenSaved
             )
             MenuActionRow(
+                icon = AppIcons.DoNotDisturbOn,
+                title = "Calles bloqueadas ($blockedTurnsCount)",
+                subtitle = "Giros en sentido contrario aprendidos offline",
+                onClick = onOpenBlockedTurns
+            )
+            MenuActionRow(
                 icon = AppIcons.AddLocationAlt,
                 title = "Elegir punto en el mapa",
                 subtitle = "Marca cualquier terreno o camino rural con la mira",
@@ -1350,6 +1414,120 @@ private fun WazeMenuBottomSheet(
                 subtitle = "Reduce el brillo para conducir de noche",
                 onClick = onToggleNightMode
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WazeBlockedTurnsBottomSheet(
+    blockedTurns: List<BlockedTurnEntity>,
+    onDismiss: () -> Unit,
+    onDeleteTurn: (Int) -> Unit,
+    onClearAll: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Calles en sentido contrario",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "La app evita estos giros automáticamente sin internet",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (blockedTurns.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = onClearAll,
+                        modifier = Modifier.testTag("clear_blocked_turns_button")
+                    ) {
+                        Text("Limpiar")
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            if (blockedTurns.isEmpty()) {
+                Text(
+                    text = "Aún no hay giros bloqueados. Si la ruta te manda en sentido contrario, toca el botón rojo circular en el mapa.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(blockedTurns, key = { it.id }) { turn ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    AppIcons.DoNotDisturbOn,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = turn.streetName.ifBlank { "Giro bloqueado" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = CoordinateParser.formatCoordinates(turn.latitude, turn.longitude),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteTurn(turn.id) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("delete_blocked_turn_${turn.id}")
+                                ) {
+                                    Icon(
+                                        AppIcons.DeleteOutline,
+                                        contentDescription = "Quitar bloqueo",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

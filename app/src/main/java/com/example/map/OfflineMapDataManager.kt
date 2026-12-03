@@ -8,6 +8,7 @@ import com.graphhopper.config.CHProfile
 import com.graphhopper.config.Profile
 import com.graphhopper.routing.util.EdgeFilter
 import com.graphhopper.util.Instruction
+import com.graphhopper.util.Parameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,6 +34,12 @@ data class RouteStep(
     val timeMillis: Long,
     val lat: Double,
     val lon: Double
+)
+
+data class RouteBlockZone(
+    val latitude: Double,
+    val longitude: Double,
+    val radiusMeters: Double = 14.0
 )
 
 data class OfflineRouteResult(
@@ -74,17 +81,26 @@ class OfflineMapDataManager(private val context: Context) {
                     val offlineDir = File(context.filesDir, "offline_sv")
                     offlineDir.mkdirs()
 
-                    // 1. Download or copy Mapsforge vector map of El Salvador
+                    // 1. Copy bundled Mapsforge vector map of El Salvador (or download fallback if absent)
                     val mapFile = File(offlineDir, "el-salvador.map")
                     if (!mapFile.exists() || mapFile.length() < 100_000L) {
                         onProgress(
                             OfflineInitState.Preparing(
-                                "Descargando mapa offline de El Salvador…",
-                                0.10f
+                                "Copiando mapa completo de El Salvador sin internet…",
+                                0.12f
                             )
                         )
                         val tmpMap = File(offlineDir, "el-salvador.map.tmp")
-                        try {
+                        val copiedAsset = runCatching {
+                            context.assets.open("el-salvador.map").use { input ->
+                                FileOutputStream(tmpMap).use { output ->
+                                    input.copyTo(output, bufferSize = 65536)
+                                }
+                            }
+                            true
+                        }.getOrDefault(false)
+
+                        if (!copiedAsset) {
                             downloadFileWithProgress(
                                 "https://raw.githubusercontent.com/mabeldandoval/rutasv/main/app/src/main/assets/el-salvador.map",
                                 tmpMap
@@ -96,30 +112,33 @@ class OfflineMapDataManager(private val context: Context) {
                                     )
                                 )
                             }
-                        } catch (e: Exception) {
-                            context.assets.open("el-salvador.map").use { input ->
-                                FileOutputStream(tmpMap).use { output ->
-                                    input.copyTo(output, bufferSize = 65536)
-                                }
-                            }
                         }
                         if (mapFile.exists()) mapFile.delete()
                         tmpMap.renameTo(mapFile)
                     }
 
-                    // 2. Download or extract GraphHopper routing graph for El Salvador
+                    // 2. Copy bundled GraphHopper routing graph for El Salvador (or download fallback)
                     val ghDir = File(offlineDir, "el-salvador-gh")
                     val markerFile = File(ghDir, ".sv_graph_ready_gh53")
                     val ghZipFile = File(offlineDir, "el-salvador-gh53.zip")
                     if (!markerFile.exists()) {
                         onProgress(
                             OfflineInitState.Preparing(
-                                "Descargando red de carreteras y rutas…",
-                                0.40f
+                                "Preparando red de carreteras y rutas sin internet…",
+                                0.42f
                             )
                         )
                         if (!ghZipFile.exists() || ghZipFile.length() < 100_000L) {
-                            try {
+                            val copiedGhAsset = runCatching {
+                                context.assets.open("el-salvador-gh53.zip").use { input ->
+                                    FileOutputStream(ghZipFile).use { output ->
+                                        input.copyTo(output, bufferSize = 65536)
+                                    }
+                                }
+                                true
+                            }.getOrDefault(false)
+
+                            if (!copiedGhAsset) {
                                 downloadFileWithProgress(
                                     "https://raw.githubusercontent.com/mabeldandoval/rutasv/main/app/src/main/assets/el-salvador-gh53.zip",
                                     ghZipFile
@@ -130,12 +149,6 @@ class OfflineMapDataManager(private val context: Context) {
                                             0.40f + pct * 0.35f
                                         )
                                     )
-                                }
-                            } catch (e: Exception) {
-                                context.assets.open("el-salvador-gh53.zip").use { input ->
-                                    FileOutputStream(ghZipFile).use { output ->
-                                        input.copyTo(output, bufferSize = 65536)
-                                    }
                                 }
                             }
                         }
@@ -229,17 +242,54 @@ class OfflineMapDataManager(private val context: Context) {
         startLon: Double,
         endLat: Double,
         endLon: Double,
-        profile: RouteProfile
+        profile: RouteProfile,
+        originBearingDegrees: Float? = null,
+        blockedZones: List<RouteBlockZone> = emptyList()
     ): Result<OfflineRouteResult> = withContext(Dispatchers.IO) {
         val gh = hopper ?: return@withContext Result.failure(
             IllegalStateException("El motor de rutas todavía se está cargando.")
         )
 
         runCatching {
-            val req = GHRequest(startLat, startLon, endLat, endLon)
-                .setProfile(profile.ghName)
-                .setLocale(Locale.forLanguageTag("es"))
-            val rsp = gh.route(req)
+            val normalizedBearing = originBearingDegrees
+                ?.takeIf { it.isFinite() && it >= 0f }
+                ?.let { ((it % 360f) + 360f) % 360f }
+            val safeBlocks = filterSafeBlockZones(startLat, startLon, endLat, endLon, blockedZones)
+
+            var rsp = executeRouteQuery(
+                gh = gh,
+                startLat = startLat,
+                startLon = startLon,
+                endLat = endLat,
+                endLon = endLon,
+                profile = profile,
+                bearingDeg = normalizedBearing,
+                blocks = safeBlocks
+            )
+            if (rsp.hasErrors() && safeBlocks.isNotEmpty()) {
+                rsp = executeRouteQuery(
+                    gh = gh,
+                    startLat = startLat,
+                    startLon = startLon,
+                    endLat = endLat,
+                    endLon = endLon,
+                    profile = profile,
+                    bearingDeg = normalizedBearing,
+                    blocks = emptyList()
+                )
+            }
+            if (rsp.hasErrors() && normalizedBearing != null) {
+                rsp = executeRouteQuery(
+                    gh = gh,
+                    startLat = startLat,
+                    startLon = startLon,
+                    endLat = endLat,
+                    endLon = endLon,
+                    profile = profile,
+                    bearingDeg = null,
+                    blocks = emptyList()
+                )
+            }
             if (rsp.hasErrors()) {
                 val errMsg = rsp.errors.firstOrNull()?.message ?: "No se encontró ruta entre estos puntos."
                 throw IllegalStateException(
@@ -302,6 +352,7 @@ class OfflineMapDataManager(private val context: Context) {
         onBatch: suspend (List<com.example.data.local.OfflinePlaceFtsEntity>) -> Unit
     ): Int {
         return OfflinePlaceIndexer.indexFromOfflineAssets(
+            context = context,
             mapFile = readyMapFile,
             hopper = hopper,
             onProgress = onProgress,
@@ -361,5 +412,72 @@ class OfflineMapDataManager(private val context: Context) {
             }
         }
         connection.disconnect()
+    }
+
+    private fun executeRouteQuery(
+        gh: GraphHopper,
+        startLat: Double,
+        startLon: Double,
+        endLat: Double,
+        endLon: Double,
+        profile: RouteProfile,
+        bearingDeg: Float?,
+        blocks: List<RouteBlockZone>
+    ): com.graphhopper.GHResponse {
+        val req = GHRequest(startLat, startLon, endLat, endLon)
+            .setProfile(profile.ghName)
+            .setLocale(Locale.forLanguageTag("es"))
+
+        if (bearingDeg != null || blocks.isNotEmpty()) {
+            req.putHint(Parameters.CH.DISABLE, true)
+            req.algorithm = Parameters.Algorithms.ASTAR_BI
+            if (bearingDeg != null) {
+                req.setHeadings(listOf(bearingDeg.toDouble(), Double.NaN))
+                req.putHint(Parameters.Routing.HEADING_PENALTY, 350.0)
+            }
+            if (blocks.isNotEmpty()) {
+                req.putHint(Parameters.Routing.BLOCK_AREA, formatBlockAreaHint(blocks))
+            }
+        }
+        return gh.route(req)
+    }
+
+    companion object {
+        private const val QUERY_POINT_CLEARANCE_METERS = 6.0
+        private const val MAX_BLOCK_ZONES_PER_REQUEST = 40
+
+        /**
+         * GraphHopper throws IllegalArgumentException if any block_area circle contains the origin
+         * or destination coordinate. Exclude any block that overlaps start or end (+6m safety buffer).
+         */
+        fun filterSafeBlockZones(
+            startLat: Double,
+            startLon: Double,
+            endLat: Double,
+            endLon: Double,
+            zones: List<RouteBlockZone>
+        ): List<RouteBlockZone> {
+            if (zones.isEmpty()) return emptyList()
+            val safe = zones.filter { z ->
+                val radius = z.radiusMeters.coerceIn(8.0, 45.0)
+                val minClearance = radius + QUERY_POINT_CLEARANCE_METERS
+                val distStart = OfflineLocationTracker.haversineMeters(startLat, startLon, z.latitude, z.longitude)
+                val distEnd = OfflineLocationTracker.haversineMeters(endLat, endLon, z.latitude, z.longitude)
+                distStart > minClearance && distEnd > minClearance
+            }
+            return if (safe.size <= MAX_BLOCK_ZONES_PER_REQUEST) {
+                safe
+            } else {
+                safe.sortedBy { z ->
+                    OfflineLocationTracker.haversineMeters(startLat, startLon, z.latitude, z.longitude)
+                }.take(MAX_BLOCK_ZONES_PER_REQUEST)
+            }
+        }
+
+        fun formatBlockAreaHint(zones: List<RouteBlockZone>): String =
+            zones.joinToString(";") { z ->
+                val radius = z.radiusMeters.coerceIn(8.0, 45.0)
+                String.format(Locale.US, "%.6f,%.6f,%.1f", z.latitude, z.longitude, radius)
+            }
     }
 }

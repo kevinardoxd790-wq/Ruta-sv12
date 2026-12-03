@@ -55,6 +55,7 @@ import org.mapsforge.map.android.graphics.AndroidGraphicFactory
 import org.mapsforge.map.android.rendertheme.AssetsRenderTheme
 import org.mapsforge.map.android.util.AndroidUtil
 import org.mapsforge.map.android.view.MapView
+import org.mapsforge.map.layer.cache.InMemoryTileCache
 import org.mapsforge.map.layer.cache.TileCache
 import org.mapsforge.map.layer.overlay.Circle
 import org.mapsforge.map.layer.overlay.Marker
@@ -110,6 +111,7 @@ fun MapsforgeMapView(
     var tileRendererRef by remember { mutableStateOf<TileRendererLayer?>(null) }
     var tileCacheRef by remember { mutableStateOf<TileCache?>(null) }
     var overlayHolderRef by remember { mutableStateOf<MapOverlayHolder?>(null) }
+    var appliedNightMode by remember { mutableStateOf<Boolean?>(null) }
     var mapViewSize by remember { mutableStateOf(IntSize.Zero) }
     var userRotationOffset by remember { mutableFloatStateOf(0f) }
 
@@ -166,8 +168,6 @@ fun MapsforgeMapView(
     DisposableEffect(mapFile) {
         onDispose {
             runCatching {
-                tileRendererRef?.onDestroy()
-                tileCacheRef?.destroy()
                 mapViewRef?.destroyAll()
             }
         }
@@ -178,7 +178,8 @@ fun MapsforgeMapView(
         val mv = mapViewRef ?: return@LaunchedEffect
         val tileRenderer = tileRendererRef
         val holder = overlayHolderRef
-        if (tileRenderer != null) {
+        if (tileRenderer != null && appliedNightMode != isNightMode) {
+            appliedNightMode = isNightMode
             tileRenderer.setXmlRenderTheme(if (isNightMode) nightRenderTheme else lightRenderTheme)
             tileCacheRef?.purge()
         }
@@ -626,13 +627,20 @@ fun MapsforgeMapView(
                     }
                 }
 
-                val tileCache = AndroidUtil.createTileCache(
-                    ctx,
-                    tileCacheName,
-                    mapView.model.displayModel.tileSize,
-                    2.5f,
-                    mapView.model.frameBufferModel.overdrawFactor * 1.5
-                )
+                runCatching {
+                    ctx.externalCacheDir?.let { extDir ->
+                        File(extDir, tileCacheName).takeIf { it.exists() }?.deleteRecursively()
+                    }
+                }
+                val inMemoryCapacity = runCatching {
+                    AndroidUtil.getMinimumCacheSize(
+                        ctx,
+                        mapView.model.displayModel.tileSize,
+                        mapView.model.frameBufferModel.overdrawFactor * 1.5,
+                        2.5f
+                    )
+                }.getOrDefault(48).coerceIn(48, 256)
+                val tileCache = InMemoryTileCache(inMemoryCapacity)
 
                 val mapDataStore = MapFile(mapFile)
                 val tileRenderer = object : TileRendererLayer(
@@ -653,6 +661,7 @@ fun MapsforgeMapView(
                     }
                 }.apply {
                     setXmlRenderTheme(if (isNightMode) nightRenderTheme else lightRenderTheme)
+                    appliedNightMode = isNightMode
                 }
 
                 var lastCenterReportMs = 0L

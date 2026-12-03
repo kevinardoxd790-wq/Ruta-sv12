@@ -7,6 +7,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -28,29 +29,62 @@ data class GpsPosition(
 
 object OfflineLocationTracker {
 
+    private const val FRESH_GPS_WINDOW_MS = 15_000L
+    private const val MAX_NETWORK_ACCURACY_METERS = 55f
+    private const val MAX_SUBSEQUENT_ACCURACY_METERS = 90f
+
+    internal fun shouldAcceptLocationFix(
+        provider: String?,
+        accuracyMeters: Float,
+        nowElapsedMs: Long,
+        lastGpsFixElapsedMs: Long,
+        hasAnyFix: Boolean
+    ): Boolean {
+        if (hasAnyFix && accuracyMeters > MAX_SUBSEQUENT_ACCURACY_METERS) {
+            return false
+        }
+        val isGps = provider == LocationManager.GPS_PROVIDER
+        if (!isGps) {
+            val gpsIsFresh = lastGpsFixElapsedMs > 0L && (nowElapsedMs - lastGpsFixElapsedMs) <= FRESH_GPS_WINDOW_MS
+            if (gpsIsFresh) return false
+            if (hasAnyFix && accuracyMeters > MAX_NETWORK_ACCURACY_METERS) return false
+        }
+        return true
+    }
+
     @SuppressLint("MissingPermission")
     fun observeLocation(context: Context): Flow<GpsPosition?> = callbackFlow {
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
-        // Emit best known last location immediately if available
+        // Emit best known last location immediately if available, preferring recent real GPS
         val providers = listOf(
             LocationManager.GPS_PROVIDER,
             LocationManager.NETWORK_PROVIDER,
             LocationManager.PASSIVE_PROVIDER
         )
-        val bestLast = providers
-            .mapNotNull { provider ->
-                runCatching {
-                    if (locationManager.isProviderEnabled(provider)) {
-                        locationManager.getLastKnownLocation(provider)
-                    } else {
-                        null
-                    }
-                }.getOrNull()
-            }
-            .maxByOrNull { it.time }
+        val candidates = providers.mapNotNull { provider ->
+            runCatching {
+                if (locationManager.isProviderEnabled(provider)) {
+                    locationManager.getLastKnownLocation(provider)
+                } else {
+                    null
+                }
+            }.getOrNull()
+        }
+        val nowWallMs = System.currentTimeMillis()
+        val recentGps = candidates.firstOrNull {
+            it.provider == LocationManager.GPS_PROVIDER && (nowWallMs - it.time) <= 60_000L
+        }
+        val bestLast = recentGps ?: candidates.maxByOrNull { it.time }
 
         var lastLocation: Location? = bestLast
+        var lastGpsFixElapsedMs = if (bestLast?.provider == LocationManager.GPS_PROVIDER &&
+            (nowWallMs - bestLast.time) <= FRESH_GPS_WINDOW_MS
+        ) {
+            SystemClock.elapsedRealtime()
+        } else {
+            0L
+        }
 
         fun Location.toGpsPosition(): GpsPosition {
             val prev = lastLocation
@@ -78,6 +112,21 @@ object OfflineLocationTracker {
 
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val acc = if (location.hasAccuracy()) location.accuracy else 25f
+                if (!shouldAcceptLocationFix(
+                        provider = location.provider,
+                        accuracyMeters = acc,
+                        nowElapsedMs = nowElapsed,
+                        lastGpsFixElapsedMs = lastGpsFixElapsedMs,
+                        hasAnyFix = lastLocation != null
+                    )
+                ) {
+                    return
+                }
+                if (location.provider == LocationManager.GPS_PROVIDER) {
+                    lastGpsFixElapsedMs = nowElapsed
+                }
                 trySend(location.toGpsPosition())
             }
 

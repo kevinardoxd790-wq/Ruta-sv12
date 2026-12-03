@@ -126,9 +126,9 @@ fun LocationInputSheet(
                     Text(
                         text = when {
                             isIndexingOfflinePlaces ->
-                                "Indexando lugares y calles offline ($indexedPlacesCount)…"
+                                "Cargando plazas, negocios y calles offline ($indexedPlacesCount)…"
                             indexedPlacesCount > 0 ->
-                                "Búsqueda 100% offline • $indexedPlacesCount lugares y calles"
+                                "100% offline • $indexedPlacesCount plazas, locales y calles"
                             else ->
                                 "Búsqueda 100% offline de El Salvador"
                         },
@@ -164,7 +164,7 @@ fun LocationInputSheet(
                     .fillMaxWidth()
                     .testTag("location_input_field"),
                 placeholder = {
-                    Text("Ej. Torre Futura, Multiplaza, calle, o enlace Maps…")
+                    Text("Buscar plaza, tienda, colonia, calle o link Maps…")
                 },
                 leadingIcon = {
                     Icon(Icons.Default.Search, contentDescription = null)

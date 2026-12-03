@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
@@ -155,6 +156,28 @@ object AppIcons {
                 curveToRelative(-1.9f, 0.0f, -3.5f, -1.0f, -4.3f, -2.4f); lineToRelative(-1.0f, -1.6f); curveToRelative(-0.4f, -0.6f, -1.0f, -1.0f, -1.7f, -1.0f)
                 curveToRelative(-0.3f, 0.0f, -0.5f, 0.1f, -0.8f, 0.1f); lineTo(6.0f, 8.3f); verticalLineTo(13.0f)
                 horizontalLineToRelative(2.0f); verticalLineTo(9.6f); lineToRelative(1.8f, -0.7f)
+            }
+        }.build()
+    }
+
+    val DoNotDisturbOn: ImageVector by lazy {
+        ImageVector.Builder(name = "DoNotDisturbOn", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
+            path(
+                fill = SolidColor(Color.Black),
+                pathFillType = PathFillType.EvenOdd
+            ) {
+                moveTo(12.0f, 2.0f)
+                curveTo(6.48f, 2.0f, 2.0f, 6.48f, 2.0f, 12.0f)
+                reflectiveCurveToRelative(4.48f, 10.0f, 10.0f, 10.0f)
+                reflectiveCurveToRelative(10.0f, -4.48f, 10.0f, -10.0f)
+                reflectiveCurveTo(17.52f, 2.0f, 12.0f, 2.0f)
+                close()
+                moveTo(17.0f, 13.0f)
+                horizontalLineTo(7.0f)
+                verticalLineToRelative(-2.0f)
+                horizontalLineToRelative(10.0f)
+                verticalLineToRelative(2.0f)
+                close()
             }
         }.build()
     }
