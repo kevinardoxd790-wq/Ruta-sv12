@@ -56,7 +56,7 @@ public class GhGraphBuilder {
         File ghZipFile = new File(assetsDir, "el-salvador-gh53.zip");
         File poisGzFile = new File(assetsDir, "el-salvador-pois.dat");
 
-        boolean needGraph = !ghZipFile.exists() || ghZipFile.length() < 1_000_000L;
+        boolean needGraph = !hasTurnCostsArchive(ghZipFile);
         boolean needPois = !poisGzFile.exists() || poisGzFile.length() < 50_000L;
 
         if (needGraph || needPois) {
@@ -79,8 +79,14 @@ public class GhGraphBuilder {
             hopper.setOSMFile(pbfFile.getAbsolutePath());
             hopper.setGraphHopperLocation(graphDir.getAbsolutePath());
             hopper.setProfiles(
-                new Profile("car").setVehicle("car").setWeighting("fastest"),
-                new Profile("foot").setVehicle("foot").setWeighting("fastest")
+                new Profile("car")
+                    .setVehicle("car")
+                    .setWeighting("fastest")
+                    .setTurnCosts(true)
+                    .putHint("u_turn_costs", 120),
+                new Profile("foot")
+                    .setVehicle("foot")
+                    .setWeighting("fastest")
             );
             hopper.getCHPreparationHandler().setCHProfiles(
                 new CHProfile("car"),
@@ -96,12 +102,13 @@ public class GhGraphBuilder {
                 throw new RuntimeException("Car smoke test failed: " + carTest.getErrors());
             }
             System.out.println(
-                "El Salvador GraphHopper smoke test OK! San Salvador -> Santa Ana: "
+                "El Salvador GraphHopper (turn_costs=true) smoke test OK! San Salvador -> Santa Ana: "
                     + Math.round(carTest.getBest().getDistance() / 1000.0)
                     + " km"
             );
             hopper.close();
 
+            new File(graphDir, ".sv_graph_tc2").createNewFile();
             zipDirectory(graphDir, ghZipFile);
             System.out.println("Created " + ghZipFile.getName() + " (" + (ghZipFile.length() / 1024) + " KB)");
         } else {
@@ -571,6 +578,15 @@ public class GhGraphBuilder {
                 }
                 zos.closeEntry();
             }
+        }
+    }
+
+    private static boolean hasTurnCostsArchive(File zipFile) {
+        if (!zipFile.exists() || zipFile.length() < 1_000_000L) return false;
+        try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(zipFile)) {
+            return zf.getEntry(".sv_graph_tc2") != null && zf.getEntry("turn_costs") != null;
+        } catch (IOException e) {
+            return false;
         }
     }
 

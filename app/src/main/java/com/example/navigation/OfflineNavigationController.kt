@@ -78,6 +78,7 @@ class OfflineNavigationController private constructor(context: Context) {
     private var indexJob: Job? = null
     private var isAutoRerouting: Boolean = false
     private var lastRerouteElapsedMs: Long = 0L
+    private var lastLocationStartElapsedMs: Long = 0L
     private var lastRoadLookupElapsedMs: Long = 0L
     private val sessionBlockedZones = mutableListOf<RouteBlockZone>()
     private var pendingApproachedTurn: ApproachedTurnSnapshot? = null
@@ -167,8 +168,24 @@ class OfflineNavigationController private constructor(context: Context) {
         }
     }
 
+    fun onAppResumed() {
+        val granted = refreshLocationPermission()
+        if (!granted) return
+        val existingPos = _uiState.value.gpsPosition
+        if (existingPos != null && !OfflineLocationTracker.isFreshFixTimestamp(existingPos.timestamp, System.currentTimeMillis())) {
+            _uiState.update { it.copy(gpsPosition = null, cursorPosition = null) }
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (locationJob?.isActive != true || (now - lastLocationStartElapsedMs) > 2_000L) {
+            locationJob?.cancel()
+            locationJob = null
+            startLocationUpdates()
+        }
+    }
+
     private fun startLocationUpdates() {
         if (locationJob?.isActive == true) return
+        lastLocationStartElapsedMs = SystemClock.elapsedRealtime()
         locationJob = scope.launch {
             OfflineLocationTracker.observeLocation(appContext).collect { pos ->
                 if (pos == null) return@collect

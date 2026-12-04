@@ -5,6 +5,8 @@ import android.content.Context
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.LocationRequest
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
@@ -29,25 +31,51 @@ data class GpsPosition(
 
 object OfflineLocationTracker {
 
+    internal const val MAX_CACHED_FIX_AGE_MS = 120_000L
+    internal const val STALE_LIVE_FIX_RECOVERY_MS = 45_000L
     private const val FRESH_GPS_WINDOW_MS = 15_000L
     private const val MAX_NETWORK_ACCURACY_METERS = 55f
     private const val MAX_SUBSEQUENT_ACCURACY_METERS = 90f
+    private const val MAX_COLD_RECOVERY_ACCURACY_METERS = 250f
+
+    internal fun isFreshFixTimestamp(
+        fixTimeWallMs: Long,
+        nowWallMs: Long,
+        maxAgeMs: Long = MAX_CACHED_FIX_AGE_MS
+    ): Boolean {
+        if (fixTimeWallMs <= 0L) return false
+        val ageMs = nowWallMs - fixTimeWallMs
+        return ageMs in -5_000L..maxAgeMs
+    }
 
     internal fun shouldAcceptLocationFix(
         provider: String?,
         accuracyMeters: Float,
         nowElapsedMs: Long,
         lastGpsFixElapsedMs: Long,
-        hasAnyFix: Boolean
+        hasAnyFix: Boolean,
+        lastAcceptedFixElapsedMs: Long = nowElapsedMs
     ): Boolean {
-        if (hasAnyFix && accuracyMeters > MAX_SUBSEQUENT_ACCURACY_METERS) {
+        val isRecoveringFromStaleOrColdStart = !hasAnyFix ||
+            (lastAcceptedFixElapsedMs > 0L && (nowElapsedMs - lastAcceptedFixElapsedMs) >= STALE_LIVE_FIX_RECOVERY_MS)
+        if (isRecoveringFromStaleOrColdStart) {
+            return accuracyMeters <= MAX_COLD_RECOVERY_ACCURACY_METERS
+        }
+
+        if (accuracyMeters > MAX_SUBSEQUENT_ACCURACY_METERS) {
             return false
         }
         val isGps = provider == LocationManager.GPS_PROVIDER
         if (!isGps) {
             val gpsIsFresh = lastGpsFixElapsedMs > 0L && (nowElapsedMs - lastGpsFixElapsedMs) <= FRESH_GPS_WINDOW_MS
-            if (gpsIsFresh) return false
-            if (hasAnyFix && accuracyMeters > MAX_NETWORK_ACCURACY_METERS) return false
+            val isFused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && provider == LocationManager.FUSED_PROVIDER
+            if (isFused) {
+                if (gpsIsFresh && accuracyMeters > 30f) return false
+                if (accuracyMeters > MAX_NETWORK_ACCURACY_METERS) return false
+            } else {
+                if (gpsIsFresh) return false
+                if (accuracyMeters > MAX_NETWORK_ACCURACY_METERS) return false
+            }
         }
         return true
     }
@@ -56,32 +84,44 @@ object OfflineLocationTracker {
     fun observeLocation(context: Context): Flow<GpsPosition?> = callbackFlow {
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
-        // Emit best known last location immediately if available, preferring recent real GPS
-        val providers = listOf(
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER
-        )
-        val candidates = providers.mapNotNull { provider ->
+        val providerCandidates = buildList {
+            add(LocationManager.GPS_PROVIDER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
+
+        val nowWallMs = System.currentTimeMillis()
+        val freshCandidates = providerCandidates.mapNotNull { provider ->
             runCatching {
-                if (locationManager.isProviderEnabled(provider)) {
+                if (locationManager.allProviders.contains(provider)) {
                     locationManager.getLastKnownLocation(provider)
                 } else {
                     null
                 }
             }.getOrNull()
+        }.filter { loc ->
+            isFreshFixTimestamp(loc.time, nowWallMs)
         }
-        val nowWallMs = System.currentTimeMillis()
-        val recentGps = candidates.firstOrNull {
-            it.provider == LocationManager.GPS_PROVIDER && (nowWallMs - it.time) <= 60_000L
-        }
-        val bestLast = recentGps ?: candidates.maxByOrNull { it.time }
+
+        val recentGps = freshCandidates
+            .filter { it.provider == LocationManager.GPS_PROVIDER && (nowWallMs - it.time) <= 45_000L }
+            .maxByOrNull { it.time }
+        val bestLast = recentGps ?: freshCandidates.maxByOrNull { it.time }
 
         var lastLocation: Location? = bestLast
+        var lastAcceptedFixElapsedMs = if (bestLast != null) {
+            val ageMs = (nowWallMs - bestLast.time).coerceAtLeast(0L)
+            (SystemClock.elapsedRealtime() - ageMs).coerceAtLeast(1L)
+        } else {
+            0L
+        }
         var lastGpsFixElapsedMs = if (bestLast?.provider == LocationManager.GPS_PROVIDER &&
             (nowWallMs - bestLast.time) <= FRESH_GPS_WINDOW_MS
         ) {
-            SystemClock.elapsedRealtime()
+            lastAcceptedFixElapsedMs
         } else {
             0L
         }
@@ -100,7 +140,7 @@ object OfflineLocationTracker {
             return GpsPosition(
                 latitude = latitude,
                 longitude = longitude,
-                accuracyMeters = accuracy,
+                accuracyMeters = if (hasAccuracy()) accuracy else 25f,
                 bearing = computedBearing,
                 speedMps = if (hasSpeed()) speed else 0f,
                 provider = provider ?: "gps",
@@ -108,10 +148,16 @@ object OfflineLocationTracker {
             )
         }
 
-        trySend(bestLast?.toGpsPosition())
+        if (bestLast != null) {
+            trySend(bestLast.toGpsPosition())
+        }
 
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
+                val nowCallbackWallMs = System.currentTimeMillis()
+                if (location.time > 0L && !isFreshFixTimestamp(location.time, nowCallbackWallMs)) {
+                    return
+                }
                 val nowElapsed = SystemClock.elapsedRealtime()
                 val acc = if (location.hasAccuracy()) location.accuracy else 25f
                 if (!shouldAcceptLocationFix(
@@ -119,11 +165,13 @@ object OfflineLocationTracker {
                         accuracyMeters = acc,
                         nowElapsedMs = nowElapsed,
                         lastGpsFixElapsedMs = lastGpsFixElapsedMs,
-                        hasAnyFix = lastLocation != null
+                        hasAnyFix = lastLocation != null,
+                        lastAcceptedFixElapsedMs = lastAcceptedFixElapsedMs
                     )
                 ) {
                     return
                 }
+                lastAcceptedFixElapsedMs = nowElapsed
                 if (location.provider == LocationManager.GPS_PROVIDER) {
                     lastGpsFixElapsedMs = nowElapsed
                 }
@@ -136,18 +184,30 @@ object OfflineLocationTracker {
             override fun onProviderDisabled(provider: String) {}
         }
 
-        val registered = mutableListOf<String>()
-        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+        for (provider in providerCandidates) {
             runCatching {
                 if (locationManager.allProviders.contains(provider)) {
-                    locationManager.requestLocationUpdates(
-                        provider,
-                        500L,
-                        0f,
-                        listener,
-                        Looper.getMainLooper()
-                    )
-                    registered.add(provider)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val req = LocationRequest.Builder(500L)
+                            .setMinUpdateIntervalMillis(250L)
+                            .setMinUpdateDistanceMeters(0f)
+                            .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+                            .build()
+                        locationManager.requestLocationUpdates(
+                            provider,
+                            req,
+                            context.mainExecutor,
+                            listener
+                        )
+                    } else {
+                        locationManager.requestLocationUpdates(
+                            provider,
+                            500L,
+                            0f,
+                            listener,
+                            Looper.getMainLooper()
+                        )
+                    }
                 }
             }
         }

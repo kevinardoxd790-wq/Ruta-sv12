@@ -119,15 +119,16 @@ class OfflineMapDataManager(private val context: Context) {
 
                     // 2. Copy bundled GraphHopper routing graph for El Salvador (or download fallback)
                     val ghDir = File(offlineDir, "el-salvador-gh")
-                    val markerFile = File(ghDir, ".sv_graph_ready_gh53")
+                    val markerFile = File(ghDir, ".sv_graph_ready_gh53_tc2")
                     val ghZipFile = File(offlineDir, "el-salvador-gh53.zip")
                     if (!markerFile.exists()) {
                         onProgress(
                             OfflineInitState.Preparing(
-                                "Preparando red de carreteras y rutas sin internet…",
+                                "Actualizando red vial y restricciones de giro sin internet…",
                                 0.42f
                             )
                         )
+                        if (ghZipFile.exists()) ghZipFile.delete()
                         if (!ghZipFile.exists() || ghZipFile.length() < 100_000L) {
                             val copiedGhAsset = runCatching {
                                 context.assets.open("el-salvador-gh53.zip").use { input ->
@@ -200,8 +201,14 @@ class OfflineMapDataManager(private val context: Context) {
                     val gh = GraphHopper().apply {
                         graphHopperLocation = ghDir.absolutePath
                         setProfiles(
-                            Profile("car").setVehicle("car").setWeighting("fastest"),
-                            Profile("foot").setVehicle("foot").setWeighting("fastest")
+                            Profile("car")
+                                .setVehicle("car")
+                                .setWeighting("fastest")
+                                .setTurnCosts(true)
+                                .putHint(Parameters.Routing.U_TURN_COSTS, 120),
+                            Profile("foot")
+                                .setVehicle("foot")
+                                .setWeighting("fastest")
                         )
                         chPreparationHandler.setCHProfiles(
                             CHProfile("car"),
@@ -433,7 +440,7 @@ class OfflineMapDataManager(private val context: Context) {
             req.algorithm = Parameters.Algorithms.ASTAR_BI
             if (bearingDeg != null) {
                 req.setHeadings(listOf(bearingDeg.toDouble(), Double.NaN))
-                req.putHint(Parameters.Routing.HEADING_PENALTY, 350.0)
+                req.putHint(Parameters.Routing.HEADING_PENALTY, 500.0)
             }
             if (blocks.isNotEmpty()) {
                 req.putHint(Parameters.Routing.BLOCK_AREA, formatBlockAreaHint(blocks))

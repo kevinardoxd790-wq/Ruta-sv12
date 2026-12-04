@@ -153,6 +153,32 @@ class BlockedTurnAndDetourTest {
                 hasAnyFix = true
             )
         )
+        // Reject 2-hour-old cached fix (Centro Histórico problem)
+        val nowWall = 1_700_000_000_000L
+        assertFalse(
+            OfflineLocationTracker.isFreshFixTimestamp(
+                fixTimeWallMs = nowWall - 2L * 3_600_000L,
+                nowWallMs = nowWall
+            )
+        )
+        // Accept recent cached fix within 2 minutes
+        assertTrue(
+            OfflineLocationTracker.isFreshFixTimestamp(
+                fixTimeWallMs = nowWall - 30_000L,
+                nowWallMs = nowWall
+            )
+        )
+        // After standby gap (>45s without fix), accept cold-start recovery fix up to 250m
+        assertTrue(
+            OfflineLocationTracker.shouldAcceptLocationFix(
+                provider = LocationManager.GPS_PROVIDER,
+                accuracyMeters = 140f,
+                nowElapsedMs = 80_000L,
+                lastGpsFixElapsedMs = 10_000L,
+                hasAnyFix = true,
+                lastAcceptedFixElapsedMs = 10_000L
+            )
+        )
     }
 
     @Test
@@ -219,5 +245,29 @@ class BlockedTurnAndDetourTest {
         val distFromCorner = OfflineLocationTracker.haversineMeters(corner.latitude, corner.longitude, target.lat, target.lon)
         assertTrue("Expected block inside 3a Calle (~30m from corner), got $distFromCorner", distFromCorner in 20.0..40.0)
         assertTrue(RouteGeometry.shortestAngleDiffDegrees(target.bearingDeg, 0f) < 10f)
+    }
+
+    @Test
+    fun bundledTurnRestrictedGraphRoutesCarWithHeadingAndBlockArea() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val manager = OfflineMapDataManager(app)
+        val init = manager.initialize {}
+        assertTrue("Expected Ready init state, got $init", init is com.example.map.OfflineInitState.Ready)
+
+        // Route inside San Salvador with heading + block zone using turn_costs=true + ASTAR_BI
+        val routeRes = manager.calculateRoute(
+            startLat = 13.6985,
+            startLon = -89.1914,
+            endLat = 13.7015,
+            endLon = -89.2245,
+            profile = RouteProfile.CAR,
+            originBearingDegrees = 270f,
+            blockedZones = listOf(RouteBlockZone(13.6992, -89.2050, 14.0))
+        )
+        assertTrue("Route failed: ${routeRes.exceptionOrNull()}", routeRes.isSuccess)
+        val route = routeRes.getOrThrow()
+        assertTrue(route.totalDistanceMeters > 500.0)
+        assertTrue(route.steps.isNotEmpty())
+        manager.close()
     }
 }

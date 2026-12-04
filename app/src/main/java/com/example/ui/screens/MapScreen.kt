@@ -86,7 +86,6 @@ import com.example.ui.MainViewModel
 import com.example.ui.components.LocationInputSheet
 import com.example.ui.components.MapsforgeMapView
 import com.example.ui.components.SavePlaceDialog
-import com.example.ui.components.WazeBlackTopManeuverBar
 import com.example.ui.theme.AppIcons
 import com.example.util.CoordinateParser
 import com.graphhopper.util.Instruction
@@ -241,32 +240,14 @@ fun MapScreen(
                 }
             }
 
-            // TOP CHROME: Edge-to-edge Black Waze Banner when Route Active OR Floating Menu + GPS Pill
-            if (isRouteActive) {
-                val route = uiState.routeResult
-                val upcomingStep = route?.steps?.getOrNull(uiState.activeStepIndex + 1)
-                    ?: route?.steps?.lastOrNull()
-                val thenStep = route?.steps?.getOrNull(uiState.activeStepIndex + 2)
-                WazeBlackTopManeuverBar(
-                    step = upcomingStep,
-                    thenStep = thenStep,
-                    distanceToTurnMeters = uiState.distanceToNextTurnMeters,
-                    destinationLabel = uiState.destination?.label.orEmpty(),
-                    isRouting = uiState.isRouting,
-                    signToIcon = ::signToIcon,
-                    onOpenSteps = {
-                        if (route != null) onShowStepsSheet(true)
-                    },
-                    modifier = Modifier.align(Alignment.TopCenter)
-                )
-            } else {
+            // TOP CHROME: Full-bleed map in route mode (no turn banner, no GPS status pill); clean floating menu in browse mode
+            if (!isRouteActive) {
                 Row(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
+                        .align(Alignment.TopStart)
                         .statusBarsPadding()
                         .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
@@ -290,13 +271,13 @@ fun MapScreen(
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        tonalElevation = 4.dp,
-                        shadowElevation = 4.dp,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                        modifier = Modifier
-                            .clickable(enabled = !uiState.hasLocationPermission) {
+                    if (!uiState.hasLocationPermission) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            tonalElevation = 4.dp,
+                            shadowElevation = 4.dp,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                            modifier = Modifier.clickable {
                                 locationPermissionLauncher.launch(
                                     arrayOf(
                                         Manifest.permission.ACCESS_FINE_LOCATION,
@@ -304,50 +285,38 @@ fun MapScreen(
                                     )
                                 )
                             }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = when {
-                                    uiState.gpsPosition != null -> AppIcons.GpsFixed
-                                    !uiState.hasLocationPermission -> AppIcons.GpsOff
-                                    else -> AppIcons.OfflinePin
-                                },
-                                contentDescription = null,
-                                tint = when {
-                                    uiState.gpsPosition != null -> MaterialTheme.colorScheme.primary
-                                    !uiState.hasLocationPermission -> MaterialTheme.colorScheme.tertiary
-                                    else -> MaterialTheme.colorScheme.secondary
-                                },
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = when {
-                                    !uiState.hasLocationPermission -> "Activar GPS"
-                                    uiState.manualOrigin != null -> "Inicio manual"
-                                    uiState.gpsPosition != null -> "Offline • GPS ±${uiState.gpsPosition.accuracyMeters.roundToInt()} m"
-                                    else -> "Offline • Buscando GPS"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.GpsOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Activar GPS",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // RIGHT FLOATING MINI CONTROLS (only 2 clean circles in route mode, or zoom + night in browse mode)
+            // RIGHT FLOATING MINI CONTROLS (neatly tucked at top-right over unobstructed map)
             if (uiState.initState is OfflineInitState.Ready) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .statusBarsPadding()
                         .padding(
-                            top = if (isRouteActive) 114.dp else 72.dp,
+                            top = 10.dp,
                             end = 14.dp
                         ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),

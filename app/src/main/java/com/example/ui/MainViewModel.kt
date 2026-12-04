@@ -87,6 +87,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun onLocationPermissionChanged(granted: Boolean) =
         controller.onLocationPermissionChanged(granted)
 
+    fun onAppResumed() = controller.onAppResumed()
+
     fun onIncomingTextOrUri(rawText: String?) = controller.onIncomingTextOrUri(rawText)
 
     fun setDestinationPoint(

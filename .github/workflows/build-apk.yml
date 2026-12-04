@@ -46,10 +46,7 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Verificar datos offline de El Salvador
-        run: |
-          if [ ! -f app/src/main/assets/el-salvador.map ] || [ ! -f app/src/main/assets/el-salvador-gh53.zip ] || [ ! -f app/src/main/assets/el-salvador-pois.dat ]; then
-            gradle :app:prepareElSalvadorOfflineData --no-configuration-cache
-          fi
+        run: gradle :app:prepareElSalvadorOfflineData --no-configuration-cache
 
       - name: Compilar APK Debug
         run: gradle :app:assembleDebug --no-configuration-cache
