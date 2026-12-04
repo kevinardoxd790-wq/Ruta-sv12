@@ -5,16 +5,19 @@ import com.graphhopper.config.CHProfile;
 import com.graphhopper.config.Profile;
 import com.graphhopper.reader.ReaderElement;
 import com.graphhopper.reader.ReaderNode;
+import com.graphhopper.reader.ReaderRelation;
 import com.graphhopper.reader.ReaderWay;
 import com.graphhopper.reader.osm.OSMInputFile;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.HttpURLConnection;
 import java.net.URI;
@@ -26,6 +29,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -55,16 +59,19 @@ public class GhGraphBuilder {
         File pbfFile = new File(tmpDir, "el-salvador-latest.osm.pbf");
         File ghZipFile = new File(assetsDir, "el-salvador-gh53.zip");
         File poisGzFile = new File(assetsDir, "el-salvador-pois.dat");
+        File overtureFile = resolveOvertureFile(assetsDir);
 
         boolean needGraph = !hasTurnCostsArchive(ghZipFile);
-        boolean needPois = !poisGzFile.exists() || poisGzFile.length() < 50_000L;
+        boolean needPois = !poisGzFile.exists()
+            || poisGzFile.length() < 2_500_000L
+            || (overtureFile != null && overtureFile.lastModified() > poisGzFile.lastModified());
 
         if (needGraph || needPois) {
             downloadIfMissing(GEOFABRIK_SV_PBF_URL, pbfFile);
         }
 
         if (needPois) {
-            buildElSalvadorPoiIndex(pbfFile, poisGzFile);
+            buildElSalvadorPoiIndex(pbfFile, overtureFile, poisGzFile);
         } else {
             System.out.println("Using cached " + poisGzFile.getName() + " (" + (poisGzFile.length() / 1024) + " KB)");
         }
@@ -144,8 +151,22 @@ public class GhGraphBuilder {
         }
     }
 
-    private static void buildElSalvadorPoiIndex(File pbfFile, File outGzFile) throws Exception {
-        System.out.println("Extracting all El Salvador POIs, plazas & places from " + pbfFile.getName() + "...");
+    private static File resolveOvertureFile(File assetsDir) {
+        File[] candidates = new File[] {
+            new File("tools/overture-sv-places.dat"),
+            new File("../tools/overture-sv-places.dat"),
+            new File(assetsDir, "../../../tools/overture-sv-places.dat")
+        };
+        for (File candidate : candidates) {
+            if (candidate.exists() && candidate.isFile() && candidate.length() > 100_000L) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static void buildElSalvadorPoiIndex(File pbfFile, File overtureFile, File outGzFile) throws Exception {
+        System.out.println("Extracting all El Salvador POIs, relations, plazas & places from " + pbfFile.getName() + "...");
         int cap = 1_048_576;
         long[] nodeIds = new long[cap];
         long[] nodeCoords = new long[cap];
@@ -153,7 +174,14 @@ public class GhGraphBuilder {
         long lastId = Long.MIN_VALUE;
         boolean monotonic = true;
 
-        Map<String, PoiEntry> dedup = new HashMap<>(65_536);
+        int wayCap = 262_144;
+        long[] wayIds = new long[wayCap];
+        long[] wayCoords = new long[wayCap];
+        int wayCount = 0;
+        long lastWayId = Long.MIN_VALUE;
+        boolean monotonicWays = true;
+
+        Map<String, PoiEntry> dedup = new HashMap<>(131_072);
 
         try (OSMInputFile osm = new OSMInputFile(pbfFile)) {
             osm.setWorkerThreads(2).open();
@@ -184,7 +212,6 @@ public class GhGraphBuilder {
                         monotonic = true;
                     }
                     ReaderWay way = (ReaderWay) elem;
-                    if (!way.hasTags()) continue;
                     var refs = way.getNodes();
                     if (refs == null || refs.isEmpty()) continue;
 
@@ -204,12 +231,150 @@ public class GhGraphBuilder {
                         double avgLat = sumLat / hitCount;
                         double avgLon = sumLon / hitCount;
                         if (isInsideSvBounds(avgLat, avgLon)) {
-                            addElementIfRelevant(way, avgLat, avgLon, true, dedup);
+                            long wayId = way.getId();
+                            if (wayCount == wayIds.length) {
+                                int nextWayCap = wayIds.length + (wayIds.length >> 1);
+                                wayIds = Arrays.copyOf(wayIds, nextWayCap);
+                                wayCoords = Arrays.copyOf(wayCoords, nextWayCap);
+                            }
+                            if (wayId < lastWayId) monotonicWays = false;
+                            lastWayId = wayId;
+                            wayIds[wayCount] = wayId;
+                            wayCoords[wayCount] = packCoord(avgLat, avgLon);
+                            wayCount++;
+
+                            if (way.hasTags()) {
+                                addElementIfRelevant(way, avgLat, avgLon, true, dedup);
+                            }
+                        }
+                    }
+                } else if (elem.isType(ReaderElement.RELATION)) {
+                    if (!monotonic) {
+                        sortParallelNodes(nodeIds, nodeCoords, nodeCount);
+                        monotonic = true;
+                    }
+                    if (!monotonicWays) {
+                        sortParallelNodes(wayIds, wayCoords, wayCount);
+                        monotonicWays = true;
+                    }
+                    ReaderRelation rel = (ReaderRelation) elem;
+                    if (!rel.hasTags()) continue;
+                    String relType = rel.getTag("type");
+                    if ("route".equals(relType)
+                        || "route_master".equals(relType)
+                        || "restriction".equals(relType)
+                        || "boundary".equals(relType)
+                        || "associatedStreet".equals(relType)) {
+                        continue;
+                    }
+                    var members = rel.getMembers();
+                    if (members == null || members.isEmpty()) continue;
+
+                    double outerLat = 0.0;
+                    double outerLon = 0.0;
+                    int outerHits = 0;
+                    double anyLat = 0.0;
+                    double anyLon = 0.0;
+                    int anyHits = 0;
+
+                    for (ReaderRelation.Member member : members) {
+                        long packed = Long.MIN_VALUE;
+                        if (member.getType() == ReaderRelation.Member.WAY) {
+                            int idx = Arrays.binarySearch(wayIds, 0, wayCount, member.getRef());
+                            if (idx >= 0) packed = wayCoords[idx];
+                        } else if (member.getType() == ReaderRelation.Member.NODE) {
+                            int idx = Arrays.binarySearch(nodeIds, 0, nodeCount, member.getRef());
+                            if (idx >= 0) packed = nodeCoords[idx];
+                        }
+                        if (packed != Long.MIN_VALUE) {
+                            double lat = unpackLat(packed);
+                            double lon = unpackLon(packed);
+                            if ("outer".equals(member.getRole())) {
+                                outerLat += lat;
+                                outerLon += lon;
+                                outerHits++;
+                            }
+                            anyLat += lat;
+                            anyLon += lon;
+                            anyHits++;
+                        }
+                    }
+
+                    int useHits = outerHits > 0 ? outerHits : anyHits;
+                    if (useHits > 0) {
+                        double avgLat = (outerHits > 0 ? outerLat : anyLat) / useHits;
+                        double avgLon = (outerHits > 0 ? outerLon : anyLon) / useHits;
+                        if (isInsideSvBounds(avgLat, avgLon)) {
+                            addElementIfRelevant(rel, avgLat, avgLon, true, dedup);
                         }
                     }
                 }
             }
         }
+
+        int osmCount = dedup.size();
+        int overtureLoaded = 0;
+        if (overtureFile != null) {
+            System.out.println("Merging Overture Maps places from " + overtureFile.getAbsolutePath() + "...");
+            try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(
+                    new GZIPInputStream(new BufferedInputStream(new FileInputStream(overtureFile))),
+                    StandardCharsets.UTF_8
+                ),
+                32768
+            )) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    String[] parts = line.split("\t", -1);
+                    if (parts.length < 7) continue;
+                    String name = cleanOvertureField(parts[0]);
+                    if (name.length() < 2) continue;
+                    String category = cleanOvertureField(parts[2]);
+                    if (category.isEmpty()) category = "Comercio / Local";
+                    String subtitle = cleanOvertureSubtitle(parts[3]);
+                    double lat;
+                    double lon;
+                    int priority;
+                    try {
+                        lat = Double.parseDouble(parts[4].trim());
+                        lon = Double.parseDouble(parts[5].trim());
+                        priority = Integer.parseInt(parts[6].trim());
+                    } catch (NumberFormatException ignored) {
+                        continue;
+                    }
+                    if (!isInsideSvBounds(lat, lon)) continue;
+
+                    String normalizedName = normalizeText(name);
+                    if (normalizedName.length() < 2) continue;
+                    String rawSearch = cleanOvertureField(parts[1]) + " " + category + " " + subtitle;
+                    String searchText = normalizeText(rawSearch);
+                    if (searchText.length() < 2) searchText = normalizedName;
+
+                    double cellScale = (priority <= 1) ? 80.0 : 350.0;
+                    String key = normalizedName + "|" + (int) (lat * cellScale) + "|" + (int) (lon * cellScale);
+                    PoiEntry existing = dedup.get(key);
+                    if (existing == null || priority > existing.rankPriority) {
+                        dedup.put(key, new PoiEntry(name, searchText, category, subtitle, lat, lon, priority));
+                    } else if ("El Salvador (Offline)".equals(existing.subtitle)
+                        && !"El Salvador (Offline)".equals(subtitle)) {
+                        dedup.put(
+                            key,
+                            new PoiEntry(
+                                existing.name,
+                                existing.searchText + " " + searchText,
+                                existing.category,
+                                subtitle,
+                                existing.lat,
+                                existing.lon,
+                                existing.rankPriority
+                            )
+                        );
+                    }
+                    overtureLoaded++;
+                }
+            }
+        }
+        System.out.println("Combined POIs: OSM=" + osmCount + ", Overture read=" + overtureLoaded + ", unique merged=" + dedup.size());
 
         File part = new File(outGzFile.getAbsolutePath() + ".part");
         try (BufferedWriter writer = new BufferedWriter(
@@ -272,6 +437,10 @@ public class GhGraphBuilder {
         String building = elem.getTag("building");
         String publicTransport = elem.getTag("public_transport");
         String highway = elem.getTag("highway");
+        String aeroway = elem.getTag("aeroway");
+        String historic = elem.getTag("historic");
+        String manMade = elem.getTag("man_made");
+        String operator = elem.getTag("operator");
 
         String category;
         int priority;
@@ -387,6 +556,15 @@ public class GhGraphBuilder {
         } else if (building != null) {
             category = "Edificio / Local";
             priority = 3;
+        } else if (aeroway != null) {
+            category = "Aeropuerto / Helipuerto";
+            priority = ("aerodrome".equals(aeroway) || "terminal".equals(aeroway)) ? 5 : 4;
+        } else if (historic != null) {
+            category = "Sitio histórico / Monumento";
+            priority = 4;
+        } else if (manMade != null) {
+            category = "Punto de referencia";
+            priority = 3;
         } else if ("commercial".equals(landuse) || "industrial".equals(landuse)) {
             category = "Zona comercial";
             priority = 3;
@@ -414,6 +592,7 @@ public class GhGraphBuilder {
         if (altName != null) searchRaw.append(' ').append(altName);
         if (shortName != null) searchRaw.append(' ').append(shortName);
         if (brand != null) searchRaw.append(' ').append(brand);
+        if (operator != null) searchRaw.append(' ').append(operator);
         searchRaw.append(' ').append(category).append(' ').append(subtitle);
 
         String normalizedName = normalizeText(name);
@@ -455,6 +634,25 @@ public class GhGraphBuilder {
 
     private static String sanitizeTab(String s) {
         return s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim();
+    }
+
+    private static String cleanOvertureField(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replace("\"", "").trim();
+        return cleaned.equalsIgnoreCase("null") ? "" : cleaned;
+    }
+
+    private static String cleanOvertureSubtitle(String raw) {
+        if (raw == null) return "El Salvador (Offline)";
+        String[] tokens = raw.split(",");
+        StringBuilder sb = new StringBuilder();
+        for (String token : tokens) {
+            String s = token.replace("\"", "").trim();
+            if (s.isEmpty() || s.equalsIgnoreCase("null")) continue;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(s);
+        }
+        return sb.length() > 0 ? sb.toString() : "El Salvador (Offline)";
     }
 
     private static String normalizeText(String raw) {

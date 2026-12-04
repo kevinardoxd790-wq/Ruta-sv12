@@ -206,7 +206,7 @@ fun MapsforgeMapView(
         if (zoomCommandNonce == 0) return@LaunchedEffect
         val mv = mapViewRef ?: return@LaunchedEffect
         val cur = mv.model.mapViewPosition.zoomLevel.toInt()
-        val next = (cur + zoomDelta).coerceIn(6, 20).toByte()
+        val next = (cur + zoomDelta).coerceIn(6, 22).toByte()
         mv.model.mapViewPosition.setZoomLevel(next)
     }
 
@@ -229,10 +229,10 @@ fun MapsforgeMapView(
                     val cur = mv.model.mapViewPosition.zoomLevel.toInt()
                     if (accumScale >= 1.35f) {
                         accumScale = 1f
-                        mv.model.mapViewPosition.setZoomLevel((cur + 1).coerceIn(6, 20).toByte())
+                        mv.model.mapViewPosition.setZoomLevel((cur + 1).coerceIn(6, 22).toByte())
                     } else if (accumScale <= 0.72f) {
                         accumScale = 1f
-                        mv.model.mapViewPosition.setZoomLevel((cur - 1).coerceIn(6, 20).toByte())
+                        mv.model.mapViewPosition.setZoomLevel((cur - 1).coerceIn(6, 22).toByte())
                     }
                 }
             }
@@ -602,7 +602,7 @@ fun MapsforgeMapView(
                     isClickable = true
                     mapScaleBar.isVisible = false
                     setBuiltInZoomControls(false)
-                    model.mapViewPosition.setZoomLevelMax(20.toByte())
+                    model.mapViewPosition.setZoomLevelMax(22.toByte())
                     model.mapViewPosition.setZoomLevelMin(7.toByte())
                     model.mapViewPosition.setMapViewCenterY(0.5f)
                     model.mapViewPosition.setCenter(

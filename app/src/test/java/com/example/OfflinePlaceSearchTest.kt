@@ -165,7 +165,7 @@ class OfflinePlaceSearchTest {
                 onProgress = { _, _ -> },
                 onBatch = { batch -> repo.insertBatch(batch) }
             )
-            assertTrue("Expected >40,000 El Salvador places from bundled dataset, got $total", total > 40_000)
+            assertTrue("Expected >80,000 combined OSM + Overture places, got $total", total > 80_000)
             assertEquals(total, repo.count())
 
             // Searching "plaza" from Santa Tecla / San Salvador must surface local plazas nearby
@@ -176,6 +176,14 @@ class OfflinePlaceSearchTest {
             assertTrue(
                 "Closest plaza should be near San Salvador/La Libertad (< 15 km), got ${plazaMatches.first().name} at ${plazaMatches.first().distanceMeters}",
                 (plazaMatches.first().distanceMeters ?: Double.MAX_VALUE) < 15_000.0
+            )
+
+            // Overture-sourced place lookup + clean subtitle formatting
+            val cobanosMatches = repo.search("cobanos", 13.525, -89.800, maxResults = 10)
+            assertTrue("Expected Los Cobanos matches", cobanosMatches.isNotEmpty())
+            assertTrue(
+                "Subtitles should not contain raw CSV double-quote artifacts",
+                cobanosMatches.none { it.subtitle.contains("\"\"") }
             )
         } finally {
             db.close()

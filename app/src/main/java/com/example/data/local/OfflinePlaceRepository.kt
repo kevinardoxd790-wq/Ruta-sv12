@@ -37,7 +37,7 @@ class OfflinePlaceRepository(private val dao: OfflinePlaceDao) {
         val queryTokens = normalizedQuery.split(' ').filter { it.isNotBlank() }
         val refLat = userLat ?: 13.6929
         val refLon = userLon ?: -89.2182
-        val candidates = dao.searchFts(ftsQuery, refLat = refLat, refLon = refLon, limit = 500)
+        val candidates = dao.searchFts(ftsQuery, refLat = refLat, refLon = refLon, limit = 1500)
         if (candidates.isEmpty()) return emptyList()
 
         return candidates

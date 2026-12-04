@@ -1057,7 +1057,7 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val SNAP_TO_ROUTE_MAX_METERS = 35.0
         private const val PREFS_NAME = "rutasv_offline_prefs"
         private const val KEY_POI_INDEX_VERSION = "offline_poi_index_version"
-        private const val CURRENT_POI_INDEX_VERSION = 2
+        private const val CURRENT_POI_INDEX_VERSION = 3
         private const val OFF_ROUTE_REROUTE_THRESHOLD_METERS = 45.0
         private const val MAX_ACCURACY_FOR_REROUTE_METERS = 55f
         private const val SILENT_REROUTE_COOLDOWN_MS = 4500L

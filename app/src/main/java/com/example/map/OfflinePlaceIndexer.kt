@@ -131,7 +131,7 @@ object OfflinePlaceIndexer {
                             }
                             lineCount++
                             if (lineCount % 2500 == 0) {
-                                val pct = (lineCount / 55_000f).coerceIn(0.05f, 0.90f)
+                                val pct = (lineCount / 110_000f).coerceIn(0.05f, 0.90f)
                                 onProgress(pct, totalInserted + batch.size)
                             }
                             line = reader.readLine()
