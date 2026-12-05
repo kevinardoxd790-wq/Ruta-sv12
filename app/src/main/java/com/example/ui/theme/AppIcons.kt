@@ -473,4 +473,81 @@ object AppIcons {
             }
         }.build()
     }
+
+    val History: ImageVector by lazy {
+        ImageVector.Builder(name = "History", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(13.0f, 3.0f)
+                curveToRelative(-4.97f, 0.0f, -9.0f, 4.03f, -9.0f, 9.0f)
+                horizontalLineTo(1.0f)
+                lineToRelative(3.89f, 3.89f)
+                lineToRelative(0.07f, 0.14f)
+                lineTo(9.0f, 12.0f)
+                horizontalLineTo(6.0f)
+                curveToRelative(0.0f, -3.87f, 3.13f, -7.0f, 7.0f, -7.0f)
+                reflectiveCurveToRelative(7.0f, 3.13f, 7.0f, 7.0f)
+                reflectiveCurveToRelative(-3.13f, 7.0f, -7.0f, 7.0f)
+                curveToRelative(-1.93f, 0.0f, -3.68f, -0.79f, -4.94f, -2.06f)
+                lineToRelative(-1.42f, 1.42f)
+                curveTo(8.27f, 19.99f, 10.51f, 21.0f, 13.0f, 21.0f)
+                curveToRelative(4.97f, 0.0f, 9.0f, -4.03f, 9.0f, -9.0f)
+                reflectiveCurveToRelative(-4.03f, -9.0f, -9.0f, -9.0f)
+                close()
+                moveTo(12.0f, 8.0f)
+                verticalLineToRelative(5.0f)
+                lineToRelative(4.28f, 2.54f)
+                lineToRelative(0.72f, -1.21f)
+                lineToRelative(-3.5f, -2.08f)
+                verticalLineTo(8.0f)
+                horizontalLineTo(12.0f)
+                close()
+            }
+        }.build()
+    }
+
+    val Traffic: ImageVector by lazy {
+        ImageVector.Builder(name = "Traffic", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(20.0f, 10.0f); horizontalLineToRelative(-3.0f); verticalLineTo(8.86f)
+                curveToRelative(1.72f, -0.45f, 3.0f, -2.0f, 3.0f, -3.86f)
+                horizontalLineToRelative(-3.0f); verticalLineTo(4.0f)
+                curveToRelative(0.0f, -0.55f, -0.45f, -1.0f, -1.0f, -1.0f)
+                horizontalLineTo(8.0f)
+                curveToRelative(-0.55f, 0.0f, -1.0f, 0.45f, -1.0f, 1.0f)
+                verticalLineToRelative(1.0f); horizontalLineTo(4.0f)
+                curveToRelative(0.0f, 1.86f, 1.28f, 3.41f, 3.0f, 3.86f)
+                verticalLineTo(10.0f); horizontalLineTo(4.0f)
+                curveToRelative(0.0f, 1.86f, 1.28f, 3.41f, 3.0f, 3.86f)
+                verticalLineTo(15.0f); horizontalLineTo(4.0f)
+                curveToRelative(0.0f, 1.86f, 1.28f, 3.41f, 3.0f, 3.86f)
+                verticalLineTo(20.0f)
+                curveToRelative(0.0f, 0.55f, 0.45f, 1.0f, 1.0f, 1.0f)
+                horizontalLineToRelative(8.0f)
+                curveToRelative(0.55f, 0.0f, 1.0f, -0.45f, 1.0f, -1.0f)
+                verticalLineToRelative(-1.14f)
+                curveToRelative(1.72f, -0.45f, 3.0f, -2.0f, 3.0f, -3.86f)
+                horizontalLineToRelative(-3.0f); verticalLineToRelative(-1.14f)
+                curveToRelative(1.72f, -0.45f, 3.0f, -2.0f, 3.0f, -3.86f)
+                close()
+                moveTo(12.0f, 19.0f)
+                curveToRelative(-1.11f, 0.0f, -2.0f, -0.9f, -2.0f, -2.0f)
+                reflectiveCurveToRelative(0.89f, -2.0f, 2.0f, -2.0f)
+                reflectiveCurveToRelative(2.0f, 0.9f, 2.0f, 2.0f)
+                reflectiveCurveToRelative(-0.89f, 2.0f, -2.0f, 2.0f)
+                close()
+                moveTo(12.0f, 14.0f)
+                curveToRelative(-1.11f, 0.0f, -2.0f, -0.9f, -2.0f, -2.0f)
+                reflectiveCurveToRelative(0.89f, -2.0f, 2.0f, -2.0f)
+                reflectiveCurveToRelative(2.0f, 0.9f, 2.0f, 2.0f)
+                reflectiveCurveToRelative(-0.89f, 2.0f, -2.0f, 2.0f)
+                close()
+                moveTo(12.0f, 9.0f)
+                curveToRelative(-1.11f, 0.0f, -2.0f, -0.9f, -2.0f, -2.0f)
+                reflectiveCurveToRelative(0.89f, -2.0f, 2.0f, -2.0f)
+                reflectiveCurveToRelative(2.0f, 0.9f, 2.0f, 2.0f)
+                reflectiveCurveToRelative(-0.89f, 2.0f, -2.0f, 2.0f)
+                close()
+            }
+        }.build()
+    }
 }

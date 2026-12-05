@@ -9,6 +9,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.OfflinePlaceFtsEntity
 import com.example.data.local.OfflinePlaceRepository
+import com.example.data.local.RouteHistoryRepository
+import com.example.data.local.SearchedLocationRepository
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -120,9 +125,13 @@ class OfflinePlaceSearchTest {
         )
         v1Helper.writableDatabase.close()
 
-        // Open with Room v3 + MIGRATION_1_2 + MIGRATION_2_3
+        // Open with Room v4 + MIGRATION_1_2 + MIGRATION_2_3 + MIGRATION_3_4
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4
+            )
             .allowMainThreadQueries()
             .build()
         try {
@@ -188,5 +197,93 @@ class OfflinePlaceSearchTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun routeHistoryAndSearchedLocationPersistAndSurviveFtsReindex() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val offlineRepo = OfflinePlaceRepository(db.offlinePlaceDao())
+            val historyRepo = RouteHistoryRepository(db.routeHistoryDao())
+            val searchRepo = SearchedLocationRepository(db.searchedLocationDao(), db.offlinePlaceDao())
+
+            // Route history records and deduplicates rapid consecutive reroutes within 60m
+            historyRepo.recordRoute(
+                originLabel = "Mi GPS",
+                originLat = 13.7000,
+                originLon = -89.2200,
+                destinationLabel = "Metrocentro San Salvador",
+                destinationLat = 13.7056,
+                destinationLon = -89.2116,
+                profileName = "CAR",
+                distanceMeters = 1850.0,
+                durationMillis = 240_000L
+            )
+            historyRepo.recordRoute(
+                originLabel = "Mi GPS",
+                originLat = 13.7002,
+                originLon = -89.2201,
+                destinationLabel = "Metrocentro San Salvador",
+                destinationLat = 13.70565,
+                destinationLon = -89.21162,
+                profileName = "CAR",
+                distanceMeters = 1800.0,
+                durationMillis = 230_000L
+            )
+            val historyItems = db.routeHistoryDao().getAll()
+            assertEquals(1, historyItems.size)
+            assertEquals("Metrocentro San Salvador", historyItems.first().destinationLabel)
+
+            // Saving a searched custom name persists in searched_locations and stays indexed across FTS clear+reindex
+            searchRepo.saveSearchedLocation(
+                name = "Bodega Secreta Soyapango",
+                searchQuery = "13.7105, -89.1422",
+                category = "Guardado local",
+                subtitle = "Ubicación guardada en tu teléfono",
+                latitude = 13.7105,
+                longitude = -89.1422
+            )
+            assertEquals(1, db.searchedLocationDao().getAll().size)
+
+            offlineRepo.clearAll()
+            assertEquals(0, offlineRepo.count())
+            searchRepo.reindexSavedSearchesIntoFts()
+
+            val ftsMatches = offlineRepo.search("bodega secreta", 13.7000, -89.2000)
+            assertTrue("Expected locally searched name to survive FTS rebuild", ftsMatches.isNotEmpty())
+            assertEquals("Bodega Secreta Soyapango", ftsMatches.first().name)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun bundledTrafficSignalsAssetContainsElSalvadorIntersections() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val coords = mutableListOf<Pair<Double, Double>>()
+        context.assets.open("el-salvador-signals.dat").use { raw ->
+            BufferedReader(InputStreamReader(GZIPInputStream(raw))).use { reader ->
+                var line = reader.readLine()
+                while (line != null) {
+                    val parts = line.split('\t')
+                    if (parts.size >= 2) {
+                        val lat = parts[0].toDoubleOrNull()
+                        val lon = parts[1].toDoubleOrNull()
+                        if (lat != null && lon != null) {
+                            coords.add(lat to lon)
+                        }
+                    }
+                    line = reader.readLine()
+                }
+            }
+        }
+        assertTrue("Expected >100 traffic signals in El Salvador, got ${coords.size}", coords.size > 100)
+        assertTrue(
+            "All signals should lie inside El Salvador bounds",
+            coords.all { (lat, lon) -> lat in 13.05..14.55 && lon in -90.25..-87.60 }
+        )
     }
 }

@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -55,7 +56,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.ElSalvadorPlaces
 import com.example.data.local.OfflinePlaceFtsEntity
 import com.example.data.local.OfflinePlaceMatch
+import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
+import com.example.data.local.SearchedLocationEntity
 import com.example.ui.MainViewModel
 import com.example.ui.theme.AppIcons
 import com.example.util.CoordinateParseResult
@@ -66,6 +69,8 @@ import com.example.util.GoogleMapsLinkResolver
 @Composable
 fun LocationInputSheet(
     savedPlaces: List<SavedPlaceEntity>,
+    searchedLocations: List<SearchedLocationEntity>,
+    routeHistory: List<RouteHistoryEntity>,
     query: String,
     offlineSearchResults: List<OfflinePlaceMatch>,
     isIndexingOfflinePlaces: Boolean,
@@ -73,6 +78,10 @@ fun LocationInputSheet(
     onQueryChanged: (String) -> Unit,
     onDismiss: () -> Unit,
     onSelectDestination: (lat: Double, lon: Double, label: String?) -> Unit,
+    onSelectSearchedDestination: (lat: Double, lon: Double, label: String, category: String, subtitle: String, rawQuery: String) -> Unit,
+    onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
+    onDeleteSearchedLocation: (Int) -> Unit,
+    onDeleteHistoryItem: (Int) -> Unit,
     onSelectOrigin: (lat: Double, lon: Double, label: String?) -> Unit,
     onUseGpsOrigin: () -> Unit
 ) {
@@ -96,6 +105,19 @@ fun LocationInputSheet(
                 OfflinePlaceFtsEntity.normalizeText(it.category).contains(q)
         }
     }
+
+    val filteredRecentSearches = remember(query, searchedLocations) {
+        val q = OfflinePlaceFtsEntity.normalizeText(query)
+        if (q.isEmpty()) searchedLocations.take(6)
+        else searchedLocations.filter {
+            it.normalizedName.contains(q) ||
+                OfflinePlaceFtsEntity.normalizeText(it.searchQuery).contains(q) ||
+                OfflinePlaceFtsEntity.normalizeText(it.subtitle).contains(q)
+        }.take(6)
+    }
+
+    val recentHistory = remember(routeHistory) { routeHistory.take(4) }
+
     val filteredGazetteer = remember(query) {
         ElSalvadorPlaces.search(query)
     }
@@ -105,6 +127,7 @@ fun LocationInputSheet(
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        KeepScreenOnEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -222,9 +245,17 @@ fun LocationInputSheet(
 
             Spacer(Modifier.height(12.dp))
 
-            // Instant Coordinate Recognition Card
+            // Instant Coordinate Recognition Card with local naming
             when (val currentResult = parseResult) {
                 is CoordinateParseResult.Success -> {
+                    var customName by remember(
+                        currentResult.latitude,
+                        currentResult.longitude,
+                        currentResult.label
+                    ) {
+                        mutableStateOf(currentResult.label.orEmpty())
+                    }
+
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -264,15 +295,38 @@ fun LocationInputSheet(
                                     color = MaterialTheme.colorScheme.error
                                 )
                             }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = customName,
+                                onValueChange = { customName = it },
+                                label = { Text("Nombre para recordar en tu teléfono (opcional)") },
+                                placeholder = { Text("Ej. Bodega Soyapango, Casa abuela…") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("parsed_coord_custom_name_input")
+                            )
                             Spacer(Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = {
-                                        onSelectDestination(
-                                            currentResult.latitude,
-                                            currentResult.longitude,
-                                            currentResult.label
-                                        )
+                                        val cleanLabel = customName.trim().ifEmpty { currentResult.label.orEmpty().trim() }
+                                        if (cleanLabel.isNotEmpty()) {
+                                            onSelectSearchedDestination(
+                                                currentResult.latitude,
+                                                currentResult.longitude,
+                                                cleanLabel,
+                                                "Guardado local",
+                                                "Ubicación guardada en tu teléfono",
+                                                query
+                                            )
+                                        } else {
+                                            onSelectDestination(
+                                                currentResult.latitude,
+                                                currentResult.longitude,
+                                                null
+                                            )
+                                        }
                                     },
                                     modifier = Modifier
                                         .weight(1f)
@@ -285,10 +339,11 @@ fun LocationInputSheet(
                                 }
                                 OutlinedButton(
                                     onClick = {
+                                        val cleanLabel = customName.trim().ifEmpty { currentResult.label }
                                         onSelectOrigin(
                                             currentResult.latitude,
                                             currentResult.longitude,
-                                            currentResult.label
+                                            cleanLabel
                                         )
                                         onDismiss()
                                     },
@@ -338,7 +393,7 @@ fun LocationInputSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp),
+                    .heightIn(max = 380.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (filteredSaved.isNotEmpty()) {
@@ -355,10 +410,66 @@ fun LocationInputSheet(
                             title = place.name,
                             subtitle = "${place.category} • ${CoordinateParser.formatCoordinates(place.latitude, place.longitude)}",
                             distanceLabel = null,
-                            isSaved = true,
+                            leadingIcon = AppIcons.Bookmark,
+                            highlighted = true,
                             onClick = {
                                 onSelectDestination(place.latitude, place.longitude, place.name)
                             }
+                        )
+                    }
+                    item { HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp)) }
+                }
+
+                if (filteredRecentSearches.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "BÚSQUEDAS EN ESTE TELÉFONO",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                    items(filteredRecentSearches, key = { "recent_search_${it.id}" }) { searched ->
+                        PlaceSuggestionRow(
+                            title = searched.name,
+                            subtitle = "${searched.category} • ${searched.subtitle}",
+                            distanceLabel = if (searched.searchCount > 1) "${searched.searchCount}x" else null,
+                            leadingIcon = AppIcons.History,
+                            highlighted = false,
+                            onClick = {
+                                onSelectSearchedDestination(
+                                    searched.latitude,
+                                    searched.longitude,
+                                    searched.name,
+                                    searched.category,
+                                    searched.subtitle,
+                                    query.ifBlank { searched.searchQuery }
+                                )
+                            },
+                            onDeleteClick = { onDeleteSearchedLocation(searched.id) }
+                        )
+                    }
+                    item { HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp)) }
+                }
+
+                if (query.trim().length < 2 && recentHistory.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "HISTORIAL DE RUTAS",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                    items(recentHistory, key = { "hist_sheet_${it.id}" }) { hist ->
+                        PlaceSuggestionRow(
+                            title = hist.destinationLabel,
+                            subtitle = "Desde ${hist.originLabel} • ${MainViewModel.formatDistance(hist.distanceMeters)}",
+                            distanceLabel = MainViewModel.formatDuration(hist.durationMillis),
+                            leadingIcon = AppIcons.Directions,
+                            highlighted = false,
+                            onClick = { onOpenHistoryItem(hist) },
+                            onDeleteClick = { onDeleteHistoryItem(hist.id) }
                         )
                     }
                     item { HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp)) }
@@ -383,9 +494,17 @@ fun LocationInputSheet(
                                 title = match.name,
                                 subtitle = "${match.category} • ${match.subtitle}",
                                 distanceLabel = distText,
-                                isSaved = false,
+                                leadingIcon = Icons.Default.LocationOn,
+                                highlighted = false,
                                 onClick = {
-                                    onSelectDestination(match.latitude, match.longitude, match.name)
+                                    onSelectSearchedDestination(
+                                        match.latitude,
+                                        match.longitude,
+                                        match.name,
+                                        match.category,
+                                        match.subtitle,
+                                        query
+                                    )
                                 }
                             )
                         }
@@ -395,9 +514,17 @@ fun LocationInputSheet(
                                 title = place.name,
                                 subtitle = "${place.type} • ${place.department}",
                                 distanceLabel = null,
-                                isSaved = false,
+                                leadingIcon = Icons.Default.LocationOn,
+                                highlighted = false,
                                 onClick = {
-                                    onSelectDestination(place.latitude, place.longitude, place.name)
+                                    onSelectSearchedDestination(
+                                        place.latitude,
+                                        place.longitude,
+                                        place.name,
+                                        place.type,
+                                        place.department,
+                                        query
+                                    )
                                 }
                             )
                         }
@@ -430,9 +557,17 @@ fun LocationInputSheet(
                             title = place.name,
                             subtitle = "${place.type} • ${place.department}",
                             distanceLabel = null,
-                            isSaved = false,
+                            leadingIcon = Icons.Default.LocationOn,
+                            highlighted = false,
                             onClick = {
-                                onSelectDestination(place.latitude, place.longitude, place.name)
+                                onSelectSearchedDestination(
+                                    place.latitude,
+                                    place.longitude,
+                                    place.name,
+                                    place.type,
+                                    place.department,
+                                    place.name
+                                )
                             }
                         )
                     }
@@ -447,8 +582,10 @@ private fun PlaceSuggestionRow(
     title: String,
     subtitle: String,
     distanceLabel: String?,
-    isSaved: Boolean,
-    onClick: () -> Unit
+    leadingIcon: ImageVector,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    onDeleteClick: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
@@ -456,23 +593,23 @@ private fun PlaceSuggestionRow(
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(start = 10.dp, end = if (onDeleteClick != null) 2.dp else 10.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .size(36.dp)
                 .background(
-                    color = if (isSaved) MaterialTheme.colorScheme.secondaryContainer
+                    color = if (highlighted) MaterialTheme.colorScheme.secondaryContainer
                     else MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(10.dp)
                 ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (isSaved) AppIcons.Bookmark else Icons.Default.LocationOn,
+                imageVector = leadingIcon,
                 contentDescription = null,
-                tint = if (isSaved) MaterialTheme.colorScheme.secondary
+                tint = if (highlighted) MaterialTheme.colorScheme.secondary
                 else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp)
             )
@@ -502,6 +639,19 @@ private fun PlaceSuggestionRow(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+        if (onDeleteClick != null) {
+            IconButton(
+                onClick = onDeleteClick,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Icon(
+                    AppIcons.DeleteOutline,
+                    contentDescription = "Eliminar registro local",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }

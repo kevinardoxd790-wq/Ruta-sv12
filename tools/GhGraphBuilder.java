@@ -59,21 +59,24 @@ public class GhGraphBuilder {
         File pbfFile = new File(tmpDir, "el-salvador-latest.osm.pbf");
         File ghZipFile = new File(assetsDir, "el-salvador-gh53.zip");
         File poisGzFile = new File(assetsDir, "el-salvador-pois.dat");
+        File signalsGzFile = new File(assetsDir, "el-salvador-signals.dat");
         File overtureFile = resolveOvertureFile(assetsDir);
 
         boolean needGraph = !hasTurnCostsArchive(ghZipFile);
         boolean needPois = !poisGzFile.exists()
             || poisGzFile.length() < 2_500_000L
             || (overtureFile != null && overtureFile.lastModified() > poisGzFile.lastModified());
+        boolean needSignals = !signalsGzFile.exists() || signalsGzFile.length() < 100L;
 
-        if (needGraph || needPois) {
+        if (needGraph || needPois || needSignals) {
             downloadIfMissing(GEOFABRIK_SV_PBF_URL, pbfFile);
         }
 
-        if (needPois) {
-            buildElSalvadorPoiIndex(pbfFile, overtureFile, poisGzFile);
+        if (needPois || needSignals) {
+            buildElSalvadorPoiIndex(pbfFile, overtureFile, poisGzFile, signalsGzFile);
         } else {
             System.out.println("Using cached " + poisGzFile.getName() + " (" + (poisGzFile.length() / 1024) + " KB)");
+            System.out.println("Using cached " + signalsGzFile.getName() + " (" + (signalsGzFile.length() / 1024) + " KB)");
         }
 
         new File(assetsDir, "el-salvador-gh.zip").delete();
@@ -165,8 +168,13 @@ public class GhGraphBuilder {
         return null;
     }
 
-    private static void buildElSalvadorPoiIndex(File pbfFile, File overtureFile, File outGzFile) throws Exception {
-        System.out.println("Extracting all El Salvador POIs, relations, plazas & places from " + pbfFile.getName() + "...");
+    private static void buildElSalvadorPoiIndex(
+        File pbfFile,
+        File overtureFile,
+        File outGzFile,
+        File outSignalsGzFile
+    ) throws Exception {
+        System.out.println("Extracting all El Salvador POIs, traffic signals, relations, plazas & places from " + pbfFile.getName() + "...");
         int cap = 1_048_576;
         long[] nodeIds = new long[cap];
         long[] nodeCoords = new long[cap];
@@ -182,6 +190,7 @@ public class GhGraphBuilder {
         boolean monotonicWays = true;
 
         Map<String, PoiEntry> dedup = new HashMap<>(131_072);
+        Map<String, double[]> signalDedup = new HashMap<>(4_096);
 
         try (OSMInputFile osm = new OSMInputFile(pbfFile)) {
             osm.setWorkerThreads(2).open();
@@ -204,6 +213,13 @@ public class GhGraphBuilder {
                     nodeCount++;
 
                     if (node.hasTags() && isInsideSvBounds(lat, lon)) {
+                        String hw = node.getTag("highway");
+                        String ts = node.getTag("traffic_signals");
+                        String cr = node.getTag("crossing");
+                        if ("traffic_signals".equals(hw) || "traffic_signals".equals(ts) || "traffic_signals".equals(cr)) {
+                            String sigKey = (int) Math.round(lat * 8000.0) + "|" + (int) Math.round(lon * 8000.0);
+                            signalDedup.putIfAbsent(sigKey, new double[] { lat, lon });
+                        }
                         addElementIfRelevant(node, lat, lon, false, dedup);
                     }
                 } else if (elem.isType(ReaderElement.WAY)) {
@@ -408,6 +424,26 @@ public class GhGraphBuilder {
             "Created " + outGzFile.getName() + " with " + dedup.size()
                 + " places/streets (" + (outGzFile.length() / 1024) + " KB)"
         );
+
+        File sigPart = new File(outSignalsGzFile.getAbsolutePath() + ".part");
+        try (BufferedWriter writer = new BufferedWriter(
+            new OutputStreamWriter(
+                new GZIPOutputStream(new BufferedOutputStream(new FileOutputStream(sigPart))),
+                StandardCharsets.UTF_8
+            )
+        )) {
+            for (double[] coord : signalDedup.values()) {
+                writer.write(String.format(Locale.US, "%.6f\t%.6f\n", coord[0], coord[1]));
+            }
+        }
+        if (outSignalsGzFile.exists()) outSignalsGzFile.delete();
+        if (!sigPart.renameTo(outSignalsGzFile)) {
+            throw new IOException("Could not rename " + sigPart + " to " + outSignalsGzFile);
+        }
+        System.out.println(
+            "Created " + outSignalsGzFile.getName() + " with " + signalDedup.size()
+                + " traffic signals (" + outSignalsGzFile.length() + " B)"
+        );
     }
 
     private static void addElementIfRelevant(
@@ -437,6 +473,7 @@ public class GhGraphBuilder {
         String building = elem.getTag("building");
         String publicTransport = elem.getTag("public_transport");
         String highway = elem.getTag("highway");
+        String trafficSignals = elem.getTag("traffic_signals");
         String aeroway = elem.getTag("aeroway");
         String historic = elem.getTag("historic");
         String manMade = elem.getTag("man_made");
@@ -556,6 +593,10 @@ public class GhGraphBuilder {
         } else if (building != null) {
             category = "Edificio / Local";
             priority = 3;
+        } else if ("traffic_signals".equals(highway) || "traffic_signals".equals(trafficSignals)) {
+            category = "Semáforo";
+            priority = 3;
+            if (name == null || name.isEmpty()) name = "Semáforo";
         } else if (aeroway != null) {
             category = "Aeropuerto / Helipuerto";
             priority = ("aerodrome".equals(aeroway) || "terminal".equals(aeroway)) ? 5 : 4;

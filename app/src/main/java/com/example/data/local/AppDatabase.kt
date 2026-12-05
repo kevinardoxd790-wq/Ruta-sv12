@@ -8,14 +8,22 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [SavedPlaceEntity::class, OfflinePlaceFtsEntity::class, BlockedTurnEntity::class],
-    version = 3,
+    entities = [
+        SavedPlaceEntity::class,
+        OfflinePlaceFtsEntity::class,
+        BlockedTurnEntity::class,
+        RouteHistoryEntity::class,
+        SearchedLocationEntity::class
+    ],
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun savedPlaceDao(): SavedPlaceDao
     abstract fun offlinePlaceDao(): OfflinePlaceDao
     abstract fun blockedTurnDao(): BlockedTurnDao
+    abstract fun routeHistoryDao(): RouteHistoryDao
+    abstract fun searchedLocationDao(): SearchedLocationDao
 
     companion object {
         @Volatile
@@ -59,6 +67,44 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `route_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `originLabel` TEXT NOT NULL,
+                        `originLatitude` REAL NOT NULL,
+                        `originLongitude` REAL NOT NULL,
+                        `destinationLabel` TEXT NOT NULL,
+                        `destinationLatitude` REAL NOT NULL,
+                        `destinationLongitude` REAL NOT NULL,
+                        `profileName` TEXT NOT NULL,
+                        `distanceMeters` REAL NOT NULL,
+                        `durationMillis` INTEGER NOT NULL,
+                        `timestamp` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `searched_locations` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `normalizedName` TEXT NOT NULL,
+                        `searchQuery` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `subtitle` TEXT NOT NULL,
+                        `latitude` REAL NOT NULL,
+                        `longitude` REAL NOT NULL,
+                        `searchCount` INTEGER NOT NULL,
+                        `lastSearchedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -66,7 +112,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "rutasv_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

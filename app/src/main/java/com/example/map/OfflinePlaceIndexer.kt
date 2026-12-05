@@ -280,6 +280,7 @@ object OfflinePlaceIndexer {
         var place: String? = null
         var landuse: String? = null
         var highway: String? = null
+        var trafficSignals: String? = null
         var healthcare: String? = null
         var addrCity: String? = null
         var addrStreet: String? = null

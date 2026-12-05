@@ -43,9 +43,12 @@ import com.example.ui.CursorDisplayPosition
 import com.example.ui.MapFocusTarget
 import com.example.ui.SelectedPoint
 import com.example.util.RouteGeometry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import org.mapsforge.core.graphics.Style
+import org.mapsforge.core.model.BoundingBox
 import org.mapsforge.core.model.LatLong
 import org.mapsforge.core.model.Point
 import org.mapsforge.core.model.Rotation
@@ -55,6 +58,7 @@ import org.mapsforge.map.android.graphics.AndroidGraphicFactory
 import org.mapsforge.map.android.rendertheme.AssetsRenderTheme
 import org.mapsforge.map.android.util.AndroidUtil
 import org.mapsforge.map.android.view.MapView
+import org.mapsforge.map.layer.Layer
 import org.mapsforge.map.layer.cache.InMemoryTileCache
 import org.mapsforge.map.layer.cache.TileCache
 import org.mapsforge.map.layer.overlay.Circle
@@ -62,7 +66,11 @@ import org.mapsforge.map.layer.overlay.Marker
 import org.mapsforge.map.layer.overlay.Polyline
 import org.mapsforge.map.layer.renderer.TileRendererLayer
 import org.mapsforge.map.reader.MapFile
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
+import java.nio.charset.StandardCharsets
+import java.util.zip.GZIPInputStream
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -150,8 +158,19 @@ fun MapsforgeMapView(
             destination = createPinBitmap(context, 0xFFEF4444.toInt(), 0xFFFFFFFF.toInt()),
             origin = createPinBitmap(context, 0xFF0099FF.toInt(), 0xFFFFFFFF.toInt()),
             saved = createSavedDotBitmap(context),
-            vehicle = createWazeStraightArrowBitmap(context)
+            vehicle = createWazeStraightArrowBitmap(context),
+            trafficSignal = createTrafficSignalBitmap(context)
         )
+    }
+
+    LaunchedEffect(context, overlayHolderRef, mapViewRef) {
+        val holder = overlayHolderRef ?: return@LaunchedEffect
+        val mv = mapViewRef ?: return@LaunchedEffect
+        val coords = loadOfflineTrafficSignals(context)
+        if (coords.first.isNotEmpty()) {
+            holder.trafficSignalsLayer.updateSignals(coords.first, coords.second)
+            mv.layerManager.redrawLayers()
+        }
     }
 
     val cumulativeDistances = remember(routeResult) {
@@ -248,7 +267,7 @@ fun MapsforgeMapView(
         holder.savedPlaceMarkers.forEach { layers.remove(it) }
         holder.savedPlaceMarkers.clear()
 
-        var insertIdx = 1.coerceAtMost(layers.size())
+        var insertIdx = 2.coerceAtMost(layers.size())
         for (place in savedPlaces) {
             val marker = Marker(
                 LatLong(place.latitude, place.longitude),
@@ -599,6 +618,7 @@ fun MapsforgeMapView(
                 }
 
                 val mapView = MapView(ctx).apply {
+                    keepScreenOn = true
                     isClickable = true
                     mapScaleBar.isVisible = false
                     setBuiltInZoomControls(false)
@@ -745,9 +765,12 @@ fun MapsforgeMapView(
                     isVisible = false
                 }
 
+                val trafficSignalsLayer = TrafficSignalsLayer(markerBitmaps.trafficSignal)
+
                 val holder = MapOverlayHolder(
                     outlinePaint = outlinePaint,
                     routePaint = routePaint,
+                    trafficSignalsLayer = trafficSignalsLayer,
                     outlinePolyline = outlinePolyline,
                     routePolyline = routePolyline,
                     offRoadTailPolyline = offRoadTailPolyline,
@@ -759,6 +782,7 @@ fun MapsforgeMapView(
 
                 val layers = mapView.layerManager.layers
                 layers.add(tileRenderer)
+                layers.add(trafficSignalsLayer)
                 layers.add(outlinePolyline)
                 layers.add(routePolyline)
                 layers.add(offRoadTailPolyline)
@@ -807,6 +831,7 @@ private class AnimDriveState {
 private class MapOverlayHolder(
     val outlinePaint: org.mapsforge.core.graphics.Paint,
     val routePaint: org.mapsforge.core.graphics.Paint,
+    val trafficSignalsLayer: TrafficSignalsLayer,
     val outlinePolyline: Polyline,
     val routePolyline: Polyline,
     val offRoadTailPolyline: Polyline,
@@ -816,6 +841,83 @@ private class MapOverlayHolder(
     val destinationMarker: Marker,
     val savedPlaceMarkers: MutableList<Marker> = mutableListOf()
 )
+
+private class TrafficSignalsLayer(
+    private val bitmap: org.mapsforge.core.graphics.Bitmap
+) : Layer() {
+    @Volatile
+    private var lats = DoubleArray(0)
+
+    @Volatile
+    private var lons = DoubleArray(0)
+
+    fun updateSignals(newLats: DoubleArray, newLons: DoubleArray) {
+        lats = newLats
+        lons = newLons
+    }
+
+    override fun draw(
+        boundingBox: BoundingBox,
+        zoomLevel: Byte,
+        canvas: org.mapsforge.core.graphics.Canvas,
+        topLeftPoint: Point,
+        rotation: org.mapsforge.core.model.Rotation
+    ) {
+        if (zoomLevel < 14) return
+        val latArr = lats
+        val lonArr = lons
+        if (latArr.isEmpty() || latArr.size != lonArr.size) return
+
+        val dm = displayModel ?: return
+        val mapSize = MercatorProjection.getMapSize(zoomLevel, dm.tileSize)
+        val halfW = bitmap.width / 2
+        val halfH = bitmap.height / 2
+
+        val minLat = boundingBox.minLatitude
+        val maxLat = boundingBox.maxLatitude
+        val minLon = boundingBox.minLongitude
+        val maxLon = boundingBox.maxLongitude
+
+        for (i in latArr.indices) {
+            val lat = latArr[i]
+            val lon = lonArr[i]
+            if (lat in minLat..maxLat && lon in minLon..maxLon) {
+                val px = (MercatorProjection.longitudeToPixelX(lon, mapSize) - topLeftPoint.x).toInt() - halfW
+                val py = (MercatorProjection.latitudeToPixelY(lat, mapSize) - topLeftPoint.y).toInt() - halfH
+                canvas.drawBitmap(bitmap, px, py)
+            }
+        }
+    }
+}
+
+private suspend fun loadOfflineTrafficSignals(context: Context): Pair<DoubleArray, DoubleArray> =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val lats = ArrayList<Double>(1024)
+            val lons = ArrayList<Double>(1024)
+            context.assets.open("el-salvador-signals.dat").use { rawIn ->
+                BufferedReader(
+                    InputStreamReader(GZIPInputStream(rawIn), StandardCharsets.UTF_8),
+                    16384
+                ).use { reader ->
+                    var line = reader.readLine()
+                    while (line != null) {
+                        val tabIdx = line.indexOf('\t')
+                        if (tabIdx > 0) {
+                            val lat = line.substring(0, tabIdx).toDoubleOrNull()
+                            val lon = line.substring(tabIdx + 1).toDoubleOrNull()
+                            if (lat != null && lon != null) {
+                                lats.add(lat)
+                                lons.add(lon)
+                            }
+                        }
+                        line = reader.readLine()
+                    }
+                }
+            }
+            lats.toDoubleArray() to lons.toDoubleArray()
+        }.getOrDefault(DoubleArray(0) to DoubleArray(0))
+    }
 
 private class RotationGestureDetector(private val onRotation: (Float) -> Unit) {
     private var pointerId1 = -1
@@ -902,7 +1004,8 @@ private data class MarkerBitmaps(
     val destination: org.mapsforge.core.graphics.Bitmap,
     val origin: org.mapsforge.core.graphics.Bitmap,
     val saved: org.mapsforge.core.graphics.Bitmap,
-    val vehicle: org.mapsforge.core.graphics.Bitmap
+    val vehicle: org.mapsforge.core.graphics.Bitmap,
+    val trafficSignal: org.mapsforge.core.graphics.Bitmap
 )
 
 private fun createWazeStraightArrowBitmap(context: Context): org.mapsforge.core.graphics.Bitmap {
@@ -1022,5 +1125,50 @@ private fun createSavedDotBitmap(context: Context): org.mapsforge.core.graphics.
     val c = size / 2f
     canvas.drawCircle(c, c, size * 0.40f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
     canvas.drawCircle(c, c, size * 0.28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0099FF.toInt() })
+    return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
+}
+
+private fun createTrafficSignalBitmap(context: Context): org.mapsforge.core.graphics.Bitmap {
+    val density = context.resources.displayMetrics.density
+    val width = (15 * density).toInt().coerceAtLeast(22)
+    val height = (28 * density).toInt().coerceAtLeast(40)
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+
+    val pad = 1.5f * density
+    val corner = width * 0.45f
+    val rect = android.graphics.RectF(pad, pad, width - pad, height - pad)
+
+    // White halo + dark housing
+    canvas.drawRoundRect(
+        rect,
+        corner,
+        corner,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF1E293B.toInt()
+            style = Paint.Style.FILL
+        }
+    )
+    canvas.drawRoundRect(
+        rect,
+        corner,
+        corner,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            strokeWidth = 1.6f * density
+            style = Paint.Style.STROKE
+        }
+    )
+
+    val cx = width / 2f
+    val r = (width - pad * 4f) * 0.27f
+    val cyTop = height * 0.24f
+    val cyMid = height * 0.50f
+    val cyBot = height * 0.76f
+
+    canvas.drawCircle(cx, cyTop, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFEF4444.toInt() })
+    canvas.drawCircle(cx, cyMid, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFACC15.toInt() })
+    canvas.drawCircle(cx, cyBot, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF22C55E.toInt() })
+
     return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
 }

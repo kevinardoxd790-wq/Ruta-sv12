@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AndroidGraphicFactory.createInstance(application)
         enableEdgeToEdge()
+        keepScreenAwake()
 
         val hasLocation = ContextCompat.checkSelfPermission(
             this,
@@ -52,6 +53,8 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val savedPlaces by viewModel.savedPlaces.collectAsStateWithLifecycle()
             val blockedTurns by viewModel.blockedTurns.collectAsStateWithLifecycle()
+            val routeHistory by viewModel.routeHistory.collectAsStateWithLifecycle()
+            val searchedLocations by viewModel.searchedLocations.collectAsStateWithLifecycle()
             val navController = rememberNavController()
 
             RutaSVTheme(darkTheme = uiState.isNightMode) {
@@ -64,6 +67,8 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState,
                             savedPlaces = savedPlaces,
                             blockedTurns = blockedTurns,
+                            routeHistory = routeHistory,
+                            searchedLocations = searchedLocations,
                             onPermissionResult = viewModel::onLocationPermissionChanged,
                             onOpenSavedPlaces = { navController.navigate(RouteSavedPlaces) },
                             onShowSearchSheet = viewModel::setSearchSheetVisible,
@@ -72,12 +77,14 @@ class MainActivity : ComponentActivity() {
                             onShowStepsSheet = viewModel::setStepsSheetVisible,
                             onShowSaveDialog = viewModel::setSaveDialogVisible,
                             onShowBlockedTurnsSheet = viewModel::setBlockedTurnsSheetVisible,
+                            onShowHistorySheet = viewModel::setHistorySheetVisible,
                             onToggleNightMode = viewModel::toggleNightMode,
                             onToggleVoice = viewModel::toggleVoiceGuidance,
                             onToggleCrosshairMode = viewModel::toggleCrosshairMode,
                             onSelectDestination = { lat, lon, label ->
                                 viewModel.setDestinationPoint(lat, lon, label, autoRoute = true)
                             },
+                            onSelectSearchedDestination = viewModel::selectSearchedDestination,
                             onSelectOrigin = viewModel::setOriginPoint,
                             onUseGpsOrigin = viewModel::useLiveGpsAsOrigin,
                             onUseSanSalvadorOrigin = viewModel::startSanSalvadorFallbackOriginAndRoute,
@@ -89,6 +96,11 @@ class MainActivity : ComponentActivity() {
                             onReportWrongWay = viewModel::reportWrongWayAndReroute,
                             onDeleteBlockedTurn = viewModel::deleteBlockedTurn,
                             onClearBlockedTurns = viewModel::clearBlockedTurns,
+                            onOpenHistoryItem = viewModel::openRouteHistoryItem,
+                            onDeleteHistoryItem = viewModel::deleteRouteHistoryItem,
+                            onClearRouteHistory = viewModel::clearRouteHistory,
+                            onDeleteSearchedLocation = viewModel::deleteSearchedLocation,
+                            onClearSearchedLocations = viewModel::clearSearchedLocations,
                             onClearRoute = viewModel::clearRoute,
                             onSavePlace = viewModel::saveCurrentDestination,
                             onOpenSavedPlace = viewModel::openSavedPlace,
@@ -103,12 +115,32 @@ class MainActivity : ComponentActivity() {
                     composable<RouteSavedPlaces> {
                         SavedPlacesScreen(
                             places = savedPlaces,
+                            routeHistory = routeHistory,
+                            searchedLocations = searchedLocations,
                             onBack = { navController.popBackStack() },
                             onNavigateToPlace = { place ->
                                 viewModel.openSavedPlace(place)
                                 navController.popBackStack()
                             },
+                            onOpenHistoryItem = { item ->
+                                viewModel.openRouteHistoryItem(item)
+                                navController.popBackStack()
+                            },
+                            onOpenSearchedLocation = { item ->
+                                viewModel.selectSearchedDestination(
+                                    lat = item.latitude,
+                                    lon = item.longitude,
+                                    label = item.name,
+                                    category = item.category,
+                                    subtitle = item.subtitle,
+                                    rawQuery = item.searchQuery
+                                )
+                                navController.popBackStack()
+                            },
                             onDeletePlace = viewModel::deleteSavedPlace,
+                            onDeleteHistoryItem = viewModel::deleteRouteHistoryItem,
+                            onClearHistory = viewModel::clearRouteHistory,
+                            onDeleteSearchedLocation = viewModel::deleteSearchedLocation,
                             onAddManualPlace = viewModel::saveCustomPlace
                         )
                     }
@@ -119,7 +151,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        keepScreenAwake()
         viewModel.onAppResumed()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            keepScreenAwake()
+        }
+    }
+
+    private fun keepScreenAwake() {
+        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     override fun onNewIntent(intent: Intent) {

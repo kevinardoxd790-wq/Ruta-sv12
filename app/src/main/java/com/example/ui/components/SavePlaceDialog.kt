@@ -41,6 +41,7 @@ fun SavePlaceDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
+            KeepScreenOnEffect()
             Text("Guardar punto offline", style = MaterialTheme.typography.titleLarge)
         },
         text = {

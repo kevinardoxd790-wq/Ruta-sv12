@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import com.example.data.local.BlockedTurnEntity
 import com.example.data.local.OfflinePlaceMatch
+import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
+import com.example.data.local.SearchedLocationEntity
 import com.example.location.GpsPosition
 import com.example.map.OfflineInitState
 import com.example.map.OfflineRouteResult
@@ -59,6 +61,7 @@ data class MainUiState(
     val showRouteOptionsSheet: Boolean = false,
     val showSaveDialog: Boolean = false,
     val showBlockedTurnsSheet: Boolean = false,
+    val showHistorySheet: Boolean = false,
     val pendingMessage: String? = null,
     val mapFocusRequest: MapFocusTarget? = null,
     val searchQuery: String = "",
@@ -81,6 +84,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MainUiState> = controller.uiState
     val savedPlaces: StateFlow<List<SavedPlaceEntity>> = controller.savedPlaces
     val blockedTurns: StateFlow<List<BlockedTurnEntity>> = controller.blockedTurns
+    val routeHistory: StateFlow<List<RouteHistoryEntity>> = controller.routeHistory
+    val searchedLocations: StateFlow<List<SearchedLocationEntity>> = controller.searchedLocations
 
     fun initializeOfflineData() = controller.initializeOfflineData()
 
@@ -97,6 +102,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         label: String? = null,
         autoRoute: Boolean = true
     ) = controller.setDestinationPoint(lat, lon, label, autoRoute)
+
+    fun selectSearchedDestination(
+        lat: Double,
+        lon: Double,
+        label: String,
+        category: String,
+        subtitle: String,
+        rawQuery: String
+    ) = controller.selectSearchedDestination(lat, lon, label, category, subtitle, rawQuery)
 
     fun setOriginPoint(lat: Double, lon: Double, label: String? = null) =
         controller.setOriginPoint(lat, lon, label)
@@ -148,6 +162,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setStepsSheetVisible(visible: Boolean) = controller.setStepsSheetVisible(visible)
 
     fun setSaveDialogVisible(visible: Boolean) = controller.setSaveDialogVisible(visible)
+
+    fun setHistorySheetVisible(visible: Boolean) = controller.setHistorySheetVisible(visible)
+
+    fun openRouteHistoryItem(item: RouteHistoryEntity) = controller.openRouteHistoryItem(item)
+
+    fun deleteRouteHistoryItem(id: Int) = controller.deleteRouteHistoryItem(id)
+
+    fun clearRouteHistory() = controller.clearRouteHistory()
+
+    fun deleteSearchedLocation(id: Int) = controller.deleteSearchedLocation(id)
+
+    fun clearSearchedLocations() = controller.clearSearchedLocations()
 
     fun dismissPendingMessage() = controller.dismissPendingMessage()
 

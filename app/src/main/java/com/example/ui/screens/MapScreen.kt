@@ -55,6 +55,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,18 +78,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.ElSalvadorPlaces
 import com.example.data.local.BlockedTurnEntity
+import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
+import com.example.data.local.SearchedLocationEntity
 import com.example.map.OfflineInitState
 import com.example.map.RouteProfile
 import com.example.map.RouteStep
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
+import com.example.ui.components.KeepScreenOnEffect
 import com.example.ui.components.LocationInputSheet
 import com.example.ui.components.MapsforgeMapView
 import com.example.ui.components.SavePlaceDialog
 import com.example.ui.theme.AppIcons
 import com.example.util.CoordinateParser
 import com.graphhopper.util.Instruction
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -97,6 +104,8 @@ fun MapScreen(
     uiState: MainUiState,
     savedPlaces: List<SavedPlaceEntity>,
     blockedTurns: List<BlockedTurnEntity>,
+    routeHistory: List<RouteHistoryEntity>,
+    searchedLocations: List<SearchedLocationEntity>,
     onPermissionResult: (Boolean) -> Unit,
     onOpenSavedPlaces: () -> Unit,
     onShowSearchSheet: (Boolean) -> Unit,
@@ -105,10 +114,12 @@ fun MapScreen(
     onShowStepsSheet: (Boolean) -> Unit,
     onShowSaveDialog: (Boolean) -> Unit,
     onShowBlockedTurnsSheet: (Boolean) -> Unit,
+    onShowHistorySheet: (Boolean) -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleVoice: () -> Unit,
     onToggleCrosshairMode: () -> Unit,
     onSelectDestination: (Double, Double, String?) -> Unit,
+    onSelectSearchedDestination: (Double, Double, String, String, String, String) -> Unit,
     onSelectOrigin: (Double, Double, String?) -> Unit,
     onUseGpsOrigin: () -> Unit,
     onUseSanSalvadorOrigin: () -> Unit,
@@ -120,6 +131,11 @@ fun MapScreen(
     onReportWrongWay: () -> Unit,
     onDeleteBlockedTurn: (Int) -> Unit,
     onClearBlockedTurns: () -> Unit,
+    onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
+    onDeleteHistoryItem: (Int) -> Unit,
+    onClearRouteHistory: () -> Unit,
+    onDeleteSearchedLocation: (Int) -> Unit,
+    onClearSearchedLocations: () -> Unit,
     onClearRoute: () -> Unit,
     onSavePlace: (String, String, String) -> Unit,
     onOpenSavedPlace: (SavedPlaceEntity) -> Unit,
@@ -129,6 +145,7 @@ fun MapScreen(
     onRetryInit: () -> Unit,
     onDismissMessage: () -> Unit
 ) {
+    KeepScreenOnEffect()
     val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -699,6 +716,7 @@ fun MapScreen(
                         WazeSearchBottomSheet(
                             homePlace = homePlace,
                             workPlace = workPlace,
+                            historyCount = routeHistory.size,
                             onOpenSearch = { onShowSearchSheet(true) },
                             onPasteLinkClick = {
                                 val clip = clipboard.getText()?.text
@@ -708,6 +726,7 @@ fun MapScreen(
                                     onShowSearchSheet(true)
                                 }
                             },
+                            onOpenHistory = { onShowHistorySheet(true) },
                             onOpenCrosshair = onToggleCrosshairMode,
                             onOpenSaved = onOpenSavedPlaces,
                             onShortcutPlaceClick = { place ->
@@ -727,6 +746,8 @@ fun MapScreen(
     if (uiState.showSearchSheet) {
         LocationInputSheet(
             savedPlaces = savedPlaces,
+            searchedLocations = searchedLocations,
+            routeHistory = routeHistory,
             query = uiState.searchQuery,
             offlineSearchResults = uiState.offlineSearchResults,
             isIndexingOfflinePlaces = uiState.isIndexingOfflinePlaces,
@@ -736,6 +757,10 @@ fun MapScreen(
             onSelectDestination = { lat, lon, label ->
                 onSelectDestination(lat, lon, label)
             },
+            onSelectSearchedDestination = onSelectSearchedDestination,
+            onOpenHistoryItem = onOpenHistoryItem,
+            onDeleteSearchedLocation = onDeleteSearchedLocation,
+            onDeleteHistoryItem = onDeleteHistoryItem,
             onSelectOrigin = { lat, lon, label ->
                 onSelectOrigin(lat, lon, label)
             },
@@ -747,12 +772,14 @@ fun MapScreen(
         WazeMenuBottomSheet(
             isNightMode = uiState.isNightMode,
             savedCount = savedPlaces.size,
+            historyCount = routeHistory.size,
             blockedTurnsCount = blockedTurns.size,
             onDismiss = { onShowMenuSheet(false) },
             onOpenSaved = {
                 onShowMenuSheet(false)
                 onOpenSavedPlaces()
             },
+            onOpenHistory = { onShowHistorySheet(true) },
             onOpenBlockedTurns = { onShowBlockedTurnsSheet(true) },
             onEnableCrosshair = {
                 onShowMenuSheet(false)
@@ -794,6 +821,7 @@ fun MapScreen(
             onDismissRequest = { onShowStepsSheet(false) },
             containerColor = MaterialTheme.colorScheme.surface
         ) {
+            KeepScreenOnEffect()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -888,6 +916,30 @@ fun MapScreen(
             onDismiss = { onShowBlockedTurnsSheet(false) },
             onDeleteTurn = onDeleteBlockedTurn,
             onClearAll = onClearBlockedTurns
+        )
+    }
+
+    if (uiState.showHistorySheet) {
+        WazeRouteHistoryBottomSheet(
+            routeHistory = routeHistory,
+            searchedLocations = searchedLocations,
+            onDismiss = { onShowHistorySheet(false) },
+            onOpenHistoryItem = onOpenHistoryItem,
+            onDeleteHistoryItem = onDeleteHistoryItem,
+            onClearHistory = onClearRouteHistory,
+            onOpenSearchedLocation = { item ->
+                onShowHistorySheet(false)
+                onSelectSearchedDestination(
+                    item.latitude,
+                    item.longitude,
+                    item.name,
+                    item.category,
+                    item.subtitle,
+                    item.searchQuery
+                )
+            },
+            onDeleteSearchedLocation = onDeleteSearchedLocation,
+            onClearSearchedLocations = onClearSearchedLocations
         )
     }
 }
@@ -1061,6 +1113,7 @@ private fun WazeRouteOptionsBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        KeepScreenOnEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1148,8 +1201,10 @@ private fun WazeRouteOptionsBottomSheet(
 private fun WazeSearchBottomSheet(
     homePlace: SavedPlaceEntity?,
     workPlace: SavedPlaceEntity?,
+    historyCount: Int,
     onOpenSearch: () -> Unit,
     onPasteLinkClick: () -> Unit,
+    onOpenHistory: () -> Unit,
     onOpenCrosshair: () -> Unit,
     onOpenSaved: () -> Unit,
     onShortcutPlaceClick: (SavedPlaceEntity?) -> Unit
@@ -1252,6 +1307,12 @@ private fun WazeSearchBottomSheet(
                     onClick = onPasteLinkClick
                 )
                 WazeShortcutCard(
+                    icon = AppIcons.History,
+                    title = "Historial",
+                    subtitle = if (historyCount > 0) "$historyCount rutas" else "Tus viajes",
+                    onClick = onOpenHistory
+                )
+                WazeShortcutCard(
                     icon = AppIcons.AddLocationAlt,
                     title = "Fijar pin",
                     subtitle = "En el mapa",
@@ -1321,9 +1382,11 @@ private fun WazeShortcutCard(
 private fun WazeMenuBottomSheet(
     isNightMode: Boolean,
     savedCount: Int,
+    historyCount: Int,
     blockedTurnsCount: Int,
     onDismiss: () -> Unit,
     onOpenSaved: () -> Unit,
+    onOpenHistory: () -> Unit,
     onOpenBlockedTurns: () -> Unit,
     onEnableCrosshair: () -> Unit,
     onToggleNightMode: () -> Unit,
@@ -1333,6 +1396,7 @@ private fun WazeMenuBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        KeepScreenOnEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1358,6 +1422,12 @@ private fun WazeMenuBottomSheet(
                 title = "Lugares guardados ($savedCount)",
                 subtitle = "Casa, trabajo, fincas y destinos offline",
                 onClick = onOpenSaved
+            )
+            MenuActionRow(
+                icon = AppIcons.History,
+                title = "Historial de rutas ($historyCount)",
+                subtitle = "Destinos anteriores y nombres guardados localmente",
+                onClick = onOpenHistory
             )
             MenuActionRow(
                 icon = AppIcons.DoNotDisturbOn,
@@ -1399,6 +1469,7 @@ private fun WazeBlockedTurnsBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        KeepScreenOnEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1491,6 +1562,211 @@ private fun WazeBlockedTurnsBottomSheet(
                                         contentDescription = "Quitar bloqueo",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WazeRouteHistoryBottomSheet(
+    routeHistory: List<RouteHistoryEntity>,
+    searchedLocations: List<SearchedLocationEntity>,
+    onDismiss: () -> Unit,
+    onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
+    onDeleteHistoryItem: (Int) -> Unit,
+    onClearHistory: () -> Unit,
+    onOpenSearchedLocation: (SearchedLocationEntity) -> Unit,
+    onDeleteSearchedLocation: (Int) -> Unit,
+    onClearSearchedLocations: () -> Unit
+) {
+    val dateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale("es", "SV")) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        KeepScreenOnEffect()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Historial de rutas y búsquedas",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Todo queda guardado localmente en tu teléfono",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (routeHistory.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = onClearHistory,
+                        modifier = Modifier.testTag("clear_route_history_button")
+                    ) {
+                        Text("Limpiar rutas")
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            if (routeHistory.isEmpty() && searchedLocations.isEmpty()) {
+                Text(
+                    text = "Todavía no hay rutas ni ubicaciones buscadas. Cada destino que traces o busques se guardará aquí automáticamente.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (routeHistory.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "RUTAS CALCULADAS (${routeHistory.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        items(routeHistory, key = { "sheet_rh_${it.id}" }) { item ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onOpenHistoryItem(item) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        AppIcons.Directions,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.destinationLabel,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Desde ${item.originLabel} • ${MainViewModel.formatDistance(item.distanceMeters)} • ${dateFormat.format(Date(item.timestamp))}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteHistoryItem(item.id) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            AppIcons.DeleteOutline,
+                                            contentDescription = "Eliminar ruta del historial",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (searchedLocations.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "NOMBRES BUSCADOS GUARDADOS (${searchedLocations.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                TextButton(onClick = onClearSearchedLocations) {
+                                    Text("Limpiar")
+                                }
+                            }
+                        }
+                        items(searchedLocations, key = { "sheet_sl_${it.id}" }) { searched ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onOpenSearchedLocation(searched) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        AppIcons.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = searched.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${searched.category} • ${CoordinateParser.formatCoordinates(searched.latitude, searched.longitude)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteSearchedLocation(searched.id) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            AppIcons.DeleteOutline,
+                                            contentDescription = "Eliminar búsqueda guardada",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }

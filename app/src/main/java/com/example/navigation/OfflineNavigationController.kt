@@ -12,8 +12,12 @@ import com.example.data.local.BlockedTurnEntity
 import com.example.data.local.BlockedTurnRepository
 import com.example.data.local.OfflinePlaceMatch
 import com.example.data.local.OfflinePlaceRepository
+import com.example.data.local.RouteHistoryEntity
+import com.example.data.local.RouteHistoryRepository
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SavedPlaceRepository
+import com.example.data.local.SearchedLocationEntity
+import com.example.data.local.SearchedLocationRepository
 import com.example.location.GpsPosition
 import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineInitState
@@ -55,6 +59,8 @@ class OfflineNavigationController private constructor(context: Context) {
     private val repository = SavedPlaceRepository(db.savedPlaceDao())
     private val offlinePlaceRepository = OfflinePlaceRepository(db.offlinePlaceDao())
     private val blockedTurnRepository = BlockedTurnRepository(db.blockedTurnDao())
+    private val routeHistoryRepository = RouteHistoryRepository(db.routeHistoryDao())
+    private val searchedLocationRepository = SearchedLocationRepository(db.searchedLocationDao(), db.offlinePlaceDao())
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -66,6 +72,18 @@ class OfflineNavigationController private constructor(context: Context) {
     )
 
     val blockedTurns: StateFlow<List<BlockedTurnEntity>> = blockedTurnRepository.confirmedBlocked.stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptyList()
+    )
+
+    val routeHistory: StateFlow<List<RouteHistoryEntity>> = routeHistoryRepository.history.stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptyList()
+    )
+
+    val searchedLocations: StateFlow<List<SearchedLocationEntity>> = searchedLocationRepository.recentSearches.stateIn(
         scope = scope,
         started = SharingStarted.Eagerly,
         initialValue = emptyList()
@@ -128,8 +146,10 @@ class OfflineNavigationController private constructor(context: Context) {
             val savedVersion = prefs.getInt(KEY_POI_INDEX_VERSION, 1)
             val existingCount = runCatching { offlinePlaceRepository.count() }.getOrDefault(0)
             if (savedVersion >= CURRENT_POI_INDEX_VERSION && existingCount > 1000) {
+                runCatching { searchedLocationRepository.reindexSavedSearchesIntoFts() }
+                val totalAfterSaved = runCatching { offlinePlaceRepository.count() }.getOrDefault(existingCount)
                 _uiState.update {
-                    it.copy(isIndexingOfflinePlaces = false, indexedPlacesCount = existingCount)
+                    it.copy(isIndexingOfflinePlaces = false, indexedPlacesCount = totalAfterSaved)
                 }
                 return@launch
             }
@@ -144,6 +164,7 @@ class OfflineNavigationController private constructor(context: Context) {
                         offlinePlaceRepository.insertBatch(batch)
                     }
                 )
+                runCatching { searchedLocationRepository.reindexSavedSearchesIntoFts() }
                 prefs.edit().putInt(KEY_POI_INDEX_VERSION, CURRENT_POI_INDEX_VERSION).apply()
                 _uiState.update {
                     it.copy(isIndexingOfflinePlaces = false, indexedPlacesCount = total)
@@ -533,7 +554,22 @@ class OfflineNavigationController private constructor(context: Context) {
         scope.launch {
             when (val parsed = GoogleMapsLinkResolver.resolve(rawText)) {
                 is CoordinateParseResult.Success -> {
-                    val label = parsed.label ?: "Ubicación (${CoordinateParser.formatCoordinates(parsed.latitude, parsed.longitude)})"
+                    val parsedLabel = parsed.label?.trim()?.takeIf { it.isNotEmpty() }
+                    if (parsedLabel != null) {
+                        scope.launch(Dispatchers.IO) {
+                            runCatching {
+                                searchedLocationRepository.saveSearchedLocation(
+                                    name = parsedLabel,
+                                    searchQuery = parsedLabel,
+                                    category = "Enlace Maps",
+                                    subtitle = "Enlace guardado en tu teléfono",
+                                    latitude = parsed.latitude,
+                                    longitude = parsed.longitude
+                                )
+                            }
+                        }
+                    }
+                    val label = parsedLabel ?: "Ubicación (${CoordinateParser.formatCoordinates(parsed.latitude, parsed.longitude)})"
                     setDestinationPoint(
                         lat = parsed.latitude,
                         lon = parsed.longitude,
@@ -563,6 +599,31 @@ class OfflineNavigationController private constructor(context: Context) {
                 CoordinateParseResult.Empty -> Unit
             }
         }
+    }
+
+    fun selectSearchedDestination(
+        lat: Double,
+        lon: Double,
+        label: String,
+        category: String = "Buscado / Local",
+        subtitle: String = "Guardado en tu teléfono",
+        rawQuery: String = ""
+    ) {
+        val cleanName = label.trim().ifEmpty { rawQuery.trim() }
+            .ifEmpty { "Destino (${CoordinateParser.formatCoordinates(lat, lon)})" }
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                searchedLocationRepository.saveSearchedLocation(
+                    name = cleanName,
+                    searchQuery = rawQuery,
+                    category = category,
+                    subtitle = subtitle,
+                    latitude = lat,
+                    longitude = lon
+                )
+            }
+        }
+        setDestinationPoint(lat, lon, cleanName, autoRoute = true)
     }
 
     fun setDestinationPoint(
@@ -755,6 +816,26 @@ class OfflineNavigationController private constructor(context: Context) {
                                 ?: current.currentRoadName,
                             mapFocusRequest = MapFocusTarget(focusLat, focusLon, zoom = 17.toByte())
                         )
+                    }
+                    scope.launch(Dispatchers.IO) {
+                        runCatching {
+                            val resolvedDestLabel = if (dest.label.startsWith("Destino (") && !dest.nearestRoad.isNullOrBlank()) {
+                                dest.nearestRoad
+                            } else {
+                                dest.label
+                            }
+                            routeHistoryRepository.recordRoute(
+                                originLabel = state.manualOrigin?.label ?: state.currentRoadName ?: "Mi GPS",
+                                originLat = route.origin.latitude,
+                                originLon = route.origin.longitude,
+                                destinationLabel = resolvedDestLabel,
+                                destinationLat = dest.latitude,
+                                destinationLon = dest.longitude,
+                                profileName = route.profile.name,
+                                distanceMeters = route.totalDistanceMeters,
+                                durationMillis = route.totalTimeMillis
+                            )
+                        }
                     }
                     voiceNavigator.resetRouteState()
                     voiceNavigator.onNavigationProgress(
@@ -992,23 +1073,85 @@ class OfflineNavigationController private constructor(context: Context) {
         _uiState.update { it.copy(showSaveDialog = visible, showRouteOptionsSheet = false) }
     }
 
+    fun setHistorySheetVisible(visible: Boolean) {
+        _uiState.update {
+            it.copy(
+                showHistorySheet = visible,
+                showMenuSheet = false,
+                showRouteOptionsSheet = false
+            )
+        }
+    }
+
+    fun openRouteHistoryItem(item: RouteHistoryEntity) {
+        val profile = RouteProfile.entries.firstOrNull { it.name == item.profileName } ?: RouteProfile.CAR
+        _uiState.update {
+            it.copy(
+                selectedProfile = profile,
+                showHistorySheet = false,
+                showSearchSheet = false,
+                showMenuSheet = false
+            )
+        }
+        setDestinationPoint(
+            lat = item.destinationLatitude,
+            lon = item.destinationLongitude,
+            label = item.destinationLabel,
+            autoRoute = true
+        )
+    }
+
+    fun deleteRouteHistoryItem(id: Int) {
+        scope.launch(Dispatchers.IO) {
+            routeHistoryRepository.deleteById(id)
+        }
+    }
+
+    fun clearRouteHistory() {
+        scope.launch(Dispatchers.IO) {
+            routeHistoryRepository.clearAll()
+        }
+    }
+
+    fun deleteSearchedLocation(id: Int) {
+        scope.launch(Dispatchers.IO) {
+            searchedLocationRepository.deleteById(id)
+        }
+    }
+
+    fun clearSearchedLocations() {
+        scope.launch(Dispatchers.IO) {
+            searchedLocationRepository.clearAll()
+        }
+    }
+
     fun dismissPendingMessage() {
         _uiState.update { it.copy(pendingMessage = null) }
     }
 
     fun saveCurrentDestination(name: String, notes: String, category: String) {
         val dest = _uiState.value.destination ?: return
+        val finalName = name.trim().ifEmpty { dest.label }
         scope.launch {
             repository.savePlace(
-                name = name.trim().ifEmpty { dest.label },
+                name = finalName,
                 notes = notes.trim(),
                 category = category,
                 latitude = dest.latitude,
                 longitude = dest.longitude
             )
+            runCatching {
+                searchedLocationRepository.saveSearchedLocation(
+                    name = finalName,
+                    category = category,
+                    subtitle = notes.trim().ifBlank { "Lugar guardado offline" },
+                    latitude = dest.latitude,
+                    longitude = dest.longitude
+                )
+            }
             _uiState.update {
                 it.copy(
-                    destination = dest.copy(label = name.trim().ifEmpty { dest.label }),
+                    destination = dest.copy(label = finalName),
                     showSaveDialog = false,
                     pendingMessage = "Guardado en tus lugares offline."
                 )
@@ -1023,14 +1166,24 @@ class OfflineNavigationController private constructor(context: Context) {
         latitude: Double,
         longitude: Double
     ) {
+        val cleanName = name.trim()
         scope.launch {
             repository.savePlace(
-                name = name.trim(),
+                name = cleanName,
                 notes = notes.trim(),
                 category = category,
                 latitude = latitude,
                 longitude = longitude
             )
+            runCatching {
+                searchedLocationRepository.saveSearchedLocation(
+                    name = cleanName,
+                    category = category,
+                    subtitle = notes.trim().ifBlank { "Lugar guardado offline" },
+                    latitude = latitude,
+                    longitude = longitude
+                )
+            }
         }
     }
 

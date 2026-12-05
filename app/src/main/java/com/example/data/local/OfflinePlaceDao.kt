@@ -13,6 +13,19 @@ interface OfflinePlaceDao {
     @Insert
     suspend fun insertAll(places: List<OfflinePlaceFtsEntity>)
 
+    @Insert
+    suspend fun insertOne(place: OfflinePlaceFtsEntity)
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM offline_places_fts
+        WHERE name = :name
+          AND ABS(latitude - :lat) < 0.002
+          AND ABS(longitude - :lon) < 0.002
+        """
+    )
+    suspend fun countNearbyExact(name: String, lat: Double, lon: Double): Int
+
     @Query("DELETE FROM offline_places_fts")
     suspend fun clearAll()
 
