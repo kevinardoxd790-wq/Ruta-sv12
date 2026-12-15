@@ -15,7 +15,10 @@ import com.example.map.RouteProfile
 import com.example.map.RouteStep
 import com.example.navigation.OfflineNavigationController
 import com.example.ui.ArrivalSharePrompt
+import com.example.ui.components.TwoFingerGestureMode
+import com.example.ui.components.classifyTwoFingerGesture
 import com.example.ui.components.computeZoomForRouteBounds
+import com.example.update.GitHubAppUpdater
 import com.example.util.LocationShareFormatter
 import com.example.util.RouteGeometry
 import com.graphhopper.util.Instruction
@@ -25,6 +28,7 @@ import org.junit.Assert.assertEquals
 import java.util.Calendar
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -420,5 +424,97 @@ class BlockedTurnAndDetourTest {
 
         val longTripZoom = computeZoomForRouteBounds(bounds, viewportWidthPx = 1080, viewportHeightPx = 2400).toInt()
         assertTrue("Expected wide overview zoom in 8..13 for San Salvador->Santa Ana, got $longTripZoom", longTripZoom in 8..13)
+    }
+
+    @Test
+    fun twoFingerGestureClassifierSeparatesTwistRotateFromPinchZoom() {
+        val density = 3f
+        // Close fingers (36dp apart) twisting 7 deg with tiny 4dp accidental spread -> ROTATE, never zoom
+        assertEquals(
+            TwoFingerGestureMode.ROTATE,
+            classifyTwoFingerGesture(
+                initialSpanPx = 36f * density,
+                currentSpanPx = 40f * density,
+                accumulatedTwistDeg = 7f,
+                density = density
+            )
+        )
+
+        // Spreading fingers noticeably (22dp change, >11%) with minimal 2 deg drift -> PINCH_ZOOM, never rotate
+        assertEquals(
+            TwoFingerGestureMode.PINCH_ZOOM,
+            classifyTwoFingerGesture(
+                initialSpanPx = 70f * density,
+                currentSpanPx = 92f * density,
+                accumulatedTwistDeg = 2f,
+                density = density
+            )
+        )
+
+        // Tiny jitter before clear intent -> UNDECIDED
+        assertEquals(
+            TwoFingerGestureMode.UNDECIDED,
+            classifyTwoFingerGesture(
+                initialSpanPx = 60f * density,
+                currentSpanPx = 64f * density,
+                accumulatedTwistDeg = 2f,
+                density = density
+            )
+        )
+    }
+
+    @Test
+    fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals("1.0.2", GitHubAppUpdater.getInstalledVersionName(app))
+
+        assertEquals("1.0.3", GitHubAppUpdater.normalizeVersionTag("v1.0.3"))
+        assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
+
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.0.3", "1.0.2"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.1.0", "1.0.9"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.9.9"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.2", "1.0.2"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.1", "1.0.2"))
+
+        val validJson = """
+            {
+              "tag_name": "v1.0.3",
+              "draft": false,
+              "assets": [
+                {
+                  "name": "checksums.txt",
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.3/checksums.txt"
+                },
+                {
+                  "name": "RutaSV-Offline-release.apk",
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.3/RutaSV-Offline-release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = GitHubAppUpdater.parseLatestReleaseJson(validJson)
+        assertNotNull(parsed)
+        assertEquals("1.0.3", parsed!!.remoteVersion)
+        assertEquals(
+            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.3/RutaSV-Offline-release.apk",
+            parsed.apkDownloadUrl
+        )
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.0.2"))
+
+        // Untrusted non-GitHub or HTTP URL must be rejected
+        val untrustedJson = """
+            {
+              "tag_name": "v1.0.4",
+              "assets": [
+                {
+                  "name": "evil.apk",
+                  "browser_download_url": "http://example.com/evil.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        assertNull(GitHubAppUpdater.parseLatestReleaseJson(untrustedJson))
+        assertNull(GitHubAppUpdater.parseLatestReleaseJson("not-json"))
     }
 }

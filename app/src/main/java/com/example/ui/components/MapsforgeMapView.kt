@@ -101,12 +101,16 @@ fun MapsforgeMapView(
     focusTarget: MapFocusTarget?,
     zoomCommandNonce: Int,
     zoomDelta: Int,
+    rotateCommandNonce: Int = 0,
+    rotateDeltaDegrees: Float = 0f,
+    resetNorthNonce: Int = 0,
     isCrosshairMode: Boolean = false,
     tileCacheName: String = "sv_tile_cache",
     externalMapGestures: Flow<CarMapGesture>? = null,
     onLongPressCoordinate: (Double, Double) -> Unit,
     onMapCenterChanged: (Double, Double) -> Unit,
     onUserPanMap: () -> Unit,
+    onMapRotationChanged: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -115,6 +119,7 @@ fun MapsforgeMapView(
     val latestCenterChanged by rememberUpdatedState(onMapCenterChanged)
     val latestUserPan by rememberUpdatedState(onUserPanMap)
     val latestCrosshair by rememberUpdatedState(isCrosshairMode)
+    val latestRotationChanged by rememberUpdatedState(onMapRotationChanged)
 
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
     var tileRendererRef by remember { mutableStateOf<TileRendererLayer?>(null) }
@@ -123,6 +128,7 @@ fun MapsforgeMapView(
     var appliedNightMode by remember { mutableStateOf<Boolean?>(null) }
     var mapViewSize by remember { mutableStateOf(IntSize.Zero) }
     var userRotationOffset by remember { mutableFloatStateOf(0f) }
+    var pendingResetNorth by remember { mutableStateOf(false) }
 
     val animState = remember { AnimDriveState() }
 
@@ -221,6 +227,7 @@ fun MapsforgeMapView(
             return@LaunchedEffect
         }
         lastAppliedFocusNonce = target.nonce
+        userRotationOffset = 0f
         if (bounds != null) {
             val spanLat = (bounds.maxLat - bounds.minLat).coerceAtLeast(0.001)
             val shiftedCenterLat = ((bounds.minLat + bounds.maxLat) / 2.0) - spanLat * 0.14
@@ -248,8 +255,19 @@ fun MapsforgeMapView(
         if (zoomCommandNonce == 0) return@LaunchedEffect
         val mv = mapViewRef ?: return@LaunchedEffect
         val cur = mv.model.mapViewPosition.zoomLevel.toInt()
-        val next = (cur + zoomDelta).coerceIn(6, 22).toByte()
+        val next = (cur + zoomDelta).coerceIn(7, 22).toByte()
         mv.model.mapViewPosition.setZoomLevel(next)
+    }
+
+    // One-tap map rotation buttons & Waze compass reset-to-North
+    LaunchedEffect(rotateCommandNonce) {
+        if (rotateCommandNonce == 0) return@LaunchedEffect
+        userRotationOffset = normalizeDegrees(userRotationOffset + rotateDeltaDegrees)
+    }
+    LaunchedEffect(resetNorthNonce) {
+        if (resetNorthNonce == 0) return@LaunchedEffect
+        userRotationOffset = 0f
+        pendingResetNorth = true
     }
 
     // External map gestures (e.g. Android Auto SurfaceCallback scroll/scale)
@@ -453,6 +471,9 @@ fun MapsforgeMapView(
         var lastRenderedBearing = Float.NaN
         var lastRenderedTrimDist = Double.NaN
         var lastAppliedMapRotation = Float.NaN
+        var lastReportedRotation = Float.NaN
+        var frozenAutoBearing = 0f
+        var wasNavigating = false
         var lastCursorVisible = false
 
         while (isActive) {
@@ -468,16 +489,18 @@ fun MapsforgeMapView(
                 val route = latestRoute
                 val cumDist = latestCumulative
                 val isActiveDriveFollow = latestNavigating && latestFollowing
-                if (!latestNavigating && userRotationOffset != 0f) {
+                if (!latestNavigating && wasNavigating) {
+                    frozenAutoBearing = 0f
                     userRotationOffset = 0f
                 }
-                val userRot = if (isActiveDriveFollow) latestUserRotation else 0f
-
-                if (!latestNavigating && (lastAppliedMapRotation.isNaN() || abs(lastAppliedMapRotation) > 0.05f)) {
-                    lastAppliedMapRotation = 0f
-                    mv.rotate(Rotation(0f, mv.width / 2f, mv.height / 2f))
-                    mv.invalidate()
+                if (pendingResetNorth) {
+                    pendingResetNorth = false
+                    if (!isActiveDriveFollow) {
+                        frozenAutoBearing = 0f
+                    }
                 }
+                wasNavigating = latestNavigating
+                val userRot = latestUserRotation
 
                 if (pos == null || !animState.initialized) {
                     if (lastCursorVisible) {
@@ -485,6 +508,18 @@ fun MapsforgeMapView(
                         holder.accuracyCircle.isVisible = false
                         lastCursorVisible = false
                         mv.layerManager.redrawLayers()
+                    }
+                    val targetRot = normalizeDegrees(frozenAutoBearing + userRot)
+                    if (mv.width > 0 && mv.height > 0 &&
+                        (lastAppliedMapRotation.isNaN() || abs(shortestAngleDelta(lastAppliedMapRotation, targetRot)) > 0.08f)
+                    ) {
+                        lastAppliedMapRotation = targetRot
+                        mv.rotate(Rotation(-targetRot, mv.width / 2f, mv.height / 2f))
+                        mv.invalidate()
+                    }
+                    if (lastReportedRotation.isNaN() || abs(shortestAngleDelta(lastReportedRotation, targetRot)) > 0.4f) {
+                        lastReportedRotation = targetRot
+                        latestRotationChanged(targetRot)
                     }
                     return@withFrameNanos
                 }
@@ -524,7 +559,12 @@ fun MapsforgeMapView(
                     animState.currentBearing + bearingDelta * bearingAlpha
                 )
 
-                val totalRotation = animState.currentBearing + userRot
+                if (isActiveDriveFollow) {
+                    frozenAutoBearing = animState.currentBearing
+                } else if (!latestNavigating) {
+                    frozenAutoBearing = 0f
+                }
+                val totalRotation = normalizeDegrees(frozenAutoBearing + userRot)
 
                 // Compute exact tip trim distance along the route so polyline vanishes right from the tip of the chevron
                 val trimDistance = if (activeSnapped && cumDist.isNotEmpty()) {
@@ -595,19 +635,24 @@ fun MapsforgeMapView(
                         if (mv.model.mapViewPosition.zoomLevel < 17) {
                             mv.model.mapViewPosition.setZoomLevel(17.toByte())
                         }
-                        if (mv.width > 0 && mv.height > 0 &&
-                            (lastAppliedMapRotation.isNaN() || abs(shortestAngleDelta(lastAppliedMapRotation, totalRotation)) > 0.1f)
-                        ) {
-                            lastAppliedMapRotation = totalRotation
-                            mv.rotate(Rotation(-totalRotation, mv.width / 2f, mv.height / 2f))
-                        }
-                    } else if (!latestNavigating && (lastAppliedMapRotation.isNaN() || abs(lastAppliedMapRotation) > 0.05f)) {
-                        lastAppliedMapRotation = 0f
-                        mv.rotate(Rotation(0f, mv.width / 2f, mv.height / 2f))
+                    }
+
+                    if (mv.width > 0 && mv.height > 0 &&
+                        (lastAppliedMapRotation.isNaN() || abs(shortestAngleDelta(lastAppliedMapRotation, totalRotation)) > 0.08f)
+                    ) {
+                        lastAppliedMapRotation = totalRotation
+                        mv.rotate(Rotation(-totalRotation, mv.width / 2f, mv.height / 2f))
+                    }
+                    if (lastReportedRotation.isNaN() || abs(shortestAngleDelta(lastReportedRotation, totalRotation)) > 0.4f) {
+                        lastReportedRotation = totalRotation
+                        latestRotationChanged(totalRotation)
                     }
 
                     mv.layerManager.redrawLayers()
                     mv.invalidate()
+                } else if (lastReportedRotation.isNaN() || abs(shortestAngleDelta(lastReportedRotation, totalRotation)) > 0.4f) {
+                    lastReportedRotation = totalRotation
+                    latestRotationChanged(totalRotation)
                 }
             }
         }
@@ -639,12 +684,39 @@ fun MapsforgeMapView(
                 },
             factory = { ctx ->
                 Parameters.SQUARE_FRAME_BUFFER = true
-                val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
+                val viewConfig = ViewConfiguration.get(ctx)
+                val touchSlop = viewConfig.scaledTouchSlop
+                val doubleTapSlop = viewConfig.scaledDoubleTapSlop
+                val doubleTapTimeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong()
+                val tapTimeoutMs = ViewConfiguration.getTapTimeout().toLong() + 120L
+                val densityScale = density.density
+
                 var downX = 0f
                 var downY = 0f
+                var downTimeMs = 0L
+                var movedBeyondSlop = false
+
+                var lastSingleTapUpTimeMs = 0L
+                var lastSingleTapX = 0f
+                var lastSingleTapY = 0f
+                var isOneFingerZoomCandidate = false
+                var oneFingerZoomDragging = false
+                var lastZoomDragY = 0f
+
+                var twoFingerMode = TwoFingerGestureMode.UNDECIDED
+                var initialPointerSpan = 0f
+                var suppressRemainingAfterRotate = false
 
                 val rotationDetector = RotationGestureDetector { delta ->
-                    userRotationOffset = (userRotationOffset + delta) % 360f
+                    userRotationOffset = normalizeDegrees(userRotationOffset + delta)
+                }
+
+                fun cancelMapsforgeGesture(mv: MapView, source: MotionEvent) {
+                    val cancelEvent = MotionEvent.obtain(source).apply {
+                        action = MotionEvent.ACTION_CANCEL
+                    }
+                    mv.onTouchEvent(cancelEvent)
+                    cancelEvent.recycle()
                 }
 
                 val mapView = MapView(ctx).apply {
@@ -660,25 +732,176 @@ fun MapsforgeMapView(
                     )
                     model.mapViewPosition.setZoomLevel(10.toByte())
 
-                    setOnTouchListener { _, event ->
-                        if (latestNavigating && latestFollowing) {
-                            rotationDetector.onTouchEvent(event)
-                        }
+                    setOnTouchListener { view, event ->
+                        val mv = view as MapView
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
+                                suppressRemainingAfterRotate = false
+                                twoFingerMode = TwoFingerGestureMode.UNDECIDED
                                 downX = event.x
                                 downY = event.y
+                                downTimeMs = event.eventTime
+                                movedBeyondSlop = false
+
+                                val dt = event.eventTime - lastSingleTapUpTimeMs
+                                val dist = hypot(
+                                    (event.x - lastSingleTapX).toDouble(),
+                                    (event.y - lastSingleTapY).toDouble()
+                                )
+                                isOneFingerZoomCandidate =
+                                    lastSingleTapUpTimeMs != 0L && dt in 1L..doubleTapTimeoutMs && dist <= doubleTapSlop
+                                oneFingerZoomDragging = false
+                                lastZoomDragY = event.y
+                                rotationDetector.onTouchEvent(event, applyRotation = false)
+                                false
                             }
+
                             MotionEvent.ACTION_POINTER_DOWN -> {
+                                isOneFingerZoomCandidate = false
+                                oneFingerZoomDragging = false
+                                lastSingleTapUpTimeMs = 0L
                                 latestUserPan()
+
+                                if (!suppressRemainingAfterRotate && event.pointerCount == 2) {
+                                    twoFingerMode = TwoFingerGestureMode.UNDECIDED
+                                    initialPointerSpan = pointerSpanPx(event)
+                                    rotationDetector.onTouchEvent(event, applyRotation = false)
+                                }
+                                suppressRemainingAfterRotate
                             }
+
                             MotionEvent.ACTION_MOVE -> {
-                                if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
-                                    latestUserPan()
+                                if (suppressRemainingAfterRotate) {
+                                    return@setOnTouchListener true
+                                }
+
+                                if (event.pointerCount >= 2) {
+                                    isOneFingerZoomCandidate = false
+                                    oneFingerZoomDragging = false
+                                    when (twoFingerMode) {
+                                        TwoFingerGestureMode.UNDECIDED -> {
+                                            rotationDetector.onTouchEvent(event, applyRotation = false)
+                                            val currentSpan = pointerSpanPx(event)
+                                            val classified = classifyTwoFingerGesture(
+                                                initialSpanPx = initialPointerSpan,
+                                                currentSpanPx = currentSpan,
+                                                accumulatedTwistDeg = rotationDetector.accumulatedTwistDeg(),
+                                                density = densityScale
+                                            )
+                                            when (classified) {
+                                                TwoFingerGestureMode.ROTATE -> {
+                                                    twoFingerMode = TwoFingerGestureMode.ROTATE
+                                                    cancelMapsforgeGesture(mv, event)
+                                                    rotationDetector.flushPendingRotation()
+                                                    true
+                                                }
+                                                TwoFingerGestureMode.PINCH_ZOOM -> {
+                                                    twoFingerMode = TwoFingerGestureMode.PINCH_ZOOM
+                                                    rotationDetector.clearPendingRotation()
+                                                    false
+                                                }
+                                                TwoFingerGestureMode.UNDECIDED -> false
+                                            }
+                                        }
+                                        TwoFingerGestureMode.ROTATE -> {
+                                            rotationDetector.onTouchEvent(event, applyRotation = true)
+                                            true
+                                        }
+                                        TwoFingerGestureMode.PINCH_ZOOM -> false
+                                    }
+                                } else {
+                                    if (!movedBeyondSlop &&
+                                        (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop)
+                                    ) {
+                                        movedBeyondSlop = true
+                                        latestUserPan()
+                                    }
+
+                                    if (isOneFingerZoomCandidate) {
+                                        if (!oneFingerZoomDragging && abs(event.y - downY) > touchSlop) {
+                                            oneFingerZoomDragging = true
+                                            lastZoomDragY = event.y
+                                            latestUserPan()
+                                            cancelMapsforgeGesture(mv, event)
+                                        }
+                                        if (oneFingerZoomDragging) {
+                                            val stepPx = (42f * densityScale).coerceAtLeast(36f)
+                                            while (event.y - lastZoomDragY >= stepPx) {
+                                                val cur = mv.model.mapViewPosition.zoomLevel.toInt()
+                                                mv.model.mapViewPosition.setZoomLevel((cur + 1).coerceIn(7, 22).toByte())
+                                                lastZoomDragY += stepPx
+                                            }
+                                            while (lastZoomDragY - event.y >= stepPx) {
+                                                val cur = mv.model.mapViewPosition.zoomLevel.toInt()
+                                                mv.model.mapViewPosition.setZoomLevel((cur - 1).coerceIn(7, 22).toByte())
+                                                lastZoomDragY -= stepPx
+                                            }
+                                            return@setOnTouchListener true
+                                        }
+                                    }
+
+                                    rotationDetector.onTouchEvent(event, applyRotation = false)
+                                    false
                                 }
                             }
+
+                            MotionEvent.ACTION_POINTER_UP -> {
+                                val wasRotating = twoFingerMode == TwoFingerGestureMode.ROTATE
+                                rotationDetector.onTouchEvent(event, applyRotation = false)
+                                if (event.pointerCount <= 2) {
+                                    twoFingerMode = TwoFingerGestureMode.UNDECIDED
+                                    if (wasRotating) {
+                                        suppressRemainingAfterRotate = true
+                                    }
+                                }
+                                wasRotating || suppressRemainingAfterRotate
+                            }
+
+                            MotionEvent.ACTION_UP -> {
+                                rotationDetector.onTouchEvent(event, applyRotation = false)
+                                val handled = when {
+                                    suppressRemainingAfterRotate -> true
+                                    oneFingerZoomDragging -> true
+                                    isOneFingerZoomCandidate && !movedBeyondSlop -> {
+                                        cancelMapsforgeGesture(mv, event)
+                                        val cur = mv.model.mapViewPosition.zoomLevel.toInt()
+                                        mv.model.mapViewPosition.setZoomLevel((cur + 1).coerceIn(7, 22).toByte())
+                                        lastSingleTapUpTimeMs = 0L
+                                        true
+                                    }
+                                    twoFingerMode == TwoFingerGestureMode.ROTATE -> true
+                                    else -> {
+                                        if (!movedBeyondSlop &&
+                                            (event.eventTime - downTimeMs) <= tapTimeoutMs &&
+                                            twoFingerMode == TwoFingerGestureMode.UNDECIDED
+                                        ) {
+                                            lastSingleTapUpTimeMs = event.eventTime
+                                            lastSingleTapX = event.x
+                                            lastSingleTapY = event.y
+                                        } else {
+                                            lastSingleTapUpTimeMs = 0L
+                                        }
+                                        false
+                                    }
+                                }
+                                suppressRemainingAfterRotate = false
+                                twoFingerMode = TwoFingerGestureMode.UNDECIDED
+                                isOneFingerZoomCandidate = false
+                                oneFingerZoomDragging = false
+                                handled
+                            }
+
+                            MotionEvent.ACTION_CANCEL -> {
+                                rotationDetector.onTouchEvent(event, applyRotation = false)
+                                suppressRemainingAfterRotate = false
+                                twoFingerMode = TwoFingerGestureMode.UNDECIDED
+                                isOneFingerZoomCandidate = false
+                                oneFingerZoomDragging = false
+                                false
+                            }
+
+                            else -> false
                         }
-                        false
                     }
                 }
 
@@ -954,6 +1177,40 @@ private suspend fun loadOfflineTrafficSignals(context: Context): Pair<DoubleArra
         }.getOrDefault(DoubleArray(0) to DoubleArray(0))
     }
 
+internal enum class TwoFingerGestureMode {
+    UNDECIDED,
+    PINCH_ZOOM,
+    ROTATE
+}
+
+internal fun classifyTwoFingerGesture(
+    initialSpanPx: Float,
+    currentSpanPx: Float,
+    accumulatedTwistDeg: Float,
+    density: Float
+): TwoFingerGestureMode {
+    val safeDensity = density.coerceAtLeast(1f)
+    val spanDeltaPx = abs(currentSpanPx - initialSpanPx)
+    val twistAbs = abs(accumulatedTwistDeg)
+    val spanRatio = if (initialSpanPx > 1f) spanDeltaPx / initialSpanPx else 0f
+
+    return when {
+        twistAbs >= 5.5f && spanDeltaPx < 24f * safeDensity -> TwoFingerGestureMode.ROTATE
+        twistAbs >= 10f -> TwoFingerGestureMode.ROTATE
+        spanDeltaPx >= 15f * safeDensity && spanRatio >= 0.11f && twistAbs < 9f -> TwoFingerGestureMode.PINCH_ZOOM
+        spanDeltaPx >= 28f * safeDensity -> TwoFingerGestureMode.PINCH_ZOOM
+        else -> TwoFingerGestureMode.UNDECIDED
+    }
+}
+
+private fun pointerSpanPx(event: MotionEvent): Float {
+    if (event.pointerCount < 2) return 0f
+    return hypot(
+        (event.getX(1) - event.getX(0)).toDouble(),
+        (event.getY(1) - event.getY(0)).toDouble()
+    ).toFloat()
+}
+
 private class RotationGestureDetector(private val onRotation: (Float) -> Unit) {
     private var pointerId1 = -1
     private var pointerId2 = -1
@@ -961,7 +1218,22 @@ private class RotationGestureDetector(private val onRotation: (Float) -> Unit) {
     private var pendingTwist = 0f
     private var engaged = false
 
-    fun onTouchEvent(event: MotionEvent): Boolean {
+    fun accumulatedTwistDeg(): Float = pendingTwist
+
+    fun flushPendingRotation() {
+        engaged = true
+        if (abs(pendingTwist) > 0.1f) {
+            onRotation(pendingTwist)
+        }
+        pendingTwist = 0f
+    }
+
+    fun clearPendingRotation() {
+        engaged = false
+        pendingTwist = 0f
+    }
+
+    fun onTouchEvent(event: MotionEvent, applyRotation: Boolean): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pointerId1 = event.getPointerId(0)
@@ -986,14 +1258,16 @@ private class RotationGestureDetector(private val onRotation: (Float) -> Unit) {
                         if (delta > 180f) delta -= 360f
                         if (delta < -180f) delta += 360f
                         lastAngle = newAngle
-                        if (!engaged) {
+                        if (!applyRotation) {
                             pendingTwist += delta
-                            if (abs(pendingTwist) >= 12f) {
+                        } else if (!engaged) {
+                            pendingTwist += delta
+                            if (abs(pendingTwist) >= 4f) {
                                 engaged = true
                                 onRotation(pendingTwist)
                                 pendingTwist = 0f
                             }
-                        } else if (abs(delta) > 0.25f) {
+                        } else if (abs(delta) > 0.15f) {
                             onRotation(delta)
                         }
                     }

@@ -1,25 +1,45 @@
 package com.example
 
 import android.Manifest
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.MainViewModel
+import com.example.ui.components.UpdateBannerOverlay
 import com.example.ui.screens.MapScreen
 import com.example.ui.screens.SavedPlacesScreen
 import com.example.ui.theme.RutaSVTheme
+import com.example.update.AppUpdateUiState
+import com.example.update.GitHubAppUpdater
+import com.example.update.GitHubReleaseUpdate
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.mapsforge.map.android.graphics.AndroidGraphicFactory
+import java.io.File
 
 @Serializable
 data object RouteMap
@@ -31,11 +51,42 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
 
+    private var updateUiState by mutableStateOf<AppUpdateUiState>(AppUpdateUiState.Hidden)
+    private var activeDownloadId: Long = -1L
+    private var activeApkFile: File? = null
+    private var downloadPollJob: Job? = null
+
+    private val downloadCompleteReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val completedId = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (completedId == -1L || completedId != activeDownloadId) return
+
+            downloadPollJob?.cancel()
+            val status = GitHubAppUpdater.queryDownloadStatus(this@MainActivity, completedId)
+            val apkFile = activeApkFile
+            activeDownloadId = -1L
+            activeApkFile = null
+            updateUiState = AppUpdateUiState.Hidden
+
+            if (status?.status == DownloadManager.STATUS_SUCCESSFUL && apkFile != null && apkFile.exists()) {
+                GitHubAppUpdater.launchApkInstaller(this@MainActivity, apkFile)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AndroidGraphicFactory.createInstance(application)
         enableEdgeToEdge()
         keepScreenAwake()
+
+        ContextCompat.registerReceiver(
+            this,
+            downloadCompleteReceiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED
+        )
 
         val hasLocation = ContextCompat.checkSelfPermission(
             this,
@@ -48,6 +99,7 @@ class MainActivity : ComponentActivity() {
         viewModel.onLocationPermissionChanged(hasLocation)
 
         handleIncomingIntent(intent)
+        checkGitHubReleaseSilently()
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -58,103 +110,184 @@ class MainActivity : ComponentActivity() {
             val navController = rememberNavController()
 
             RutaSVTheme(darkTheme = uiState.isNightMode) {
-                NavHost(
-                    navController = navController,
-                    startDestination = RouteMap
-                ) {
-                    composable<RouteMap> {
-                        MapScreen(
-                            uiState = uiState,
-                            savedPlaces = savedPlaces,
-                            blockedTurns = blockedTurns,
-                            routeHistory = routeHistory,
-                            searchedLocations = searchedLocations,
-                            onPermissionResult = viewModel::onLocationPermissionChanged,
-                            onOpenSavedPlaces = { navController.navigate(RouteSavedPlaces) },
-                            onShowSearchSheet = viewModel::setSearchSheetVisible,
-                            onShowMenuSheet = viewModel::setMenuSheetVisible,
-                            onShowRouteOptionsSheet = viewModel::setRouteOptionsSheetVisible,
-                            onShowStepsSheet = viewModel::setStepsSheetVisible,
-                            onShowSaveDialog = viewModel::setSaveDialogVisible,
-                            onShowBlockedTurnsSheet = viewModel::setBlockedTurnsSheetVisible,
-                            onShowHistorySheet = viewModel::setHistorySheetVisible,
-                            onToggleNightMode = viewModel::toggleNightMode,
-                            onToggleVoice = viewModel::toggleVoiceGuidance,
-                            onToggleCrosshairMode = viewModel::toggleCrosshairMode,
-                            onHomeOrWorkQuickClick = viewModel::onHomeOrWorkQuickClick,
-                            onStartSelectHomeOrWork = viewModel::startSelectHomeOrWork,
-                            onSaveCrosshairHomeOrWork = viewModel::saveCrosshairAsHomeOrWork,
-                            onSaveCurrentGpsHomeOrWork = viewModel::saveCurrentGpsAsHomeOrWork,
-                            onSelectDestination = { lat, lon, label ->
-                                viewModel.setDestinationPoint(lat, lon, label, autoRoute = true)
-                            },
-                            onSelectSearchedDestination = viewModel::selectSearchedDestination,
-                            onSelectOrigin = viewModel::setOriginPoint,
-                            onUseGpsOrigin = viewModel::useLiveGpsAsOrigin,
-                            onUseSanSalvadorOrigin = viewModel::startSanSalvadorFallbackOriginAndRoute,
-                            onCenterMyLocation = viewModel::centerOnMyLocationOrDefault,
-                            onUserPanMap = viewModel::onUserPannedMap,
-                            onSelectProfile = viewModel::selectProfile,
-                            onToggleProfile = viewModel::toggleRouteProfile,
-                            onCalculateRoute = viewModel::calculateCurrentRoute,
-                            onStartNavigation = viewModel::startNavigation,
-                            onReportWrongWay = viewModel::reportWrongWayAndReroute,
-                            onDeleteBlockedTurn = viewModel::deleteBlockedTurn,
-                            onClearBlockedTurns = viewModel::clearBlockedTurns,
-                            onOpenHistoryItem = viewModel::openRouteHistoryItem,
-                            onDeleteHistoryItem = viewModel::deleteRouteHistoryItem,
-                            onClearRouteHistory = viewModel::clearRouteHistory,
-                            onDeleteSearchedLocation = viewModel::deleteSearchedLocation,
-                            onClearSearchedLocations = viewModel::clearSearchedLocations,
-                            onClearRoute = viewModel::clearRoute,
-                            onSavePlace = viewModel::saveCurrentDestination,
-                            onOpenSavedPlace = viewModel::openSavedPlace,
-                            onFocusStep = viewModel::focusOnStep,
-                            onPasteIncomingText = viewModel::onIncomingTextOrUri,
-                            onSearchQueryChanged = viewModel::onSearchQueryChanged,
-                            onRetryInit = viewModel::initializeOfflineData,
-                            onDismissMessage = viewModel::dismissPendingMessage,
-                            onDismissArrivalShare = viewModel::dismissArrivalShare,
-                            onDismissReleaseNotes = viewModel::dismissReleaseNotesDialog,
-                            onOpenReleaseNotes = viewModel::openReleaseNotesDialog
-                        )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = RouteMap
+                    ) {
+                        composable<RouteMap> {
+                            MapScreen(
+                                uiState = uiState,
+                                savedPlaces = savedPlaces,
+                                blockedTurns = blockedTurns,
+                                routeHistory = routeHistory,
+                                searchedLocations = searchedLocations,
+                                onPermissionResult = viewModel::onLocationPermissionChanged,
+                                onOpenSavedPlaces = { navController.navigate(RouteSavedPlaces) },
+                                onShowSearchSheet = viewModel::setSearchSheetVisible,
+                                onShowMenuSheet = viewModel::setMenuSheetVisible,
+                                onShowRouteOptionsSheet = viewModel::setRouteOptionsSheetVisible,
+                                onShowStepsSheet = viewModel::setStepsSheetVisible,
+                                onShowSaveDialog = viewModel::setSaveDialogVisible,
+                                onShowBlockedTurnsSheet = viewModel::setBlockedTurnsSheetVisible,
+                                onShowHistorySheet = viewModel::setHistorySheetVisible,
+                                onToggleNightMode = viewModel::toggleNightMode,
+                                onToggleVoice = viewModel::toggleVoiceGuidance,
+                                onToggleCrosshairMode = viewModel::toggleCrosshairMode,
+                                onHomeOrWorkQuickClick = viewModel::onHomeOrWorkQuickClick,
+                                onStartSelectHomeOrWork = viewModel::startSelectHomeOrWork,
+                                onSaveCrosshairHomeOrWork = viewModel::saveCrosshairAsHomeOrWork,
+                                onSaveCurrentGpsHomeOrWork = viewModel::saveCurrentGpsAsHomeOrWork,
+                                onSelectDestination = { lat, lon, label ->
+                                    viewModel.setDestinationPoint(lat, lon, label, autoRoute = true)
+                                },
+                                onSelectSearchedDestination = viewModel::selectSearchedDestination,
+                                onSelectOrigin = viewModel::setOriginPoint,
+                                onUseGpsOrigin = viewModel::useLiveGpsAsOrigin,
+                                onUseSanSalvadorOrigin = viewModel::startSanSalvadorFallbackOriginAndRoute,
+                                onCenterMyLocation = viewModel::centerOnMyLocationOrDefault,
+                                onUserPanMap = viewModel::onUserPannedMap,
+                                onSelectProfile = viewModel::selectProfile,
+                                onToggleProfile = viewModel::toggleRouteProfile,
+                                onCalculateRoute = viewModel::calculateCurrentRoute,
+                                onStartNavigation = viewModel::startNavigation,
+                                onReportWrongWay = viewModel::reportWrongWayAndReroute,
+                                onDeleteBlockedTurn = viewModel::deleteBlockedTurn,
+                                onClearBlockedTurns = viewModel::clearBlockedTurns,
+                                onOpenHistoryItem = viewModel::openRouteHistoryItem,
+                                onDeleteHistoryItem = viewModel::deleteRouteHistoryItem,
+                                onClearRouteHistory = viewModel::clearRouteHistory,
+                                onDeleteSearchedLocation = viewModel::deleteSearchedLocation,
+                                onClearSearchedLocations = viewModel::clearSearchedLocations,
+                                onClearRoute = viewModel::clearRoute,
+                                onSavePlace = viewModel::saveCurrentDestination,
+                                onOpenSavedPlace = viewModel::openSavedPlace,
+                                onFocusStep = viewModel::focusOnStep,
+                                onPasteIncomingText = viewModel::onIncomingTextOrUri,
+                                onSearchQueryChanged = viewModel::onSearchQueryChanged,
+                                onRetryInit = viewModel::initializeOfflineData,
+                                onDismissMessage = viewModel::dismissPendingMessage,
+                                onDismissArrivalShare = viewModel::dismissArrivalShare,
+                                onDismissReleaseNotes = viewModel::dismissReleaseNotesDialog,
+                                onOpenReleaseNotes = viewModel::openReleaseNotesDialog
+                            )
+                        }
+
+                        composable<RouteSavedPlaces> {
+                            SavedPlacesScreen(
+                                places = savedPlaces,
+                                routeHistory = routeHistory,
+                                searchedLocations = searchedLocations,
+                                onBack = { navController.popBackStack() },
+                                onNavigateToPlace = { place ->
+                                    viewModel.openSavedPlace(place)
+                                    navController.popBackStack()
+                                },
+                                onOpenHistoryItem = { item ->
+                                    viewModel.openRouteHistoryItem(item)
+                                    navController.popBackStack()
+                                },
+                                onOpenSearchedLocation = { item ->
+                                    viewModel.selectSearchedDestination(
+                                        lat = item.latitude,
+                                        lon = item.longitude,
+                                        label = item.name,
+                                        category = item.category,
+                                        subtitle = item.subtitle,
+                                        rawQuery = item.searchQuery
+                                    )
+                                    navController.popBackStack()
+                                },
+                                onDeletePlace = viewModel::deleteSavedPlace,
+                                onDeleteHistoryItem = viewModel::deleteRouteHistoryItem,
+                                onClearHistory = viewModel::clearRouteHistory,
+                                onDeleteSearchedLocation = viewModel::deleteSearchedLocation,
+                                onAddManualPlace = viewModel::saveCustomPlace
+                            )
+                        }
                     }
 
-                    composable<RouteSavedPlaces> {
-                        SavedPlacesScreen(
-                            places = savedPlaces,
-                            routeHistory = routeHistory,
-                            searchedLocations = searchedLocations,
-                            onBack = { navController.popBackStack() },
-                            onNavigateToPlace = { place ->
-                                viewModel.openSavedPlace(place)
-                                navController.popBackStack()
+                    if (!uiState.showReleaseNotesDialog) {
+                        UpdateBannerOverlay(
+                            state = updateUiState,
+                            onUpdateClick = {
+                                val available = updateUiState as? AppUpdateUiState.Available
+                                if (available != null) {
+                                    startApkUpdateDownload(available.update)
+                                }
                             },
-                            onOpenHistoryItem = { item ->
-                                viewModel.openRouteHistoryItem(item)
-                                navController.popBackStack()
+                            onDismissLater = {
+                                updateUiState = AppUpdateUiState.Hidden
                             },
-                            onOpenSearchedLocation = { item ->
-                                viewModel.selectSearchedDestination(
-                                    lat = item.latitude,
-                                    lon = item.longitude,
-                                    label = item.name,
-                                    category = item.category,
-                                    subtitle = item.subtitle,
-                                    rawQuery = item.searchQuery
-                                )
-                                navController.popBackStack()
-                            },
-                            onDeletePlace = viewModel::deleteSavedPlace,
-                            onDeleteHistoryItem = viewModel::deleteRouteHistoryItem,
-                            onClearHistory = viewModel::clearRouteHistory,
-                            onDeleteSearchedLocation = viewModel::deleteSearchedLocation,
-                            onAddManualPlace = viewModel::saveCustomPlace
+                            modifier = Modifier.align(Alignment.TopCenter)
                         )
                     }
                 }
             }
         }
+    }
+
+    private fun checkGitHubReleaseSilently() {
+        lifecycleScope.launch {
+            val availableUpdate = GitHubAppUpdater.checkForAvailableUpdate(applicationContext)
+            if (availableUpdate != null && activeDownloadId == -1L && updateUiState is AppUpdateUiState.Hidden) {
+                updateUiState = AppUpdateUiState.Available(availableUpdate)
+            }
+        }
+    }
+
+    private fun startApkUpdateDownload(update: GitHubReleaseUpdate) {
+        val enqueued = GitHubAppUpdater.enqueueApkDownload(this, update)
+        if (enqueued == null) {
+            updateUiState = AppUpdateUiState.Hidden
+            return
+        }
+        val (downloadId, targetFile) = enqueued
+        activeDownloadId = downloadId
+        activeApkFile = targetFile
+        updateUiState = AppUpdateUiState.Downloading(update, null)
+
+        downloadPollJob?.cancel()
+        downloadPollJob = lifecycleScope.launch {
+            while (isActive && activeDownloadId == downloadId) {
+                val snap = GitHubAppUpdater.queryDownloadStatus(this@MainActivity, downloadId)
+                if (snap != null) {
+                    when (snap.status) {
+                        DownloadManager.STATUS_FAILED -> {
+                            activeDownloadId = -1L
+                            activeApkFile = null
+                            updateUiState = AppUpdateUiState.Hidden
+                            break
+                        }
+                        DownloadManager.STATUS_SUCCESSFUL -> {
+                            val currentFile = activeApkFile
+                            activeDownloadId = -1L
+                            activeApkFile = null
+                            updateUiState = AppUpdateUiState.Hidden
+                            if (currentFile != null && currentFile.exists()) {
+                                GitHubAppUpdater.launchApkInstaller(this@MainActivity, currentFile)
+                            }
+                            break
+                        }
+                        else -> {
+                            val pct = if (snap.totalBytes > 0L) {
+                                (snap.bytesDownloaded.toFloat() / snap.totalBytes.toFloat()).coerceIn(0f, 1f)
+                            } else {
+                                null
+                            }
+                            updateUiState = AppUpdateUiState.Downloading(update, pct)
+                        }
+                    }
+                }
+                delay(400L)
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        downloadPollJob?.cancel()
+        runCatching { unregisterReceiver(downloadCompleteReceiver) }
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -192,3 +325,4 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
