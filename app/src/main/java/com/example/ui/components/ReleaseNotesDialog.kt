@@ -80,26 +80,8 @@ fun ReleaseNotesDialog(
         ReleaseFeatureItem(
             icon = AppIcons.RotateRight,
             circleColor = Color(0xFF007BFF),
-            title = "Giro y acercamiento separados al estilo Waze",
-            description = "Al usar dos dedos el mapa distingue si estás girando o haciendo zoom para que no se mezclen."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.Directions,
-            circleColor = Color(0xFF00A859),
-            title = "Zoom con un dedo y botones de giro rápido",
-            description = "Acerca o aleja tocando dos veces y deslizando con un dedo, o gira el mapa con un toque."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.OfflinePin,
-            circleColor = Color(0xFF6C3CE9),
-            title = "Actualizaciones automáticas y botón en el menú",
-            description = "La app revisa si hay una nueva versión disponible, permite descargarla e instalarla directo y agrega Buscar actualización en el menú."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.MyLocation,
-            circleColor = Color(0xFF0095D9),
-            title = "Mapa más despejado en pantalla",
-            description = "Se retiró la brújula flotante para dejar la vista del mapa más limpia mientras navegas."
+            title = "Giro del mapa solo con los dedos",
+            description = "Se quitaron los botones de giro en pantalla; ahora puedes girar el mapa directamente usando dos dedos."
         )
     )
 

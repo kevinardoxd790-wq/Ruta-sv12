@@ -182,8 +182,6 @@ fun MapScreen(
     var mapCenterLon by remember { mutableStateOf(ElSalvadorPlaces.DEFAULT_CENTER_LON) }
     var zoomCommandNonce by remember { mutableIntStateOf(0) }
     var zoomDelta by remember { mutableIntStateOf(0) }
-    var rotateCommandNonce by remember { mutableIntStateOf(0) }
-    var rotateDeltaDegrees by remember { mutableFloatStateOf(0f) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -238,8 +236,6 @@ fun MapScreen(
                         focusTarget = uiState.mapFocusRequest,
                         zoomCommandNonce = zoomCommandNonce,
                         zoomDelta = zoomDelta,
-                        rotateCommandNonce = rotateCommandNonce,
-                        rotateDeltaDegrees = rotateDeltaDegrees,
                         isCrosshairMode = uiState.isCrosshairMode,
                         onLongPressCoordinate = { lat, lon ->
                             onSelectDestination(lat, lon, null)
@@ -492,44 +488,6 @@ fun MapScreen(
                                         .testTag("zoom_out_button")
                                 ) {
                                     Icon(AppIcons.Remove, contentDescription = "Alejar mapa")
-                                }
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            tonalElevation = 6.dp,
-                            shadowElevation = 5.dp,
-                            color = MaterialTheme.colorScheme.surface
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconButton(
-                                    onClick = {
-                                        rotateDeltaDegrees = -45f
-                                        rotateCommandNonce++
-                                    },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("rotate_left_button")
-                                ) {
-                                    Icon(
-                                        AppIcons.RotateLeft,
-                                        contentDescription = "Girar mapa a la izquierda"
-                                    )
-                                }
-                                HorizontalDivider(modifier = Modifier.width(30.dp))
-                                IconButton(
-                                    onClick = {
-                                        rotateDeltaDegrees = 45f
-                                        rotateCommandNonce++
-                                    },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("rotate_right_button")
-                                ) {
-                                    Icon(
-                                        AppIcons.RotateRight,
-                                        contentDescription = "Girar mapa a la derecha"
-                                    )
                                 }
                             }
                         }
