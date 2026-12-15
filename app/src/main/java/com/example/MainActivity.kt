@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity() {
     private var lastAutoCheckElapsedMs: Long = 0L
     private var activeDownloadId: Long = -1L
     private var activeApkFile: File? = null
+    private var activeUpdateMeta: GitHubReleaseUpdate? = null
+    private var pendingInstallApkFile: File? = null
     private var downloadPollJob: Job? = null
 
     private val downloadCompleteReceiver = object : BroadcastReceiver() {
@@ -68,13 +70,16 @@ class MainActivity : ComponentActivity() {
 
             downloadPollJob?.cancel()
             val status = GitHubAppUpdater.queryDownloadStatus(this@MainActivity, completedId)
-            val apkFile = activeApkFile
+            val resolvedFile = status?.localFile?.takeIf { it.exists() } ?: activeApkFile
+            val updateMeta = activeUpdateMeta
             activeDownloadId = -1L
             activeApkFile = null
-            updateUiState = AppUpdateUiState.Hidden
+            activeUpdateMeta = null
 
-            if (status?.status == DownloadManager.STATUS_SUCCESSFUL && apkFile != null && apkFile.exists()) {
-                GitHubAppUpdater.launchApkInstaller(this@MainActivity, apkFile)
+            if (status?.status == DownloadManager.STATUS_SUCCESSFUL && resolvedFile != null && resolvedFile.exists()) {
+                handleDownloadedApkReady(resolvedFile, updateMeta)
+            } else {
+                updateUiState = AppUpdateUiState.Hidden
             }
         }
     }
@@ -232,7 +237,11 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onDismissLater = {
+                                pendingInstallApkFile = null
                                 updateUiState = AppUpdateUiState.Hidden
+                            },
+                            onOpenInstallPermissionSettings = {
+                                GitHubAppUpdater.openInstallUnknownAppsSettings(this@MainActivity)
                             },
                             modifier = Modifier.align(Alignment.TopCenter)
                         )
@@ -282,6 +291,8 @@ class MainActivity : ComponentActivity() {
         val (downloadId, targetFile) = enqueued
         activeDownloadId = downloadId
         activeApkFile = targetFile
+        activeUpdateMeta = update
+        pendingInstallApkFile = null
         updateUiState = AppUpdateUiState.Downloading(update, null)
 
         downloadPollJob?.cancel()
@@ -293,16 +304,20 @@ class MainActivity : ComponentActivity() {
                         DownloadManager.STATUS_FAILED -> {
                             activeDownloadId = -1L
                             activeApkFile = null
+                            activeUpdateMeta = null
                             updateUiState = AppUpdateUiState.Hidden
                             break
                         }
                         DownloadManager.STATUS_SUCCESSFUL -> {
-                            val currentFile = activeApkFile
+                            val resolvedFile = snap.localFile?.takeIf { it.exists() } ?: activeApkFile
+                            val updateMeta = activeUpdateMeta
                             activeDownloadId = -1L
                             activeApkFile = null
-                            updateUiState = AppUpdateUiState.Hidden
-                            if (currentFile != null && currentFile.exists()) {
-                                GitHubAppUpdater.launchApkInstaller(this@MainActivity, currentFile)
+                            activeUpdateMeta = null
+                            if (resolvedFile != null && resolvedFile.exists()) {
+                                handleDownloadedApkReady(resolvedFile, updateMeta)
+                            } else {
+                                updateUiState = AppUpdateUiState.Hidden
                             }
                             break
                         }
@@ -321,6 +336,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun handleDownloadedApkReady(apkFile: File, update: GitHubReleaseUpdate?) {
+        if (!GitHubAppUpdater.canInstallPackages(this)) {
+            if (update != null) {
+                pendingInstallApkFile = apkFile
+                updateUiState = AppUpdateUiState.PermissionRequired(update, apkFile)
+                GitHubAppUpdater.openInstallUnknownAppsSettings(this)
+            } else {
+                updateUiState = AppUpdateUiState.Hidden
+                GitHubAppUpdater.openInstallUnknownAppsSettings(this)
+            }
+            return
+        }
+        pendingInstallApkFile = null
+        updateUiState = AppUpdateUiState.Hidden
+        GitHubAppUpdater.launchApkInstaller(this, apkFile)
+    }
+
     override fun onDestroy() {
         downloadPollJob?.cancel()
         runCatching { unregisterReceiver(downloadCompleteReceiver) }
@@ -331,6 +363,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         keepScreenAwake()
         viewModel.onAppResumed()
+        val pendingFile = pendingInstallApkFile
+        if (pendingFile != null && pendingFile.exists() && GitHubAppUpdater.canInstallPackages(this)) {
+            pendingInstallApkFile = null
+            updateUiState = AppUpdateUiState.Hidden
+            GitHubAppUpdater.launchApkInstaller(this, pendingFile)
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         if (activeDownloadId == -1L &&
             updateUiState is AppUpdateUiState.Hidden &&

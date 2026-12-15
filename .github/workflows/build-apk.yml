@@ -40,8 +40,11 @@ jobs:
       - name: Configurar firma consistente para actualizaciones
         run: |
           if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+            keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
+            echo "Firma virtual consistente aplicada desde debug.keystore.base64"
           else
+            echo "::warning::No se encontró debug.keystore.base64; generando llave temporal"
             rm -f debug.keystore
             keytool -genkeypair -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \

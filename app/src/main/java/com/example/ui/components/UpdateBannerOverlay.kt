@@ -46,6 +46,7 @@ fun UpdateBannerOverlay(
     state: AppUpdateUiState,
     onUpdateClick: () -> Unit,
     onDismissLater: () -> Unit,
+    onOpenInstallPermissionSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -191,6 +192,67 @@ fun UpdateBannerOverlay(
                                         .height(6.dp)
                                         .clip(RoundedCornerShape(50))
                                 )
+                            }
+                        }
+                    }
+                }
+
+                is AppUpdateUiState.PermissionRequired -> {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        tonalElevation = 10.dp,
+                        shadowElevation = 10.dp,
+                        color = scheme.surface,
+                        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 520.dp)
+                            .testTag("update_permission_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.update_permission_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = scheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.update_permission_subtitle, state.update.remoteVersion),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = onDismissLater,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(stringResource(R.string.update_action_later))
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Button(
+                                    onClick = onOpenInstallPermissionSettings,
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = scheme.primary,
+                                        contentColor = scheme.onPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("update_permission_button")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.update_permission_action),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }

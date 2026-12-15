@@ -36,4 +36,7 @@
     <string name="update_checking_message">Buscando actualización…</string>
     <string name="update_up_to_date_message">Estás actualizado a la última versión</string>
     <string name="update_offline_error_message">No se pudo comprobar sin conexión a internet</string>
+    <string name="update_permission_title">Permiso para instalar</string>
+    <string name="update_permission_subtitle">Activa "Permitir desde esta fuente" y regresa para instalar la versión %1$s.</string>
+    <string name="update_permission_action">Permitir</string>
 </resources>

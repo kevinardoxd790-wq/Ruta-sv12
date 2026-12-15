@@ -1,5 +1,6 @@
 package com.example.update
 
+import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -27,6 +29,7 @@ sealed interface AppUpdateUiState {
     data object Hidden : AppUpdateUiState
     data class Available(val update: GitHubReleaseUpdate) : AppUpdateUiState
     data class Downloading(val update: GitHubReleaseUpdate, val progress: Float?) : AppUpdateUiState
+    data class PermissionRequired(val update: GitHubReleaseUpdate, val apkFile: File) : AppUpdateUiState
 }
 
 sealed interface ManualUpdateCheckResult {
@@ -38,7 +41,8 @@ sealed interface ManualUpdateCheckResult {
 data class DownloadStatusSnapshot(
     val status: Int,
     val bytesDownloaded: Long,
-    val totalBytes: Long
+    val totalBytes: Long,
+    val localFile: File?
 )
 
 object GitHubAppUpdater {
@@ -46,7 +50,11 @@ object GitHubAppUpdater {
     const val RELEASES_LATEST_URL =
         "https://api.github.com/repos/kevinardoxd790-wq/Ruta-sv12/releases/latest"
 
+    const val RELEASES_LIST_URL =
+        "https://api.github.com/repos/kevinardoxd790-wq/Ruta-sv12/releases?per_page=10"
+
     private val SAFE_FILENAME_REGEX = Regex("[^A-Za-z0-9._-]")
+    private const val MIN_VALID_APK_BYTES = 100_000L
 
     suspend fun checkForAvailableUpdate(context: Context): GitHubReleaseUpdate? =
         (checkForUpdateWithResult(context) as? ManualUpdateCheckResult.UpdateAvailable)?.update
@@ -55,31 +63,56 @@ object GitHubAppUpdater {
         withContext(Dispatchers.IO) {
             runCatching {
                 val installedVersion = getInstalledVersionName(context)
-                val connection = (URL(RELEASES_LATEST_URL).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    setRequestProperty("Accept", "application/vnd.github.v3+json")
-                    setRequestProperty("User-Agent", "RutaSV-Offline-Android")
-                    connectTimeout = 5_000
-                    readTimeout = 5_000
-                    instanceFollowRedirects = true
-                }
-                try {
-                    if (connection.responseCode !in 200..299) {
-                        return@runCatching ManualUpdateCheckResult.NetworkError
+                val latestResponse = fetchGitHubJson(RELEASES_LATEST_URL)
+                var candidate = latestResponse.body?.let { parseLatestReleaseJson(it) }
+
+                // Fallback to recent releases list if /releases/latest has a non-numeric tag or no APK
+                if (candidate == null) {
+                    val listResponse = fetchGitHubJson(RELEASES_LIST_URL)
+                    if (!listResponse.success) {
+                        return@runCatching if (latestResponse.success) {
+                            ManualUpdateCheckResult.UpToDate(installedVersion)
+                        } else {
+                            ManualUpdateCheckResult.NetworkError
+                        }
                     }
-                    val body = connection.inputStream.bufferedReader().use { it.readText() }
-                    val candidate = parseLatestReleaseJson(body)
+                    candidate = listResponse.body?.let { parseHighestReleaseFromArrayJson(it) }
                         ?: return@runCatching ManualUpdateCheckResult.UpToDate(installedVersion)
-                    if (isRemoteVersionNewer(candidate.remoteVersion, installedVersion)) {
-                        ManualUpdateCheckResult.UpdateAvailable(candidate)
-                    } else {
-                        ManualUpdateCheckResult.UpToDate(installedVersion)
-                    }
-                } finally {
-                    connection.disconnect()
+                }
+
+                if (isRemoteVersionNewer(candidate.remoteVersion, installedVersion)) {
+                    ManualUpdateCheckResult.UpdateAvailable(candidate)
+                } else {
+                    ManualUpdateCheckResult.UpToDate(installedVersion)
                 }
             }.getOrDefault(ManualUpdateCheckResult.NetworkError)
         }
+
+    private data class GitHubHttpResult(
+        val success: Boolean,
+        val body: String?
+    )
+
+    private fun fetchGitHubJson(urlStr: String): GitHubHttpResult {
+        val connection = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/vnd.github.v3+json")
+            setRequestProperty("User-Agent", "RutaSV-Offline-Android")
+            connectTimeout = 5_000
+            readTimeout = 5_000
+            instanceFollowRedirects = true
+        }
+        return try {
+            val code = connection.responseCode
+            if (code in 200..299) {
+                GitHubHttpResult(true, connection.inputStream.bufferedReader().use { it.readText() })
+            } else {
+                GitHubHttpResult(false, null)
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     fun getInstalledVersionName(context: Context): String {
         return runCatching {
@@ -99,28 +132,48 @@ object GitHubAppUpdater {
     internal fun parseLatestReleaseJson(rawJson: String): GitHubReleaseUpdate? {
         if (rawJson.isBlank()) return null
         return runCatching {
-            val json = JSONObject(rawJson)
-            if (json.optBoolean("draft", false)) return@runCatching null
-            val rawTag = json.optString("tag_name", "")
-            val remoteVersion = normalizeVersionTag(rawTag)
-            if (remoteVersion.isBlank()) return@runCatching null
+            parseReleaseObject(JSONObject(rawJson))
+        }.getOrNull()
+    }
 
-            val assets = json.optJSONArray("assets") ?: return@runCatching null
-            for (i in 0 until assets.length()) {
-                val asset = assets.optJSONObject(i) ?: continue
-                val assetName = asset.optString("name", "").trim()
-                val downloadUrl = asset.optString("browser_download_url", "").trim()
-                if (assetName.endsWith(".apk", ignoreCase = true) && isAllowedGitHubApkUrl(downloadUrl)) {
-                    val sanitizedName = sanitizeApkFileName(remoteVersion)
-                    return@runCatching GitHubReleaseUpdate(
-                        remoteVersion = remoteVersion,
-                        apkDownloadUrl = downloadUrl,
-                        apkFileName = sanitizedName
-                    )
+    internal fun parseHighestReleaseFromArrayJson(rawJsonArray: String): GitHubReleaseUpdate? {
+        if (rawJsonArray.isBlank()) return null
+        return runCatching {
+            val array = JSONArray(rawJsonArray)
+            var best: GitHubReleaseUpdate? = null
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val candidate = parseReleaseObject(obj) ?: continue
+                if (best == null || isRemoteVersionNewer(candidate.remoteVersion, best.remoteVersion)) {
+                    best = candidate
                 }
             }
-            null
+            best
         }.getOrNull()
+    }
+
+    private fun parseReleaseObject(json: JSONObject): GitHubReleaseUpdate? {
+        if (json.optBoolean("draft", false)) return null
+        if (json.optBoolean("prerelease", false)) return null
+        val rawTag = json.optString("tag_name", "")
+        val remoteVersion = normalizeVersionTag(rawTag)
+        if (parseNumericVersionParts(remoteVersion).isEmpty()) return null
+
+        val assets = json.optJSONArray("assets") ?: return null
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val assetName = asset.optString("name", "").trim()
+            val downloadUrl = asset.optString("browser_download_url", "").trim()
+            if (assetName.endsWith(".apk", ignoreCase = true) && isAllowedGitHubApkUrl(downloadUrl)) {
+                val sanitizedName = sanitizeApkFileName(remoteVersion)
+                return GitHubReleaseUpdate(
+                    remoteVersion = remoteVersion,
+                    apkDownloadUrl = downloadUrl,
+                    apkFileName = sanitizedName
+                )
+            }
+        }
+        return null
     }
 
     internal fun normalizeVersionTag(rawTag: String): String {
@@ -177,6 +230,27 @@ object GitHubAppUpdater {
         return "RutaSV-Offline-$cleanVer.apk"
     }
 
+    fun canInstallPackages(context: Context): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            context.packageManager.canRequestPackageInstalls()
+    }
+
+    fun openInstallUnknownAppsSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return runCatching {
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(settingsIntent)
+            true
+        }.getOrDefault(false)
+    }
+
     fun enqueueApkDownload(context: Context, update: GitHubReleaseUpdate): Pair<Long, File>? {
         if (!isAllowedGitHubApkUrl(update.apkDownloadUrl)) return null
         return runCatching {
@@ -218,10 +292,22 @@ object GitHubAppUpdater {
                     val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
                     val dlIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
                     val totalIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                    val localUriIdx = cursor.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
                     val status = if (statusIdx >= 0) cursor.getInt(statusIdx) else DownloadManager.STATUS_FAILED
                     val bytesDl = if (dlIdx >= 0) cursor.getLong(dlIdx) else 0L
                     val totalBytes = if (totalIdx >= 0) cursor.getLong(totalIdx) else -1L
-                    DownloadStatusSnapshot(status, bytesDl, totalBytes)
+                    val localFile = if (localUriIdx >= 0) {
+                        val rawUri = cursor.getString(localUriIdx)
+                        if (!rawUri.isNullOrBlank()) {
+                            runCatching {
+                                val parsed = Uri.parse(rawUri)
+                                if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
+                                    File(parsed.path!!)
+                                } else null
+                            }.getOrNull()
+                        } else null
+                    } else null
+                    DownloadStatusSnapshot(status, bytesDl, totalBytes, localFile)
                 } else {
                     null
                 }
@@ -230,29 +316,21 @@ object GitHubAppUpdater {
     }
 
     fun launchApkInstaller(context: Context, apkFile: File): Boolean {
-        if (!apkFile.exists()) return false
+        if (!apkFile.exists() || apkFile.length() < MIN_VALID_APK_BYTES) return false
         return runCatching {
             val authority = "${context.applicationContext.packageName}.fileprovider"
             val contentUri = FileProvider.getUriForFile(context, authority, apkFile)
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             context.startActivity(installIntent)
             true
         }.getOrElse {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                runCatching {
-                    val settingsIntent = Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}")
-                    ).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(settingsIntent)
-                }
-            }
+            openInstallUnknownAppsSettings(context)
             false
         }
     }

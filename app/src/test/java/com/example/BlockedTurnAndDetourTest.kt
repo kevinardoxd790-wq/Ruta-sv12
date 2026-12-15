@@ -516,5 +516,35 @@ class BlockedTurnAndDetourTest {
         """.trimIndent()
         assertNull(GitHubAppUpdater.parseLatestReleaseJson(untrustedJson))
         assertNull(GitHubAppUpdater.parseLatestReleaseJson("not-json"))
+
+        val arrayJson = """
+            [
+              {
+                "tag_name": "latest-apk",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "RutaSV-Offline.apk",
+                    "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/latest-apk/RutaSV-Offline.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "v1.0.5",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                  {
+                    "name": "RutaSV-Offline-v1.0.5.apk",
+                    "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.5/RutaSV-Offline-v1.0.5.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val bestFromArray = GitHubAppUpdater.parseHighestReleaseFromArrayJson(arrayJson)
+        assertNotNull(bestFromArray)
+        assertEquals("1.0.5", bestFromArray!!.remoteVersion)
     }
 }
