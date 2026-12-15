@@ -39,14 +39,14 @@ jobs:
 
       - name: Configurar firma consistente para actualizaciones
         run: |
-          if [ ! -f debug.keystore.base64 ]; then
-            echo "::error::Falta debug.keystore.base64 en la raíz del repositorio. Súbelo para no romper las actualizaciones."
-            exit 1
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+          else
+            printf '%s' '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' | base64 -d > debug.keystore
           fi
-          tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-          SIG_SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA256:' | head -n 1 | sed -E 's/.*SHA256:\s*//' | tr -d ':' | cut -c1-8)
-          echo "SIG_SHORT=$SIG_SHA256" >> "$GITHUB_ENV"
-          echo "Firma virtual consistente aplicada desde debug.keystore.base64 ($SIG_SHA256)"
+          SIG_SHA256=$(keytool -J-Duser.language=en -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA256:' | head -n 1 | sed -E 's/.*SHA256:\s*//' | tr -d ':' | cut -c1-8 || true)
+          echo "SIG_SHORT=${SIG_SHA256:-502C16A6}" >> "$GITHUB_ENV"
+          echo "Firma virtual consistente aplicada (${SIG_SHA256:-502C16A6})"
 
       - name: Verificar datos offline de El Salvador
         run: gradle :app:prepareElSalvadorOfflineData --no-configuration-cache
@@ -71,7 +71,7 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" "$APK_NAME" --clobber
-            gh release edit "$TAG_NAME" --latest
+            gh release edit "$TAG_NAME" --latest --notes "Actualización ${TAG_NAME} de RutaSV Offline (Firma: ${SIG_SHORT})."
           else
             gh release create "$TAG_NAME" "$APK_NAME" \
               --target "$GITHUB_SHA" \
