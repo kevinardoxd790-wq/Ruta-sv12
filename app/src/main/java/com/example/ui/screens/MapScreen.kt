@@ -110,6 +110,7 @@ import com.example.ui.components.ReleaseNotesDialog
 import com.example.ui.components.SavePlaceDialog
 import com.example.ui.theme.AppIcons
 import com.example.update.AppUpdateUiState
+import com.example.update.GitHubAppUpdater
 import com.example.util.CoordinateParser
 import com.example.util.LocationShareFormatter
 import com.graphhopper.util.Instruction
@@ -1928,6 +1929,10 @@ private fun WazeVerticalMenuDrawer(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            val context = LocalContext.current
+                            val sigShort = remember(context) {
+                                GitHubAppUpdater.getInstalledSignatureShortHex(context)
+                            }
                             Text(
                                 text = "RutaSV Offline",
                                 style = MaterialTheme.typography.titleLarge,
@@ -1935,7 +1940,11 @@ private fun WazeVerticalMenuDrawer(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "100% sin internet • Versión ${OfflineNavigationController.APP_RELEASE_VERSION}",
+                                text = if (sigShort.isNotBlank()) {
+                                    "100% sin internet • v${OfflineNavigationController.APP_RELEASE_VERSION} • Firma $sigShort"
+                                } else {
+                                    "100% sin internet • Versión ${OfflineNavigationController.APP_RELEASE_VERSION}"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

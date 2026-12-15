@@ -31,6 +31,7 @@ import com.example.ui.components.UpdateBannerOverlay
 import com.example.ui.screens.MapScreen
 import com.example.ui.screens.SavedPlacesScreen
 import com.example.ui.theme.RutaSVTheme
+import com.example.update.ApkInstallCompatibility
 import com.example.update.AppUpdateUiState
 import com.example.update.GitHubAppUpdater
 import com.example.update.GitHubReleaseUpdate
@@ -243,6 +244,9 @@ class MainActivity : ComponentActivity() {
                             onOpenInstallPermissionSettings = {
                                 GitHubAppUpdater.openInstallUnknownAppsSettings(this@MainActivity)
                             },
+                            onOpenReleasesClick = {
+                                GitHubAppUpdater.openReleasesPageInBrowser(this@MainActivity)
+                            },
                             modifier = Modifier.align(Alignment.TopCenter)
                         )
                     }
@@ -337,6 +341,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleDownloadedApkReady(apkFile: File, update: GitHubReleaseUpdate?) {
+        when (val compat = GitHubAppUpdater.checkApkInstallCompatibility(this, apkFile)) {
+            is ApkInstallCompatibility.SignatureMismatch -> {
+                pendingInstallApkFile = null
+                updateUiState = AppUpdateUiState.ConflictDetected(
+                    update = update,
+                    installedSig = compat.installedSig,
+                    apkSig = compat.apkSig,
+                    isDowngrade = false
+                )
+                return
+            }
+            ApkInstallCompatibility.VersionDowngrade -> {
+                pendingInstallApkFile = null
+                updateUiState = AppUpdateUiState.ConflictDetected(
+                    update = update,
+                    installedSig = "",
+                    apkSig = "",
+                    isDowngrade = true
+                )
+                return
+            }
+            ApkInstallCompatibility.Compatible -> Unit
+        }
         if (!GitHubAppUpdater.canInstallPackages(this)) {
             if (update != null) {
                 pendingInstallApkFile = apkFile
@@ -366,8 +393,7 @@ class MainActivity : ComponentActivity() {
         val pendingFile = pendingInstallApkFile
         if (pendingFile != null && pendingFile.exists() && GitHubAppUpdater.canInstallPackages(this)) {
             pendingInstallApkFile = null
-            updateUiState = AppUpdateUiState.Hidden
-            GitHubAppUpdater.launchApkInstaller(this, pendingFile)
+            handleDownloadedApkReady(pendingFile, activeUpdateMeta)
             return
         }
         val now = SystemClock.elapsedRealtime()

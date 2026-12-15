@@ -4,7 +4,9 @@ import android.app.Activity
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -18,6 +20,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 
 data class GitHubReleaseUpdate(
     val remoteVersion: String,
@@ -30,6 +33,18 @@ sealed interface AppUpdateUiState {
     data class Available(val update: GitHubReleaseUpdate) : AppUpdateUiState
     data class Downloading(val update: GitHubReleaseUpdate, val progress: Float?) : AppUpdateUiState
     data class PermissionRequired(val update: GitHubReleaseUpdate, val apkFile: File) : AppUpdateUiState
+    data class ConflictDetected(
+        val update: GitHubReleaseUpdate?,
+        val installedSig: String,
+        val apkSig: String,
+        val isDowngrade: Boolean
+    ) : AppUpdateUiState
+}
+
+sealed interface ApkInstallCompatibility {
+    data object Compatible : ApkInstallCompatibility
+    data class SignatureMismatch(val installedSig: String, val apkSig: String) : ApkInstallCompatibility
+    data object VersionDowngrade : ApkInstallCompatibility
 }
 
 sealed interface ManualUpdateCheckResult {
@@ -52,6 +67,9 @@ object GitHubAppUpdater {
 
     const val RELEASES_LIST_URL =
         "https://api.github.com/repos/kevinardoxd790-wq/Ruta-sv12/releases?per_page=10"
+
+    const val RELEASES_WEB_URL =
+        "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/latest"
 
     private val SAFE_FILENAME_REGEX = Regex("[^A-Za-z0-9._-]")
     private const val MIN_VALID_APK_BYTES = 100_000L
@@ -116,17 +134,117 @@ object GitHubAppUpdater {
 
     fun getInstalledVersionName(context: Context): String {
         return runCatching {
-            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageInfo(
-                    context.packageName,
-                    PackageManager.PackageInfoFlags.of(0L)
+            val pkgInfo = getInstalledPackageInfo(context, 0L) ?: return@runCatching ""
+            pkgInfo.versionName.orEmpty()
+        }.getOrDefault("")
+    }
+
+    fun getInstalledSignatureShortHex(context: Context): String {
+        return runCatching {
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES.toLong()
+            }
+            val pkgInfo = getInstalledPackageInfo(context, flags) ?: return@runCatching ""
+            extractShortSha256(pkgInfo)
+        }.getOrDefault("")
+    }
+
+    fun checkApkInstallCompatibility(context: Context, apkFile: File): ApkInstallCompatibility {
+        if (!apkFile.exists() || apkFile.length() < MIN_VALID_APK_BYTES) {
+            return ApkInstallCompatibility.Compatible
+        }
+        return runCatching {
+            val flagsInt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+            val installedInfo = getInstalledPackageInfo(context, flagsInt.toLong())
+                ?: return@runCatching ApkInstallCompatibility.Compatible
+            val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(flagsInt.toLong())
                 )
             } else {
                 @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(context.packageName, 0)
+                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flagsInt)
+            } ?: return@runCatching ApkInstallCompatibility.Compatible
+
+            val installedCode = getLongVersionCode(installedInfo)
+            val archiveCode = getLongVersionCode(archiveInfo)
+            if (archiveCode in 1 until installedCode) {
+                return@runCatching ApkInstallCompatibility.VersionDowngrade
             }
-            pkgInfo.versionName.orEmpty()
-        }.getOrDefault("")
+
+            val installedSigs = extractAllSha256(installedInfo)
+            val archiveSigs = extractAllSha256(archiveInfo)
+            if (installedSigs.isNotEmpty() && archiveSigs.isNotEmpty() && installedSigs != archiveSigs) {
+                return@runCatching ApkInstallCompatibility.SignatureMismatch(
+                    installedSig = installedSigs.first().take(8),
+                    apkSig = archiveSigs.first().take(8)
+                )
+            }
+            ApkInstallCompatibility.Compatible
+        }.getOrDefault(ApkInstallCompatibility.Compatible)
+    }
+
+    private fun getInstalledPackageInfo(context: Context, flags: Long): PackageInfo? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(flags)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, flags.toInt())
+        }
+    }
+
+    private fun getLongVersionCode(pkgInfo: PackageInfo): Long {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.versionCode.toLong()
+        }
+    }
+
+    private fun extractShortSha256(pkgInfo: PackageInfo): String {
+        return extractAllSha256(pkgInfo).firstOrNull()?.take(8).orEmpty()
+    }
+
+    private fun extractAllSha256(pkgInfo: PackageInfo): Set<String> {
+        val sigs: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = pkgInfo.signingInfo
+            if (signingInfo == null) null
+            else if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners
+            else signingInfo.signingCertificateHistory
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo.signatures
+        }
+        if (sigs.isNullOrEmpty()) return emptySet()
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.map { sig ->
+            md.digest(sig.toByteArray()).joinToString("") { "%02X".format(it) }
+        }.toSet()
+    }
+
+    fun openReleasesPageInBrowser(context: Context): Boolean {
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_WEB_URL)).apply {
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 
     internal fun parseLatestReleaseJson(rawJson: String): GitHubReleaseUpdate? {

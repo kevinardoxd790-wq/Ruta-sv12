@@ -39,4 +39,9 @@
     <string name="update_permission_title">Permiso para instalar</string>
     <string name="update_permission_subtitle">Activa "Permitir desde esta fuente" y regresa para instalar la versión %1$s.</string>
     <string name="update_permission_action">Permitir</string>
+    <string name="update_conflict_title">Esta copia tiene firma distinta</string>
+    <string name="update_conflict_body">Tu app instalada (firma %1$s) no coincide con el archivo de GitHub (firma %2$s). Desinstala esta copia una sola vez e instala desde GitHub Releases para poder actualizar directo dentro de la app.</string>
+    <string name="update_downgrade_body">El archivo descargado corresponde a una versión interna menor o igual a la que ya tienes instalada.</string>
+    <string name="update_open_releases">Abrir Releases</string>
+    <string name="update_close_action">Cerrar</string>
 </resources>

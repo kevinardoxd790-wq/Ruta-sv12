@@ -47,6 +47,7 @@ fun UpdateBannerOverlay(
     onUpdateClick: () -> Unit,
     onDismissLater: () -> Unit,
     onOpenInstallPermissionSettings: () -> Unit = {},
+    onOpenReleasesClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -252,6 +253,73 @@ fun UpdateBannerOverlay(
                                         text = stringResource(R.string.update_permission_action),
                                         fontWeight = FontWeight.Bold
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                is AppUpdateUiState.ConflictDetected -> {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        tonalElevation = 10.dp,
+                        shadowElevation = 10.dp,
+                        color = scheme.surface,
+                        border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 520.dp)
+                            .testTag("update_conflict_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.update_conflict_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = scheme.error
+                            )
+                            Text(
+                                text = if (state.isDowngrade) {
+                                    stringResource(R.string.update_downgrade_body)
+                                } else {
+                                    stringResource(
+                                        R.string.update_conflict_body,
+                                        state.installedSig.ifBlank { "?" },
+                                        state.apkSig.ifBlank { "?" }
+                                    )
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = onDismissLater,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(stringResource(R.string.update_close_action))
+                                }
+                                if (!state.isDowngrade) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Button(
+                                        onClick = onOpenReleasesClick,
+                                        shape = RoundedCornerShape(50),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("update_open_releases_button")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.update_open_releases),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }

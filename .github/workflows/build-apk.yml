@@ -39,18 +39,14 @@ jobs:
 
       - name: Configurar firma consistente para actualizaciones
         run: |
-          if [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-            keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey
-            echo "Firma virtual consistente aplicada desde debug.keystore.base64"
-          else
-            echo "::warning::No se encontró debug.keystore.base64; generando llave temporal"
-            rm -f debug.keystore
-            keytool -genkeypair -v -keystore debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f debug.keystore.base64 ]; then
+            echo "::error::Falta debug.keystore.base64 en la raíz del repositorio. Súbelo para no romper las actualizaciones."
+            exit 1
           fi
+          tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+          SIG_SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA256:' | head -n 1 | sed -E 's/.*SHA256:\s*//' | tr -d ':' | cut -c1-8)
+          echo "SIG_SHORT=$SIG_SHA256" >> "$GITHUB_ENV"
+          echo "Firma virtual consistente aplicada desde debug.keystore.base64 ($SIG_SHA256)"
 
       - name: Verificar datos offline de El Salvador
         run: gradle :app:prepareElSalvadorOfflineData --no-configuration-cache
@@ -81,5 +77,5 @@ jobs:
               --target "$GITHUB_SHA" \
               --latest \
               --title "RutaSV Offline ${TAG_NAME}" \
-              --notes "Actualización ${TAG_NAME} de RutaSV Offline (mapa y rutas de El Salvador 100% sin internet)."
+              --notes "Actualización ${TAG_NAME} de RutaSV Offline (Firma: ${SIG_SHORT})."
           fi
