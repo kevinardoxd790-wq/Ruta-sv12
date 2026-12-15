@@ -8,7 +8,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -73,10 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -113,7 +109,6 @@ import com.graphhopper.util.Instruction
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -182,8 +177,6 @@ fun MapScreen(
     var zoomDelta by remember { mutableIntStateOf(0) }
     var rotateCommandNonce by remember { mutableIntStateOf(0) }
     var rotateDeltaDegrees by remember { mutableFloatStateOf(0f) }
-    var resetNorthNonce by remember { mutableIntStateOf(0) }
-    var mapRotationDeg by remember { mutableFloatStateOf(0f) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -240,7 +233,6 @@ fun MapScreen(
                         zoomDelta = zoomDelta,
                         rotateCommandNonce = rotateCommandNonce,
                         rotateDeltaDegrees = rotateDeltaDegrees,
-                        resetNorthNonce = resetNorthNonce,
                         isCrosshairMode = uiState.isCrosshairMode,
                         onLongPressCoordinate = { lat, lon ->
                             onSelectDestination(lat, lon, null)
@@ -250,7 +242,6 @@ fun MapScreen(
                             mapCenterLon = lon
                         },
                         onUserPanMap = onUserPanMap,
-                        onMapRotationChanged = { mapRotationDeg = it },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -365,8 +356,6 @@ fun MapScreen(
 
             // RIGHT FLOATING MINI CONTROLS (neatly tucked at top-right over unobstructed map)
             if (uiState.initState is OfflineInitState.Ready) {
-                val shortestToNorth = (((mapRotationDeg % 360f) + 540f) % 360f) - 180f
-                val isRotatedFromNorth = abs(shortestToNorth) > 2f
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -444,17 +433,6 @@ fun MapScreen(
                                     )
                                 }
                             }
-                        }
-
-                        AnimatedVisibility(
-                            visible = isRotatedFromNorth,
-                            enter = fadeIn(),
-                            exit = fadeOut()
-                        ) {
-                            WazeCompassButton(
-                                rotationDegrees = mapRotationDeg,
-                                onClick = { resetNorthNonce++ }
-                            )
                         }
                     } else {
                         Surface(
@@ -547,16 +525,6 @@ fun MapScreen(
                                     )
                                 }
                             }
-                        }
-                        AnimatedVisibility(
-                            visible = isRotatedFromNorth,
-                            enter = fadeIn(),
-                            exit = fadeOut()
-                        ) {
-                            WazeCompassButton(
-                                rotationDegrees = mapRotationDeg,
-                                onClick = { resetNorthNonce++ }
-                            )
                         }
                     }
                 }
@@ -2695,57 +2663,3 @@ private fun signToIcon(sign: Int): ImageVector = when (sign) {
     Instruction.FINISH -> AppIcons.Flag
     else -> AppIcons.Straight
 }
-
-@Composable
-private fun WazeCompassButton(
-    rotationDegrees: Float,
-    onClick: () -> Unit
-) {
-    val needleInactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-    val pivotDotColor = MaterialTheme.colorScheme.surface
-    Surface(
-        shape = CircleShape,
-        tonalElevation = 6.dp,
-        shadowElevation = 6.dp,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-        modifier = Modifier.size(48.dp)
-    ) {
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("compass_reset_north_button")
-        ) {
-            Canvas(modifier = Modifier.size(26.dp)) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val halfLen = size.minDimension * 0.44f
-                val halfWidth = size.minDimension * 0.16f
-
-                rotate(degrees = -rotationDegrees, pivot = Offset(cx, cy)) {
-                    val northPath = Path().apply {
-                        moveTo(cx, cy - halfLen)
-                        lineTo(cx + halfWidth, cy)
-                        lineTo(cx - halfWidth, cy)
-                        close()
-                    }
-                    val southPath = Path().apply {
-                        moveTo(cx, cy + halfLen)
-                        lineTo(cx + halfWidth, cy)
-                        lineTo(cx - halfWidth, cy)
-                        close()
-                    }
-                    drawPath(path = northPath, color = Color(0xFFEF4444))
-                    drawPath(path = southPath, color = needleInactiveColor)
-                    drawCircle(
-                        color = pivotDotColor,
-                        radius = size.minDimension * 0.06f,
-                        center = Offset(cx, cy)
-                    )
-                }
-            }
-        }
-    }
-}
-
