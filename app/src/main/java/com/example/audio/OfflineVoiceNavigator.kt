@@ -291,6 +291,19 @@ class OfflineVoiceNavigator internal constructor(
         }
     }
 
+    fun speakHazardAlert(phrase: String, isVoiceEnabled: Boolean) {
+        if (!isVoiceEnabled || phrase.isBlank()) return
+        val dispatch: PendingSpeechDispatch? = synchronized(lock) {
+            if (isSpeechActiveLocked()) {
+                return@synchronized null
+            }
+            reserveUtteranceLocked(phrase)
+        }
+        if (dispatch != null) {
+            dispatchSpeech(dispatch)
+        }
+    }
+
     fun resetRouteState() {
         synchronized(lock) {
             lastRouteRef = null

@@ -10,8 +10,10 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +28,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.data.local.OfflineBackupManager
 import com.example.ui.MainViewModel
 import com.example.ui.components.UpdateBannerOverlay
 import com.example.ui.screens.MapScreen
@@ -115,9 +118,25 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val savedPlaces by viewModel.savedPlaces.collectAsStateWithLifecycle()
             val blockedTurns by viewModel.blockedTurns.collectAsStateWithLifecycle()
+            val potholes by viewModel.potholes.collectAsStateWithLifecycle()
             val routeHistory by viewModel.routeHistory.collectAsStateWithLifecycle()
             val searchedLocations by viewModel.searchedLocations.collectAsStateWithLifecycle()
             val navController = rememberNavController()
+
+            val exportBackupLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.CreateDocument("text/plain")
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.exportBackupTextToUri(uri)
+                }
+            }
+            val importBackupLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    viewModel.importBackupTextFromUri(uri)
+                }
+            }
 
             RutaSVTheme(darkTheme = uiState.isNightMode) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -130,6 +149,7 @@ class MainActivity : ComponentActivity() {
                                 uiState = uiState,
                                 savedPlaces = savedPlaces,
                                 blockedTurns = blockedTurns,
+                                potholes = potholes,
                                 routeHistory = routeHistory,
                                 searchedLocations = searchedLocations,
                                 onPermissionResult = viewModel::onLocationPermissionChanged,
@@ -140,6 +160,7 @@ class MainActivity : ComponentActivity() {
                                 onShowStepsSheet = viewModel::setStepsSheetVisible,
                                 onShowSaveDialog = viewModel::setSaveDialogVisible,
                                 onShowBlockedTurnsSheet = viewModel::setBlockedTurnsSheetVisible,
+                                onShowPotholesSheet = viewModel::setPotholesSheetVisible,
                                 onShowHistorySheet = viewModel::setHistorySheetVisible,
                                 onToggleNightMode = viewModel::toggleNightMode,
                                 onToggleVoice = viewModel::toggleVoiceGuidance,
@@ -148,6 +169,18 @@ class MainActivity : ComponentActivity() {
                                 onStartSelectHomeOrWork = viewModel::startSelectHomeOrWork,
                                 onSaveCrosshairHomeOrWork = viewModel::saveCrosshairAsHomeOrWork,
                                 onSaveCurrentGpsHomeOrWork = viewModel::saveCurrentGpsAsHomeOrWork,
+                                onStartReportPotholeCrosshair = viewModel::startReportPotholeWithCrosshair,
+                                onReportPotholeAtGps = viewModel::reportPotholeAtGpsOrCrosshair,
+                                onSaveCrosshairPothole = viewModel::saveCrosshairAsPothole,
+                                onDeletePothole = viewModel::deletePothole,
+                                onClearPotholes = viewModel::clearPotholes,
+                                onFocusPothole = viewModel::focusOnPothole,
+                                onExportBackupClick = {
+                                    exportBackupLauncher.launch(OfflineBackupManager.BACKUP_FILE_NAME)
+                                },
+                                onImportBackupClick = {
+                                    importBackupLauncher.launch(arrayOf("text/plain"))
+                                },
                                 onSelectDestination = { lat, lon, label ->
                                     viewModel.setDestinationPoint(lat, lon, label, autoRoute = true)
                                 },
@@ -199,6 +232,7 @@ class MainActivity : ComponentActivity() {
                                 places = savedPlaces,
                                 routeHistory = routeHistory,
                                 searchedLocations = searchedLocations,
+                                potholes = potholes,
                                 onBack = { navController.popBackStack() },
                                 onNavigateToPlace = { place ->
                                     viewModel.openSavedPlace(place)
@@ -223,7 +257,20 @@ class MainActivity : ComponentActivity() {
                                 onDeleteHistoryItem = viewModel::deleteRouteHistoryItem,
                                 onClearHistory = viewModel::clearRouteHistory,
                                 onDeleteSearchedLocation = viewModel::deleteSearchedLocation,
-                                onAddManualPlace = viewModel::saveCustomPlace
+                                onAddManualPlace = viewModel::saveCustomPlace,
+                                onFocusPothole = { bump ->
+                                    viewModel.focusOnPothole(bump)
+                                    navController.popBackStack()
+                                },
+                                onDeletePothole = viewModel::deletePothole,
+                                onClearPotholes = viewModel::clearPotholes,
+                                onAddPotholeWithCrosshair = {
+                                    viewModel.startReportPotholeWithCrosshair()
+                                    navController.popBackStack()
+                                },
+                                onImportBackupClick = {
+                                    importBackupLauncher.launch(arrayOf("text/plain"))
+                                }
                             )
                         }
                     }

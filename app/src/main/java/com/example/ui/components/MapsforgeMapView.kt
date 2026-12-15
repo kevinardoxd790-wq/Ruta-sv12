@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.ElSalvadorPlaces
+import com.example.data.local.PotholeEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineRouteResult
@@ -98,6 +99,7 @@ fun MapsforgeMapView(
     routeResult: OfflineRouteResult?,
     activeStepIndex: Int = 0,
     savedPlaces: List<SavedPlaceEntity>,
+    potholes: List<PotholeEntity> = emptyList(),
     focusTarget: MapFocusTarget?,
     zoomCommandNonce: Int,
     zoomDelta: Int,
@@ -166,7 +168,8 @@ fun MapsforgeMapView(
             origin = createPinBitmap(context, 0xFF0099FF.toInt(), 0xFFFFFFFF.toInt()),
             saved = createSavedDotBitmap(context),
             vehicle = createWazeStraightArrowBitmap(context),
-            trafficSignal = createTrafficSignalBitmap(context)
+            trafficSignal = createTrafficSignalBitmap(context),
+            pothole = createPotholeBitmap(context)
         )
     }
 
@@ -178,6 +181,15 @@ fun MapsforgeMapView(
             holder.trafficSignalsLayer.updateSignals(coords.first, coords.second)
             mv.layerManager.redrawLayers()
         }
+    }
+
+    LaunchedEffect(overlayHolderRef, mapViewRef, potholes) {
+        val holder = overlayHolderRef ?: return@LaunchedEffect
+        val mv = mapViewRef ?: return@LaunchedEffect
+        val lats = DoubleArray(potholes.size) { potholes[it].latitude }
+        val lons = DoubleArray(potholes.size) { potholes[it].longitude }
+        holder.potholesLayer.updatePotholes(lats, lons)
+        mv.layerManager.redrawLayers()
     }
 
     val cumulativeDistances = remember(routeResult) {
@@ -1024,11 +1036,13 @@ fun MapsforgeMapView(
                 }
 
                 val trafficSignalsLayer = TrafficSignalsLayer(markerBitmaps.trafficSignal)
+                val potholesLayer = PotholeLayer(markerBitmaps.pothole)
 
                 val holder = MapOverlayHolder(
                     outlinePaint = outlinePaint,
                     routePaint = routePaint,
                     trafficSignalsLayer = trafficSignalsLayer,
+                    potholesLayer = potholesLayer,
                     outlinePolyline = outlinePolyline,
                     routePolyline = routePolyline,
                     offRoadTailPolyline = offRoadTailPolyline,
@@ -1044,6 +1058,7 @@ fun MapsforgeMapView(
                 layers.add(outlinePolyline)
                 layers.add(routePolyline)
                 layers.add(offRoadTailPolyline)
+                layers.add(potholesLayer)
                 layers.add(accuracyCircle)
                 layers.add(vehicleMarker)
                 layers.add(originMarker)
@@ -1090,6 +1105,7 @@ private class MapOverlayHolder(
     val outlinePaint: org.mapsforge.core.graphics.Paint,
     val routePaint: org.mapsforge.core.graphics.Paint,
     val trafficSignalsLayer: TrafficSignalsLayer,
+    val potholesLayer: PotholeLayer,
     val outlinePolyline: Polyline,
     val routePolyline: Polyline,
     val offRoadTailPolyline: Polyline,
@@ -1099,6 +1115,60 @@ private class MapOverlayHolder(
     val destinationMarker: Marker,
     val savedPlaceMarkers: MutableList<Marker> = mutableListOf()
 )
+
+internal const val MIN_POTHOLE_ZOOM_LEVEL = 15
+
+internal fun shouldRenderPotholeMarkerAtZoom(zoomLevel: Int): Boolean =
+    zoomLevel >= MIN_POTHOLE_ZOOM_LEVEL
+
+private class PotholeLayer(
+    private val bitmap: org.mapsforge.core.graphics.Bitmap
+) : Layer() {
+    @Volatile
+    private var lats = DoubleArray(0)
+
+    @Volatile
+    private var lons = DoubleArray(0)
+
+    fun updatePotholes(newLats: DoubleArray, newLons: DoubleArray) {
+        lats = newLats
+        lons = newLons
+    }
+
+    override fun draw(
+        boundingBox: BoundingBox,
+        zoomLevel: Byte,
+        canvas: org.mapsforge.core.graphics.Canvas,
+        topLeftPoint: Point,
+        rotation: org.mapsforge.core.model.Rotation
+    ) {
+        // Show potholes only at normal street/driving zoom so zoomed-out views stay clean
+        if (!shouldRenderPotholeMarkerAtZoom(zoomLevel.toInt())) return
+        val latArr = lats
+        val lonArr = lons
+        if (latArr.isEmpty() || latArr.size != lonArr.size) return
+
+        val dm = displayModel ?: return
+        val mapSize = MercatorProjection.getMapSize(zoomLevel, dm.tileSize)
+        val halfW = bitmap.width / 2
+        val halfH = bitmap.height / 2
+
+        val minLat = boundingBox.minLatitude
+        val maxLat = boundingBox.maxLatitude
+        val minLon = boundingBox.minLongitude
+        val maxLon = boundingBox.maxLongitude
+
+        for (i in latArr.indices) {
+            val lat = latArr[i]
+            val lon = lonArr[i]
+            if (lat in minLat..maxLat && lon in minLon..maxLon) {
+                val px = (MercatorProjection.longitudeToPixelX(lon, mapSize) - topLeftPoint.x).toInt() - halfW
+                val py = (MercatorProjection.latitudeToPixelY(lat, mapSize) - topLeftPoint.y).toInt() - halfH
+                canvas.drawBitmap(bitmap, px, py)
+            }
+        }
+    }
+}
 
 private class TrafficSignalsLayer(
     private val bitmap: org.mapsforge.core.graphics.Bitmap
@@ -1358,7 +1428,8 @@ private data class MarkerBitmaps(
     val origin: org.mapsforge.core.graphics.Bitmap,
     val saved: org.mapsforge.core.graphics.Bitmap,
     val vehicle: org.mapsforge.core.graphics.Bitmap,
-    val trafficSignal: org.mapsforge.core.graphics.Bitmap
+    val trafficSignal: org.mapsforge.core.graphics.Bitmap,
+    val pothole: org.mapsforge.core.graphics.Bitmap
 )
 
 private fun createWazeStraightArrowBitmap(context: Context): org.mapsforge.core.graphics.Bitmap {
@@ -1525,3 +1596,60 @@ private fun createTrafficSignalBitmap(context: Context): org.mapsforge.core.grap
 
     return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
 }
+
+private fun createPotholeBitmap(context: Context): org.mapsforge.core.graphics.Bitmap {
+    val density = context.resources.displayMetrics.density
+    val size = (28 * density).toInt().coerceAtLeast(38)
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val c = size / 2f
+    val r = size * 0.43f
+
+    // Subtle drop shadow
+    canvas.drawCircle(c, c + 1.5f * density, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x44000000
+        style = Paint.Style.FILL
+    })
+
+    // Amber/yellow warning badge + white rim
+    canvas.drawCircle(c, c, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFF59E0B.toInt()
+        style = Paint.Style.FILL
+    })
+    canvas.drawCircle(c, c, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        strokeWidth = 2.0f * density
+        style = Paint.Style.STROKE
+    })
+
+    // Speed bump (túmulo) silhouette: flat road baseline rising smoothly into a central hump
+    val bumpPath = Path().apply {
+        val leftX = c - r * 0.64f
+        val rightX = c + r * 0.64f
+        val roadY = c + r * 0.30f
+        val peakY = c - r * 0.46f
+        moveTo(leftX, roadY)
+        lineTo(c - r * 0.34f, roadY)
+        quadTo(c, peakY, c + r * 0.34f, roadY)
+        lineTo(rightX, roadY)
+        close()
+    }
+    canvas.drawPath(bumpPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF1E293B.toInt()
+        style = Paint.Style.FILL
+    })
+    canvas.drawLine(
+        c - r * 0.66f,
+        c + r * 0.30f,
+        c + r * 0.66f,
+        c + r * 0.30f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF1E293B.toInt()
+            strokeWidth = 2.2f * density
+            strokeCap = Paint.Cap.ROUND
+        }
+    )
+
+    return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
+}
+

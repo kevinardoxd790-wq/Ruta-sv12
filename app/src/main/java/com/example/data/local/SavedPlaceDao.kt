@@ -12,6 +12,9 @@ interface SavedPlaceDao {
     @Query("SELECT * FROM saved_places ORDER BY isFavorite DESC, lastUsedAt DESC")
     fun getAllPlaces(): Flow<List<SavedPlaceEntity>>
 
+    @Query("SELECT * FROM saved_places ORDER BY isFavorite DESC, lastUsedAt DESC")
+    suspend fun getAllPlacesOnce(): List<SavedPlaceEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPlace(place: SavedPlaceEntity): Long
 

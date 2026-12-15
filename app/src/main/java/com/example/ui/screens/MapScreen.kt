@@ -92,6 +92,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.ElSalvadorPlaces
 import com.example.data.local.BlockedTurnEntity
+import com.example.data.local.OfflineBackupManager
+import com.example.data.local.PotholeEntity
 import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SearchedLocationEntity
@@ -125,6 +127,7 @@ fun MapScreen(
     uiState: MainUiState,
     savedPlaces: List<SavedPlaceEntity>,
     blockedTurns: List<BlockedTurnEntity>,
+    potholes: List<PotholeEntity> = emptyList(),
     routeHistory: List<RouteHistoryEntity>,
     searchedLocations: List<SearchedLocationEntity>,
     onPermissionResult: (Boolean) -> Unit,
@@ -135,6 +138,7 @@ fun MapScreen(
     onShowStepsSheet: (Boolean) -> Unit,
     onShowSaveDialog: (Boolean) -> Unit,
     onShowBlockedTurnsSheet: (Boolean) -> Unit,
+    onShowPotholesSheet: (Boolean) -> Unit = {},
     onShowHistorySheet: (Boolean) -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleVoice: () -> Unit,
@@ -143,6 +147,14 @@ fun MapScreen(
     onStartSelectHomeOrWork: (Boolean) -> Unit,
     onSaveCrosshairHomeOrWork: (Double, Double, Boolean) -> Unit,
     onSaveCurrentGpsHomeOrWork: (Boolean) -> Unit,
+    onStartReportPotholeCrosshair: () -> Unit = {},
+    onReportPotholeAtGps: () -> Unit = {},
+    onSaveCrosshairPothole: (Double, Double) -> Unit = { _, _ -> },
+    onDeletePothole: (Int) -> Unit = {},
+    onClearPotholes: () -> Unit = {},
+    onFocusPothole: (PotholeEntity) -> Unit = {},
+    onExportBackupClick: () -> Unit = {},
+    onImportBackupClick: () -> Unit = {},
     onSelectDestination: (Double, Double, String?) -> Unit,
     onSelectSearchedDestination: (Double, Double, String, String, String, String) -> Unit,
     onSelectOrigin: (Double, Double, String?) -> Unit,
@@ -239,6 +251,7 @@ fun MapScreen(
                         routeResult = uiState.routeResult,
                         activeStepIndex = uiState.activeStepIndex,
                         savedPlaces = savedPlaces,
+                        potholes = potholes,
                         focusTarget = uiState.mapFocusRequest,
                         zoomCommandNonce = zoomCommandNonce,
                         zoomDelta = zoomDelta,
@@ -421,6 +434,29 @@ fun MapScreen(
                             }
                         }
 
+                        Surface(
+                            shape = CircleShape,
+                            tonalElevation = 6.dp,
+                            shadowElevation = 6.dp,
+                            color = Color(0xFFF59E0B),
+                            border = BorderStroke(2.dp, Color.White),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            IconButton(
+                                onClick = onReportPotholeAtGps,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("report_pothole_drive_button")
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Warning,
+                                    contentDescription = "Marcar túmulo",
+                                    tint = Color(0xFF111827),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
                         if (!uiState.isFollowingGps) {
                             Surface(
                                 shape = CircleShape,
@@ -559,6 +595,10 @@ fun MapScreen(
                                 onUseGpsForHomeOrWork = { isWork ->
                                     onSaveCurrentGpsHomeOrWork(isWork)
                                 },
+                                onConfirmPothole = {
+                                    onSaveCrosshairPothole(mapCenterLat, mapCenterLon)
+                                },
+                                onUseGpsForPothole = onReportPotholeAtGps,
                                 onCancel = onToggleCrosshairMode
                             )
                         }
@@ -811,6 +851,38 @@ fun MapScreen(
                                     )
                                 }
                             }
+
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                shadowElevation = 6.dp,
+                                color = Color(0xFFF59E0B),
+                                border = BorderStroke(1.5.dp, Color.White),
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(onClick = onReportPotholeAtGps)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("report_pothole_browse_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Warning,
+                                        contentDescription = "Marcar túmulo",
+                                        tint = Color(0xFF111827),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Túmulo",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF111827)
+                                    )
+                                }
+                            }
                         }
 
                         WazeSearchBottomSheet(
@@ -843,6 +915,7 @@ fun MapScreen(
                 savedCount = savedPlaces.size,
                 historyCount = routeHistory.size,
                 blockedTurnsCount = blockedTurns.size,
+                potholesCount = potholes.size,
                 hasHome = homePlace != null,
                 hasWork = workPlace != null,
                 onDismiss = { onShowMenuSheet(false) },
@@ -852,6 +925,8 @@ fun MapScreen(
                 },
                 onOpenHistory = { onShowHistorySheet(true) },
                 onOpenBlockedTurns = { onShowBlockedTurnsSheet(true) },
+                onReportPotholeCrosshair = onStartReportPotholeCrosshair,
+                onOpenPotholes = { onShowPotholesSheet(true) },
                 onSelectHome = { onStartSelectHomeOrWork(false) },
                 onSelectWork = { onStartSelectHomeOrWork(true) },
                 onEnableCrosshair = {
@@ -864,6 +939,14 @@ fun MapScreen(
                     onCenterMyLocation()
                 },
                 onOpenReleaseNotes = onOpenReleaseNotes,
+                onExportBackupClick = {
+                    onShowMenuSheet(false)
+                    onExportBackupClick()
+                },
+                onImportBackupClick = {
+                    onShowMenuSheet(false)
+                    onImportBackupClick()
+                },
                 updateUiState = updateUiState,
                 isCheckingUpdate = isCheckingUpdate,
                 manualUpdateStatusText = manualUpdateStatusText,
@@ -1033,6 +1116,17 @@ fun MapScreen(
             onDismiss = { onShowBlockedTurnsSheet(false) },
             onDeleteTurn = onDeleteBlockedTurn,
             onClearAll = onClearBlockedTurns
+        )
+    }
+
+    if (uiState.showPotholesSheet) {
+        WazePotholesBottomSheet(
+            potholes = potholes,
+            onDismiss = { onShowPotholesSheet(false) },
+            onAddWithCrosshair = onStartReportPotholeCrosshair,
+            onFocusPothole = onFocusPothole,
+            onDeletePothole = onDeletePothole,
+            onClearAll = onClearPotholes
         )
     }
 
@@ -1851,18 +1945,23 @@ private fun WazeVerticalMenuDrawer(
     savedCount: Int,
     historyCount: Int,
     blockedTurnsCount: Int,
+    potholesCount: Int,
     hasHome: Boolean,
     hasWork: Boolean,
     onDismiss: () -> Unit,
     onOpenSaved: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenBlockedTurns: () -> Unit,
+    onReportPotholeCrosshair: () -> Unit,
+    onOpenPotholes: () -> Unit,
     onSelectHome: () -> Unit,
     onSelectWork: () -> Unit,
     onEnableCrosshair: () -> Unit,
     onToggleNightMode: () -> Unit,
     onCenterGps: () -> Unit,
     onOpenReleaseNotes: () -> Unit,
+    onExportBackupClick: () -> Unit,
+    onImportBackupClick: () -> Unit,
     updateUiState: AppUpdateUiState,
     isCheckingUpdate: Boolean,
     manualUpdateStatusText: String?,
@@ -2029,6 +2128,12 @@ private fun WazeVerticalMenuDrawer(
                             title = "Novedades (Versión ${OfflineNavigationController.APP_RELEASE_VERSION})",
                             subtitle = "Ver el resumen de lo que se cambió hoy",
                             onClick = onOpenReleaseNotes
+                        )
+                        MenuActionRow(
+                            icon = AppIcons.History,
+                            title = "Cargar datos",
+                            subtitle = "Restaura tus lugares, rutas y marcas guardadas",
+                            onClick = onImportBackupClick
                         )
 
                         Surface(
@@ -2228,6 +2333,145 @@ private fun WazeBlockedTurnsBottomSheet(
                                     Icon(
                                         AppIcons.DeleteOutline,
                                         contentDescription = "Quitar bloqueo",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WazePotholesBottomSheet(
+    potholes: List<PotholeEntity>,
+    onDismiss: () -> Unit,
+    onAddWithCrosshair: () -> Unit,
+    onFocusPothole: (PotholeEntity) -> Unit,
+    onDeletePothole: (Int) -> Unit,
+    onClearAll: () -> Unit
+) {
+    val dateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale("es", "SV")) }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        KeepScreenOnEffect()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Túmulos reportados",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Los íconos aparecen solo en zoom normal para mantener el mapa limpio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (potholes.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = onClearAll,
+                        modifier = Modifier.testTag("clear_potholes_button")
+                    ) {
+                        Text("Limpiar")
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onAddWithCrosshair,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFF59E0B),
+                    contentColor = Color(0xFF111827)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("potholes_sheet_add_button")
+            ) {
+                Icon(AppIcons.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Marcar nuevo túmulo en el mapa")
+            }
+            Spacer(Modifier.height(12.dp))
+            if (potholes.isEmpty()) {
+                Text(
+                    text = "Todavía no has marcado túmulos. Toca el botón \"Túmulo\" cuando pases por uno o ubícalo con la mira.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(potholes, key = { it.id }) { pothole ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onFocusPothole(pothole) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    AppIcons.Warning,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF59E0B),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = pothole.streetName.ifBlank { "Túmulo en vía" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${CoordinateParser.formatCoordinates(pothole.latitude, pothole.longitude)} • ${dateFormat.format(Date(pothole.createdAt))}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeletePothole(pothole.id) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("delete_pothole_${pothole.id}")
+                                ) {
+                                    Icon(
+                                        AppIcons.DeleteOutline,
+                                        contentDescription = "Quitar túmulo",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -2497,10 +2741,13 @@ private fun CrosshairPickerBar(
     onSetOrigin: () -> Unit,
     onConfirmHomeOrWork: (Boolean) -> Unit,
     onUseGpsForHomeOrWork: (Boolean) -> Unit,
+    onConfirmPothole: () -> Unit = {},
+    onUseGpsForPothole: () -> Unit = {},
     onCancel: () -> Unit
 ) {
     val isSettingHome = target == CrosshairTarget.SET_HOME
     val isSettingWork = target == CrosshairTarget.SET_WORK
+    val isReportingPothole = target == CrosshairTarget.REPORT_POTHOLE
     Card(
         shape = RoundedCornerShape(24.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
@@ -2519,6 +2766,7 @@ private fun CrosshairPickerBar(
                         text = when (target) {
                             CrosshairTarget.SET_HOME -> "Fija tu Casa en el mapa"
                             CrosshairTarget.SET_WORK -> "Fija tu Trabajo en el mapa"
+                            CrosshairTarget.REPORT_POTHOLE -> "Apunta la mira al túmulo"
                             CrosshairTarget.PICK_POINT -> "Apunta la mira al destino"
                         },
                         style = MaterialTheme.typography.titleSmall,
@@ -2539,56 +2787,90 @@ private fun CrosshairPickerBar(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (isSettingHome || isSettingWork) {
-                    Button(
-                        onClick = { onConfirmHomeOrWork(isSettingWork) },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("crosshair_confirm_home_work_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isSettingWork) AppIcons.Work else Icons.Default.Home,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isSettingWork) "Guardar Trabajo" else "Guardar Casa")
+                when {
+                    isReportingPothole -> {
+                        Button(
+                            onClick = onConfirmPothole,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFF59E0B),
+                                contentColor = Color(0xFF111827)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("crosshair_confirm_pothole_button")
+                        ) {
+                            Icon(AppIcons.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Guardar túmulo")
+                        }
+                        OutlinedButton(
+                            onClick = onUseGpsForPothole,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("crosshair_gps_pothole_button")
+                        ) {
+                            Icon(AppIcons.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Mi GPS")
+                        }
                     }
-                    OutlinedButton(
-                        onClick = { onUseGpsForHomeOrWork(isSettingWork) },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("crosshair_gps_home_work_button")
-                    ) {
-                        Icon(AppIcons.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Mi GPS")
+
+                    isSettingHome || isSettingWork -> {
+                        Button(
+                            onClick = { onConfirmHomeOrWork(isSettingWork) },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("crosshair_confirm_home_work_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isSettingWork) AppIcons.Work else Icons.Default.Home,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isSettingWork) "Guardar Trabajo" else "Guardar Casa")
+                        }
+                        OutlinedButton(
+                            onClick = { onUseGpsForHomeOrWork(isSettingWork) },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("crosshair_gps_home_work_button")
+                        ) {
+                            Icon(AppIcons.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Mi GPS")
+                        }
                     }
-                } else {
-                    Button(
-                        onClick = onSetDestination,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("crosshair_set_destination_button")
-                    ) {
-                        Icon(AppIcons.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Ir aquí")
-                    }
-                    OutlinedButton(
-                        onClick = onSetOrigin,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("crosshair_set_origin_button")
-                    ) {
-                        Text("Usar inicio")
+
+                    else -> {
+                        Button(
+                            onClick = onSetDestination,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("crosshair_set_destination_button")
+                        ) {
+                            Icon(AppIcons.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ir aquí")
+                        }
+                        OutlinedButton(
+                            onClick = onSetOrigin,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("crosshair_set_origin_button")
+                        ) {
+                            Text("Usar inicio")
+                        }
                     }
                 }
             }

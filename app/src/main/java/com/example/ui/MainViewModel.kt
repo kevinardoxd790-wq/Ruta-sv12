@@ -1,9 +1,11 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import com.example.data.local.BlockedTurnEntity
 import com.example.data.local.OfflinePlaceMatch
+import com.example.data.local.PotholeEntity
 import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SearchedLocationEntity
@@ -37,7 +39,8 @@ data class CursorDisplayPosition(
 enum class CrosshairTarget {
     PICK_POINT,
     SET_HOME,
-    SET_WORK
+    SET_WORK,
+    REPORT_POTHOLE
 }
 
 data class ArrivalSharePrompt(
@@ -81,6 +84,7 @@ data class MainUiState(
     val showRouteOptionsSheet: Boolean = false,
     val showSaveDialog: Boolean = false,
     val showBlockedTurnsSheet: Boolean = false,
+    val showPotholesSheet: Boolean = false,
     val showHistorySheet: Boolean = false,
     val pendingMessage: String? = null,
     val mapFocusRequest: MapFocusTarget? = null,
@@ -114,6 +118,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MainUiState> = controller.uiState
     val savedPlaces: StateFlow<List<SavedPlaceEntity>> = controller.savedPlaces
     val blockedTurns: StateFlow<List<BlockedTurnEntity>> = controller.blockedTurns
+    val potholes: StateFlow<List<PotholeEntity>> = controller.potholes
     val routeHistory: StateFlow<List<RouteHistoryEntity>> = controller.routeHistory
     val searchedLocations: StateFlow<List<SearchedLocationEntity>> = controller.searchedLocations
 
@@ -239,6 +244,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveCurrentGpsAsHomeOrWork(isWork: Boolean) =
         controller.saveCurrentGpsAsHomeOrWork(isWork)
+
+    fun startReportPotholeWithCrosshair() = controller.startReportPotholeWithCrosshair()
+
+    fun reportPotholeAtGpsOrCrosshair() = controller.reportPotholeAtGpsOrCrosshair()
+
+    fun saveCrosshairAsPothole(lat: Double, lon: Double) =
+        controller.saveCrosshairAsPothole(lat, lon)
+
+    fun deletePothole(id: Int) = controller.deletePothole(id)
+
+    fun clearPotholes() = controller.clearPotholes()
+
+    fun setPotholesSheetVisible(visible: Boolean) = controller.setPotholesSheetVisible(visible)
+
+    fun focusOnPothole(pothole: PotholeEntity) = controller.focusOnPothole(pothole)
+
+    fun exportBackupTextToUri(uri: Uri) = controller.exportBackupTextToUri(uri)
+
+    fun importBackupTextFromUri(uri: Uri) = controller.importBackupTextFromUri(uri)
 
     companion object {
         fun formatDistance(meters: Double): String {

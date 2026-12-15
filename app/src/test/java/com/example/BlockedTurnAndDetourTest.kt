@@ -4,8 +4,17 @@ import android.app.Application
 import android.location.LocationManager
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.AppBackupSnapshot
 import com.example.data.local.AppDatabase
+import com.example.data.local.BlockedTurnEntity
 import com.example.data.local.BlockedTurnRepository
+import com.example.data.local.OfflineBackupCodec
+import com.example.data.local.OfflineBackupManager
+import com.example.data.local.PotholeEntity
+import com.example.data.local.PotholeRepository
+import com.example.data.local.RouteHistoryEntity
+import com.example.data.local.SavedPlaceEntity
+import com.example.data.local.SearchedLocationEntity
 import com.example.location.GpsPosition
 import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineMapDataManager
@@ -18,6 +27,7 @@ import com.example.ui.ArrivalSharePrompt
 import com.example.ui.components.TwoFingerGestureMode
 import com.example.ui.components.classifyTwoFingerGesture
 import com.example.ui.components.computeZoomForRouteBounds
+import com.example.ui.components.shouldRenderPotholeMarkerAtZoom
 import com.example.update.GitHubAppUpdater
 import com.example.util.LocationShareFormatter
 import com.example.util.RouteGeometry
@@ -388,14 +398,14 @@ class BlockedTurnAndDetourTest {
     }
 
     @Test
-    fun releaseNotesVersionIs106AndPersistsDismissal() {
+    fun releaseNotesVersionIs107AndPersistsDismissal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.0.6", OfflineNavigationController.APP_RELEASE_VERSION)
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.6"))
-
-        OfflineNavigationController.markReleaseNotesSeen(app, "1.0.6")
-        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.6"))
+        assertEquals("1.0.7", OfflineNavigationController.APP_RELEASE_VERSION)
         assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.7"))
+
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.0.7")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.7"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.8"))
     }
 
     @Test
@@ -466,41 +476,41 @@ class BlockedTurnAndDetourTest {
     @Test
     fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.0.6", GitHubAppUpdater.getInstalledVersionName(app))
+        assertEquals("1.0.7", GitHubAppUpdater.getInstalledVersionName(app))
 
-        assertEquals("1.0.7", GitHubAppUpdater.normalizeVersionTag("v1.0.7"))
+        assertEquals("1.0.8", GitHubAppUpdater.normalizeVersionTag("v1.0.8"))
         assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
 
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.0.7", "1.0.6"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.0.8", "1.0.7"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.1.0", "1.0.9"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.9.9"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.6", "1.0.6"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.5", "1.0.6"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.7", "1.0.7"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.6", "1.0.7"))
 
         val validJson = """
             {
-              "tag_name": "v1.0.7",
+              "tag_name": "v1.0.8",
               "draft": false,
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.7/checksums.txt"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.8/checksums.txt"
                 },
                 {
                   "name": "RutaSV-Offline-release.apk",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.7/RutaSV-Offline-release.apk"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.8/RutaSV-Offline-release.apk"
                 }
               ]
             }
         """.trimIndent()
         val parsed = GitHubAppUpdater.parseLatestReleaseJson(validJson)
         assertNotNull(parsed)
-        assertEquals("1.0.7", parsed!!.remoteVersion)
+        assertEquals("1.0.8", parsed!!.remoteVersion)
         assertEquals(
-            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.7/RutaSV-Offline-release.apk",
+            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.8/RutaSV-Offline-release.apk",
             parsed.apkDownloadUrl
         )
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.0.6"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.0.7"))
 
         // Untrusted non-GitHub or HTTP URL must be rejected
         val untrustedJson = """
@@ -546,5 +556,145 @@ class BlockedTurnAndDetourTest {
         val bestFromArray = GitHubAppUpdater.parseHighestReleaseFromArrayJson(arrayJson)
         assertNotNull(bestFromArray)
         assertEquals("1.0.5", bestFromArray!!.remoteVersion)
+    }
+
+    @Test
+    fun plainTextBackupRoundTripPreservesAllRecordsWithoutDuplicates() = runBlocking {
+        val snapshot = AppBackupSnapshot(
+            savedPlaces = listOf(
+                SavedPlaceEntity(
+                    name = "Casa | Centro",
+                    notes = "Portón azul = entrada",
+                    category = "Casa",
+                    latitude = 13.6929,
+                    longitude = -89.2182,
+                    isFavorite = true,
+                    createdAt = 1700000001000L,
+                    lastUsedAt = 1700000002000L
+                )
+            ),
+            routeHistory = listOf(
+                RouteHistoryEntity(
+                    originLabel = "Mi GPS",
+                    originLatitude = 13.6900,
+                    originLongitude = -89.2100,
+                    destinationLabel = "Metrocentro San Salvador",
+                    destinationLatitude = 13.7055,
+                    destinationLongitude = -89.2116,
+                    profileName = "CAR",
+                    distanceMeters = 2400.0,
+                    durationMillis = 360000L,
+                    timestamp = 1700000003000L
+                )
+            ),
+            searchedLocations = listOf(
+                SearchedLocationEntity(
+                    name = "Metrocentro",
+                    normalizedName = "metrocentro",
+                    searchQuery = "metro",
+                    category = "Centro comercial",
+                    subtitle = "San Salvador",
+                    latitude = 13.7055,
+                    longitude = -89.2116,
+                    searchCount = 3,
+                    lastSearchedAt = 1700000004000L
+                )
+            ),
+            blockedTurns = listOf(
+                BlockedTurnEntity(
+                    streetName = "Calle El Mirador",
+                    latitude = 13.7010,
+                    longitude = -89.2350,
+                    radiusMeters = 14.0,
+                    directionBearingDeg = 85f,
+                    missedCount = 2,
+                    isConfirmedBlocked = true,
+                    lastUpdatedAt = 1700000005000L
+                )
+            ),
+            potholes = listOf(
+                PotholeEntity(
+                    streetName = "Alameda Roosevelt",
+                    notes = "Túmulo alto",
+                    latitude = 13.6980,
+                    longitude = -89.2220,
+                    createdAt = 1700000006000L
+                )
+            )
+        )
+
+        val encoded = OfflineBackupCodec.encode(snapshot, nowMillis = 1700000007000L)
+        assertTrue(encoded.contains("[LUGAR]"))
+        assertTrue(encoded.contains("[RUTA]"))
+        assertTrue(encoded.contains("[TUMULO]"))
+
+        val decoded = OfflineBackupCodec.decode(encoded)
+        assertEquals(1, decoded.savedPlaces.size)
+        assertEquals("Casa | Centro", decoded.savedPlaces[0].name)
+        assertEquals("Portón azul = entrada", decoded.savedPlaces[0].notes)
+        assertEquals(1, decoded.routeHistory.size)
+        assertEquals("Metrocentro San Salvador", decoded.routeHistory[0].destinationLabel)
+        assertEquals(1, decoded.searchedLocations.size)
+        assertEquals(1, decoded.blockedTurns.size)
+        assertEquals(1, decoded.potholes.size)
+        assertEquals("Alameda Roosevelt", decoded.potholes[0].streetName)
+
+        // Restoring twice into Room must insert once and skip duplicates on second pass
+        val insertedFirst = OfflineBackupManager.restoreSnapshotIntoDatabase(db, decoded)
+        assertEquals(5, insertedFirst)
+        val insertedSecond = OfflineBackupManager.restoreSnapshotIntoDatabase(db, decoded)
+        assertEquals(0, insertedSecond)
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        assertTrue(
+            OfflineBackupManager.isTxtBackupFile(
+                app,
+                android.net.Uri.parse("file:///storage/emulated/0/Download/rutasv_respaldo.txt")
+            )
+        )
+        assertFalse(
+            OfflineBackupManager.isTxtBackupFile(
+                app,
+                android.net.Uri.parse("file:///storage/emulated/0/Download/documento.pdf")
+            )
+        )
+        assertFalse(
+            OfflineBackupManager.isTxtBackupFile(
+                app,
+                android.net.Uri.parse("file:///storage/emulated/0/Download/foto.jpg")
+            )
+        )
+    }
+
+    @Test
+    fun potholesShowOnlyAtNormalZoomAndDeduplicateNearbyReports() = runBlocking {
+        // Zoomed-out overview / city levels hide speed bump (túmulo) icons to avoid clutter
+        assertFalse(shouldRenderPotholeMarkerAtZoom(10))
+        assertFalse(shouldRenderPotholeMarkerAtZoom(13))
+        assertFalse(shouldRenderPotholeMarkerAtZoom(14))
+
+        // Normal street and driving zoom levels show speed bump (túmulo) icons
+        assertTrue(shouldRenderPotholeMarkerAtZoom(15))
+        assertTrue(shouldRenderPotholeMarkerAtZoom(16))
+        assertTrue(shouldRenderPotholeMarkerAtZoom(17))
+        assertTrue(shouldRenderPotholeMarkerAtZoom(20))
+
+        val potholeRepo = PotholeRepository(db.potholeDao())
+        assertTrue(
+            potholeRepo.addPotholeIfNotDuplicate(
+                latitude = 13.6980,
+                longitude = -89.2220,
+                streetName = "Alameda Roosevelt"
+            )
+        )
+        // Within 15m of the first túmulo -> deduplicated
+        assertFalse(
+            potholeRepo.addPotholeIfNotDuplicate(
+                latitude = 13.69804,
+                longitude = -89.22204,
+                streetName = "Alameda Roosevelt"
+            )
+        )
+        assertEquals(1, potholeRepo.getAllOnce().size)
     }
 }

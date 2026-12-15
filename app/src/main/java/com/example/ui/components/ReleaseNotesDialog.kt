@@ -78,10 +78,16 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
-            icon = AppIcons.Directions,
-            circleColor = Color(0xFF007BFF),
-            title = "Menú vertical en las 3 barras",
-            description = "Al tocar el botón de las 3 barras, la barra de opciones ahora se despliega en vertical desde el lateral para navegar más rápido."
+            icon = AppIcons.OfflinePin,
+            circleColor = Color(0xFF0EA5E9),
+            title = "Respaldo automático de datos",
+            description = "Tus rutas, lugares guardados, bloqueos y túmulos se guardan automáticamente para no perder nada al actualizar, y puedes restaurarlos desde Cargar datos."
+        ),
+        ReleaseFeatureItem(
+            icon = AppIcons.Warning,
+            circleColor = Color(0xFFF59E0B),
+            title = "Íconos de túmulos en zoom normal",
+            description = "Marca túmulos en un toque sobre el mapa; solo aparecen al acercar en zoom normal para que el mapa alejado se vea limpio."
         )
     )
 

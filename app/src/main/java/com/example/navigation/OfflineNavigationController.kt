@@ -3,16 +3,22 @@ package com.example.navigation
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.example.audio.OfflineVoiceNavigator
 import com.example.data.ElSalvadorPlaces
+import com.example.data.local.AppBackupSnapshot
 import com.example.data.local.AppDatabase
 import com.example.data.local.BlockedTurnEntity
 import com.example.data.local.BlockedTurnRepository
 import com.example.data.local.CachedRouteRepository
+import com.example.data.local.OfflineBackupCodec
+import com.example.data.local.OfflineBackupManager
 import com.example.data.local.OfflinePlaceMatch
 import com.example.data.local.OfflinePlaceRepository
+import com.example.data.local.PotholeEntity
+import com.example.data.local.PotholeRepository
 import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.RouteHistoryRepository
 import com.example.data.local.SavedPlaceEntity
@@ -40,6 +46,7 @@ import com.example.util.RouteGeometry
 import com.graphhopper.util.Instruction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -47,10 +54,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 class OfflineNavigationController private constructor(context: Context) {
@@ -64,6 +75,7 @@ class OfflineNavigationController private constructor(context: Context) {
     private val repository = SavedPlaceRepository(db.savedPlaceDao())
     private val offlinePlaceRepository = OfflinePlaceRepository(db.offlinePlaceDao())
     private val blockedTurnRepository = BlockedTurnRepository(db.blockedTurnDao())
+    private val potholeRepository = PotholeRepository(db.potholeDao())
     private val routeHistoryRepository = RouteHistoryRepository(db.routeHistoryDao())
     private val searchedLocationRepository = SearchedLocationRepository(db.searchedLocationDao(), db.offlinePlaceDao())
     private val cachedRouteRepository = CachedRouteRepository(db.cachedRouteDao())
@@ -89,6 +101,12 @@ class OfflineNavigationController private constructor(context: Context) {
         initialValue = emptyList()
     )
 
+    val potholes: StateFlow<List<PotholeEntity>> = potholeRepository.allPotholes.stateIn(
+        scope = scope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptyList()
+    )
+
     val routeHistory: StateFlow<List<RouteHistoryEntity>> = routeHistoryRepository.history.stateIn(
         scope = scope,
         started = SharingStarted.Eagerly,
@@ -108,6 +126,7 @@ class OfflineNavigationController private constructor(context: Context) {
     private var indexJob: Job? = null
     private var arrivalPromptTimerJob: Job? = null
     private var themeScheduleJob: Job? = null
+    private var backupSyncJob: Job? = null
     private var manualThemeOverridePeriodIsNight: Boolean? = null
     private var isAutoRerouting: Boolean = false
     private var hasShownArrivalShareForCurrentTrip: Boolean = false
@@ -118,8 +137,11 @@ class OfflineNavigationController private constructor(context: Context) {
     private var lastReliableHeadingElapsedMs: Long = 0L
     private val sessionBlockedZones = mutableListOf<RouteBlockZone>()
     private var pendingApproachedTurn: ApproachedTurnSnapshot? = null
+    private val recentPotholeAlertTimesMs = HashMap<Int, Long>()
+    private var allowEmptyBackupOverwrite: Boolean = false
 
     init {
+        startBackupSync()
         startAutoThemeScheduleObserver()
         refreshLocationPermission()
         initializeOfflineData()
@@ -329,6 +351,12 @@ class OfflineNavigationController private constructor(context: Context) {
                     route = updatedState.routeResult,
                     activeStepIndex = updatedState.activeStepIndex,
                     distanceToTurnMeters = updatedState.distanceToNextTurnMeters,
+                    isNavigating = updatedState.isNavigating,
+                    isVoiceEnabled = updatedState.isVoiceEnabled
+                )
+
+                checkUpcomingPotholeAlert(
+                    pos = pos,
                     isNavigating = updatedState.isNavigating,
                     isVoiceEnabled = updatedState.isVoiceEnabled
                 )
@@ -1064,6 +1092,7 @@ class OfflineNavigationController private constructor(context: Context) {
     }
 
     fun deleteBlockedTurn(id: Int) {
+        allowEmptyBackupOverwrite = true
         scope.launch {
             blockedTurnRepository.deleteById(id)
             if (_uiState.value.destination != null) {
@@ -1073,6 +1102,7 @@ class OfflineNavigationController private constructor(context: Context) {
     }
 
     fun clearBlockedTurns() {
+        allowEmptyBackupOverwrite = true
         sessionBlockedZones.clear()
         scope.launch {
             blockedTurnRepository.clearAll()
@@ -1092,6 +1122,253 @@ class OfflineNavigationController private constructor(context: Context) {
                 showRouteOptionsSheet = false,
                 showMenuSheet = false
             )
+        }
+    }
+
+    fun startReportPotholeWithCrosshair() {
+        val gps = _uiState.value.gpsPosition
+        val focus = if (gps != null) {
+            MapFocusTarget(gps.latitude, gps.longitude, zoom = 17.toByte())
+        } else {
+            _uiState.value.mapFocusRequest
+        }
+        _uiState.update {
+            it.copy(
+                isCrosshairMode = true,
+                crosshairTarget = CrosshairTarget.REPORT_POTHOLE,
+                showMenuSheet = false,
+                showSearchSheet = false,
+                showPotholesSheet = false,
+                isFollowingGps = false,
+                mapFocusRequest = focus,
+                pendingMessage = "Apunta la mira al túmulo y toca Guardar túmulo."
+            )
+        }
+    }
+
+    fun reportPotholeAtGpsOrCrosshair() {
+        val gps = _uiState.value.gpsPosition
+        if (gps == null) {
+            startReportPotholeWithCrosshair()
+            return
+        }
+        scope.launch {
+            val road = runCatching {
+                mapDataManager.findNearestRoadName(gps.latitude, gps.longitude)
+            }.getOrNull().orEmpty()
+            val added = potholeRepository.addPotholeIfNotDuplicate(
+                latitude = gps.latitude,
+                longitude = gps.longitude,
+                streetName = road,
+                notes = "Marcado en ruta"
+            )
+            _uiState.update {
+                it.copy(
+                    pendingMessage = if (added) {
+                        if (road.isNotBlank()) "Túmulo guardado en $road."
+                        else "Túmulo guardado. Visible al usar zoom normal."
+                    } else {
+                        "Ya hay un túmulo marcado en este punto."
+                    }
+                )
+            }
+        }
+    }
+
+    fun saveCrosshairAsPothole(lat: Double, lon: Double) {
+        scope.launch {
+            val road = runCatching { mapDataManager.findNearestRoadName(lat, lon) }.getOrNull().orEmpty()
+            val added = potholeRepository.addPotholeIfNotDuplicate(
+                latitude = lat,
+                longitude = lon,
+                streetName = road,
+                notes = "Marcado en el mapa"
+            )
+            _uiState.update {
+                it.copy(
+                    isCrosshairMode = false,
+                    crosshairTarget = CrosshairTarget.PICK_POINT,
+                    mapFocusRequest = MapFocusTarget(lat, lon, zoom = 16.toByte()),
+                    pendingMessage = if (added) {
+                        "Túmulo guardado. Se muestra cuando el mapa está en zoom normal."
+                    } else {
+                        "Ya había un túmulo marcado cerca de este punto."
+                    }
+                )
+            }
+        }
+    }
+
+    fun deletePothole(id: Int) {
+        allowEmptyBackupOverwrite = true
+        scope.launch {
+            potholeRepository.deleteById(id)
+        }
+    }
+
+    fun clearPotholes() {
+        allowEmptyBackupOverwrite = true
+        scope.launch {
+            potholeRepository.clearAll()
+            _uiState.update {
+                it.copy(pendingMessage = "Marcas de túmulos limpiadas.")
+            }
+        }
+    }
+
+    fun setPotholesSheetVisible(visible: Boolean) {
+        _uiState.update {
+            it.copy(
+                showPotholesSheet = visible,
+                showMenuSheet = false,
+                showRouteOptionsSheet = false
+            )
+        }
+    }
+
+    fun focusOnPothole(pothole: PotholeEntity) {
+        _uiState.update {
+            it.copy(
+                showPotholesSheet = false,
+                isFollowingGps = false,
+                mapFocusRequest = MapFocusTarget(pothole.latitude, pothole.longitude, zoom = 17.toByte())
+            )
+        }
+    }
+
+    fun exportBackupTextToUri(uri: Uri) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                val snapshot = buildCurrentBackupSnapshot()
+                OfflineBackupManager.writeAutoBackup(appContext, snapshot)
+                OfflineBackupManager.writeTextToUri(appContext, uri, snapshot)
+            }
+            _uiState.update {
+                it.copy(
+                    pendingMessage = if (ok) {
+                        "Datos guardados correctamente."
+                    } else {
+                        "No se pudieron guardar los datos."
+                    }
+                )
+            }
+        }
+    }
+
+    fun importBackupTextFromUri(uri: Uri) {
+        scope.launch {
+            val resultCount = withContext(Dispatchers.IO) {
+                if (!OfflineBackupManager.isTxtBackupFile(appContext, uri)) return@withContext -2
+                val text = OfflineBackupManager.readTextFromUri(appContext, uri) ?: return@withContext -1
+                val snapshot = OfflineBackupCodec.decode(text)
+                if (snapshot.totalRecords == 0) return@withContext 0
+                OfflineBackupManager.restoreSnapshotIntoDatabase(db, snapshot)
+            }
+            _uiState.update {
+                it.copy(
+                    pendingMessage = when {
+                        resultCount == -2 -> "Archivo no compatible para cargar datos."
+                        resultCount < 0 -> "No se pudo leer el archivo seleccionado."
+                        resultCount == 0 -> "Todos los datos del archivo ya estaban guardados."
+                        else -> "Se cargaron $resultCount registros correctamente."
+                    }
+                )
+            }
+        }
+    }
+
+    @OptIn(FlowPreview::class)
+    private fun startBackupSync() {
+        backupSyncJob?.cancel()
+        backupSyncJob = scope.launch {
+            withContext(Dispatchers.IO) {
+                val initial = buildCurrentBackupSnapshot()
+                if (initial.totalRecords == 0) {
+                    val savedText = OfflineBackupManager.readBestAvailableBackupText(appContext)
+                    if (!savedText.isNullOrBlank()) {
+                        val decoded = OfflineBackupCodec.decode(savedText)
+                        if (decoded.totalRecords > 0) {
+                            OfflineBackupManager.restoreSnapshotIntoDatabase(db, decoded)
+                        }
+                    }
+                } else {
+                    OfflineBackupManager.writeAutoBackup(appContext, initial)
+                }
+            }
+
+            combine(
+                savedPlaces,
+                routeHistory,
+                searchedLocations,
+                blockedTurns,
+                potholes
+            ) { places, history, searches, blocks, potholeList ->
+                AppBackupSnapshot(
+                    savedPlaces = places,
+                    routeHistory = history,
+                    searchedLocations = searches,
+                    blockedTurns = blocks,
+                    potholes = potholeList
+                )
+            }
+                .drop(1)
+                .debounce(800L)
+                .collect { snapshot ->
+                    if (snapshot.totalRecords > 0 || allowEmptyBackupOverwrite) {
+                        allowEmptyBackupOverwrite = false
+                        withContext(Dispatchers.IO) {
+                            OfflineBackupManager.writeAutoBackup(appContext, snapshot)
+                        }
+                    }
+                }
+        }
+    }
+
+    private suspend fun buildCurrentBackupSnapshot(): AppBackupSnapshot {
+        return AppBackupSnapshot(
+            savedPlaces = runCatching { db.savedPlaceDao().getAllPlacesOnce() }.getOrDefault(emptyList()),
+            routeHistory = runCatching { db.routeHistoryDao().getAll() }.getOrDefault(emptyList()),
+            searchedLocations = runCatching { db.searchedLocationDao().getAll() }.getOrDefault(emptyList()),
+            blockedTurns = runCatching { db.blockedTurnDao().getAll() }.getOrDefault(emptyList()),
+            potholes = runCatching { potholeRepository.getAllOnce() }.getOrDefault(emptyList())
+        )
+    }
+
+    private fun checkUpcomingPotholeAlert(
+        pos: GpsPosition,
+        isNavigating: Boolean,
+        isVoiceEnabled: Boolean
+    ) {
+        if (!isNavigating || !isVoiceEnabled) return
+        val list = potholes.value
+        if (list.isEmpty()) return
+        val nowMs = SystemClock.elapsedRealtime()
+        for (pothole in list) {
+            val dist = OfflineLocationTracker.haversineMeters(
+                pos.latitude,
+                pos.longitude,
+                pothole.latitude,
+                pothole.longitude
+            )
+            if (dist !in 25.0..115.0) continue
+
+            if (pos.speedMps >= 2.0f && pos.bearing.isFinite()) {
+                val bearingToPothole = RouteGeometry.bearingDegrees(
+                    pos.latitude,
+                    pos.longitude,
+                    pothole.latitude,
+                    pothole.longitude
+                )
+                if (RouteGeometry.shortestAngleDiffDegrees(pos.bearing, bearingToPothole) > 70f) {
+                    continue
+                }
+            }
+
+            val lastAlert = recentPotholeAlertTimesMs[pothole.id] ?: 0L
+            if (nowMs - lastAlert < 120_000L) continue
+            recentPotholeAlertTimesMs[pothole.id] = nowMs
+            voiceNavigator.speakHazardAlert("Precaución, túmulo adelante.", isVoiceEnabled = true)
+            break
         }
     }
 
@@ -1350,24 +1627,28 @@ class OfflineNavigationController private constructor(context: Context) {
     }
 
     fun deleteRouteHistoryItem(id: Int) {
+        allowEmptyBackupOverwrite = true
         scope.launch(Dispatchers.IO) {
             routeHistoryRepository.deleteById(id)
         }
     }
 
     fun clearRouteHistory() {
+        allowEmptyBackupOverwrite = true
         scope.launch(Dispatchers.IO) {
             routeHistoryRepository.clearAll()
         }
     }
 
     fun deleteSearchedLocation(id: Int) {
+        allowEmptyBackupOverwrite = true
         scope.launch(Dispatchers.IO) {
             searchedLocationRepository.deleteById(id)
         }
     }
 
     fun clearSearchedLocations() {
+        allowEmptyBackupOverwrite = true
         scope.launch(Dispatchers.IO) {
             searchedLocationRepository.clearAll()
         }
@@ -1497,6 +1778,7 @@ class OfflineNavigationController private constructor(context: Context) {
     }
 
     fun deleteSavedPlace(id: Int) {
+        allowEmptyBackupOverwrite = true
         scope.launch { repository.deleteById(id) }
     }
 
@@ -1516,7 +1798,7 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val KEY_POI_INDEX_VERSION = "offline_poi_index_version"
         private const val CURRENT_POI_INDEX_VERSION = 3
         private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version"
-        const val APP_RELEASE_VERSION = "1.0.6"
+        const val APP_RELEASE_VERSION = "1.0.7"
 
         internal fun shouldShowReleaseNotesOnLaunch(
             context: Context,
