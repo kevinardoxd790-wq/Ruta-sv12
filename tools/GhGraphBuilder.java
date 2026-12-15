@@ -71,10 +71,11 @@ public class GhGraphBuilder {
         File signalsGzFile = new File(assetsDir, "el-salvador-signals.dat");
         File overtureFile = resolveOvertureFile(assetsDir);
 
+        boolean forcePois = "true".equalsIgnoreCase(System.getenv("FORCE_REBUILD_POIS"));
         boolean needGraph = !hasTurnCostsArchive(ghZipFile);
-        boolean needPois = !poisGzFile.exists()
-            || poisGzFile.length() < 2_500_000L
-            || (overtureFile != null && overtureFile.lastModified() > poisGzFile.lastModified());
+        boolean needPois = forcePois
+            || !poisGzFile.exists()
+            || poisGzFile.length() < 2_500_000L;
         boolean needSignals = !signalsGzFile.exists() || signalsGzFile.length() < 100L;
 
         if (needGraph || needPois || needSignals) {
@@ -775,15 +776,39 @@ public class GhGraphBuilder {
             System.out.println("Using cached " + dest.getName() + " (" + (dest.length() / 1024) + " KB)");
             return;
         }
+        final int maxAttempts = 4;
+        IOException lastError = null;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                downloadAttempt(urlStr, dest);
+                return;
+            } catch (IOException e) {
+                lastError = e;
+                System.err.println("Download attempt " + attempt + "/" + maxAttempts + " failed for " + dest.getName() + ": " + e.getMessage());
+                if (attempt < maxAttempts) {
+                    try {
+                        Thread.sleep(2_000L * attempt);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("Download interrupted for " + dest.getName(), ie);
+                    }
+                }
+            }
+        }
+        throw lastError != null ? lastError : new IOException("Failed to download " + urlStr);
+    }
+
+    private static void downloadAttempt(String urlStr, File dest) throws IOException {
         System.out.println("Downloading " + urlStr + " -> " + dest.getAbsolutePath());
         URI currentUri = URI.create(urlStr);
         HttpURLConnection conn = null;
         for (int hops = 0; hops < 6; hops++) {
             conn = (HttpURLConnection) currentUri.toURL().openConnection();
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(30_000);
-            conn.setReadTimeout(180_000);
+            conn.setConnectTimeout(60_000);
+            conn.setReadTimeout(300_000);
             conn.setRequestProperty("User-Agent", "RutaSV-Offline-Builder/1.0");
+            conn.setRequestProperty("Connection", "close");
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");
@@ -804,6 +829,7 @@ public class GhGraphBuilder {
             throw new IOException("Failed to connect to " + urlStr);
         }
         File part = new File(dest.getAbsolutePath() + ".part");
+        if (part.exists()) part.delete();
         try (InputStream in = new BufferedInputStream(conn.getInputStream());
              FileOutputStream out = new FileOutputStream(part)) {
             byte[] buf = new byte[65536];
@@ -811,6 +837,9 @@ public class GhGraphBuilder {
             while ((n = in.read(buf)) != -1) {
                 out.write(buf, 0, n);
             }
+        } catch (IOException e) {
+            part.delete();
+            throw e;
         } finally {
             conn.disconnect();
         }
