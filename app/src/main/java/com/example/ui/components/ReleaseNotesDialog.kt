@@ -78,10 +78,10 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
-            icon = AppIcons.RotateRight,
+            icon = AppIcons.Directions,
             circleColor = Color(0xFF007BFF),
-            title = "Giro del mapa solo con los dedos",
-            description = "Se quitaron los botones de giro en pantalla; ahora puedes girar el mapa directamente usando dos dedos."
+            title = "Menú vertical en las 3 barras",
+            description = "Al tocar el botón de las 3 barras, la barra de opciones ahora se despliega en vertical desde el lateral para navegar más rápido."
         )
     )
 

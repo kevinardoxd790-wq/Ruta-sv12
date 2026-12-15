@@ -2,20 +2,25 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -829,6 +834,41 @@ fun MapScreen(
                     }
                 }
             }
+
+            WazeVerticalMenuDrawer(
+                visible = uiState.showMenuSheet,
+                isNightMode = uiState.isNightMode,
+                isAutoNightMode = uiState.isAutoNightMode,
+                savedCount = savedPlaces.size,
+                historyCount = routeHistory.size,
+                blockedTurnsCount = blockedTurns.size,
+                hasHome = homePlace != null,
+                hasWork = workPlace != null,
+                onDismiss = { onShowMenuSheet(false) },
+                onOpenSaved = {
+                    onShowMenuSheet(false)
+                    onOpenSavedPlaces()
+                },
+                onOpenHistory = { onShowHistorySheet(true) },
+                onOpenBlockedTurns = { onShowBlockedTurnsSheet(true) },
+                onSelectHome = { onStartSelectHomeOrWork(false) },
+                onSelectWork = { onStartSelectHomeOrWork(true) },
+                onEnableCrosshair = {
+                    onShowMenuSheet(false)
+                    onToggleCrosshairMode()
+                },
+                onToggleNightMode = onToggleNightMode,
+                onCenterGps = {
+                    onShowMenuSheet(false)
+                    onCenterMyLocation()
+                },
+                onOpenReleaseNotes = onOpenReleaseNotes,
+                updateUiState = updateUiState,
+                isCheckingUpdate = isCheckingUpdate,
+                manualUpdateStatusText = manualUpdateStatusText,
+                onCheckForUpdatesClick = onCheckForUpdatesClick,
+                onStartAvailableUpdateClick = onStartAvailableUpdateClick
+            )
         }
     }
 
@@ -854,42 +894,6 @@ fun MapScreen(
                 onSelectOrigin(lat, lon, label)
             },
             onUseGpsOrigin = onUseGpsOrigin
-        )
-    }
-
-    if (uiState.showMenuSheet) {
-        WazeMenuBottomSheet(
-            isNightMode = uiState.isNightMode,
-            isAutoNightMode = uiState.isAutoNightMode,
-            savedCount = savedPlaces.size,
-            historyCount = routeHistory.size,
-            blockedTurnsCount = blockedTurns.size,
-            hasHome = homePlace != null,
-            hasWork = workPlace != null,
-            onDismiss = { onShowMenuSheet(false) },
-            onOpenSaved = {
-                onShowMenuSheet(false)
-                onOpenSavedPlaces()
-            },
-            onOpenHistory = { onShowHistorySheet(true) },
-            onOpenBlockedTurns = { onShowBlockedTurnsSheet(true) },
-            onSelectHome = { onStartSelectHomeOrWork(false) },
-            onSelectWork = { onStartSelectHomeOrWork(true) },
-            onEnableCrosshair = {
-                onShowMenuSheet(false)
-                onToggleCrosshairMode()
-            },
-            onToggleNightMode = onToggleNightMode,
-            onCenterGps = {
-                onShowMenuSheet(false)
-                onCenterMyLocation()
-            },
-            onOpenReleaseNotes = onOpenReleaseNotes,
-            updateUiState = updateUiState,
-            isCheckingUpdate = isCheckingUpdate,
-            manualUpdateStatusText = manualUpdateStatusText,
-            onCheckForUpdatesClick = onCheckForUpdatesClick,
-            onStartAvailableUpdateClick = onStartAvailableUpdateClick
         )
     }
 
@@ -1838,9 +1842,9 @@ private fun WazeShortcutCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WazeMenuBottomSheet(
+private fun WazeVerticalMenuDrawer(
+    visible: Boolean,
     isNightMode: Boolean,
     isAutoNightMode: Boolean,
     savedCount: Int,
@@ -1864,173 +1868,245 @@ private fun WazeMenuBottomSheet(
     onCheckForUpdatesClick: () -> Unit,
     onStartAvailableUpdateClick: () -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        KeepScreenOnEffect()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    if (visible) {
+        BackHandler(onBack = onDismiss)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(),
+            exit = fadeOut()
         ) {
-            Text(
-                text = "RutaSV Offline",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "Mapa completo y rutas de El Salvador sin internet • Versión ${OfflineNavigationController.APP_RELEASE_VERSION}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(6.dp))
-
-            MenuActionRow(
-                icon = Icons.Default.Home,
-                title = if (hasHome) "Cambiar punto de Casa" else "Seleccionar Casa",
-                subtitle = "Fija tu casa en el mapa o con tu GPS actual",
-                onClick = onSelectHome
-            )
-            MenuActionRow(
-                icon = AppIcons.Work,
-                title = if (hasWork) "Cambiar punto de Trabajo" else "Seleccionar Trabajo",
-                subtitle = "Fija tu trabajo en el mapa o con tu GPS actual",
-                onClick = onSelectWork
-            )
-            MenuActionRow(
-                icon = AppIcons.Bookmark,
-                title = "Lugares guardados ($savedCount)",
-                subtitle = "Casa, trabajo, fincas y destinos offline",
-                onClick = onOpenSaved
-            )
-            MenuActionRow(
-                icon = AppIcons.History,
-                title = "Historial de rutas ($historyCount)",
-                subtitle = "Destinos anteriores y nombres guardados localmente",
-                onClick = onOpenHistory
-            )
-            MenuActionRow(
-                icon = AppIcons.DoNotDisturbOn,
-                title = "Calles bloqueadas ($blockedTurnsCount)",
-                subtitle = "Giros en sentido contrario aprendidos offline",
-                onClick = onOpenBlockedTurns
-            )
-            MenuActionRow(
-                icon = AppIcons.AddLocationAlt,
-                title = "Elegir punto en el mapa",
-                subtitle = "Marca cualquier terreno o camino rural con la mira",
-                onClick = onEnableCrosshair
-            )
-            MenuActionRow(
-                icon = AppIcons.MyLocation,
-                title = "Centrar en mi GPS",
-                subtitle = "Seguir mi posición automáticamente en la ruta",
-                onClick = onCenterGps
-            )
-            MenuActionRow(
-                icon = if (isNightMode) AppIcons.LightMode else AppIcons.DarkMode,
-                title = if (isNightMode) "Cambiar a mapa de día" else "Cambiar a mapa nocturno",
-                subtitle = if (isAutoNightMode) {
-                    "Automático por horario (6:00 a. m. - 6:00 p. m.)"
-                } else {
-                    "Modo manual hasta el próximo cambio de horario"
-                },
-                onClick = onToggleNightMode
-            )
-            MenuActionRow(
-                icon = AppIcons.OfflinePin,
-                title = "Novedades (Versión ${OfflineNavigationController.APP_RELEASE_VERSION})",
-                subtitle = "Ver el resumen de lo que se cambió hoy",
-                onClick = onOpenReleaseNotes
-            )
-
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = !isCheckingUpdate && updateUiState !is AppUpdateUiState.Downloading) {
-                            if (updateUiState is AppUpdateUiState.Available) {
-                                onStartAvailableUpdateClick()
-                            } else {
-                                onCheckForUpdatesClick()
-                            }
-                        }
-                        .minimumInteractiveComponentSize()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                        .testTag("menu_check_updates_button"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = when {
-                                isCheckingUpdate -> stringResource(R.string.update_checking_message)
-                                updateUiState is AppUpdateUiState.Available -> stringResource(R.string.update_available_title)
-                                updateUiState is AppUpdateUiState.Downloading -> stringResource(R.string.update_downloading_title)
-                                else -> stringResource(R.string.menu_check_updates)
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val subtitleText = when {
-                            isCheckingUpdate -> "Consultando última versión disponible…"
-                            updateUiState is AppUpdateUiState.Available ->
-                                "Versión ${updateUiState.update.remoteVersion} disponible"
-                            updateUiState is AppUpdateUiState.Downloading ->
-                                "Descargando versión ${updateUiState.update.remoteVersion}"
-                            !manualUpdateStatusText.isNullOrBlank() -> manualUpdateStatusText
-                            else -> "Versión actual ${OfflineNavigationController.APP_RELEASE_VERSION}"
-                        }
-                        Text(
-                            text = subtitleText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (!manualUpdateStatusText.isNullOrBlank() &&
-                                updateUiState is AppUpdateUiState.Hidden &&
-                                !isCheckingUpdate
-                            ) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    when {
-                        isCheckingUpdate -> {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.5.dp
+            )
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(),
+            modifier = Modifier.align(Alignment.CenterStart)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 12.dp,
+                shadowElevation = 14.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.84f)
+                    .widthIn(max = 330.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    )
+                    .testTag("vertical_menu_drawer")
+            ) {
+                KeepScreenOnEffect()
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "RutaSV Offline",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "100% sin internet • Versión ${OfflineNavigationController.APP_RELEASE_VERSION}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        updateUiState is AppUpdateUiState.Available -> {
-                            Button(
-                                onClick = onStartAvailableUpdateClick,
-                                shape = RoundedCornerShape(50),
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("menu_drawer_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Cerrar menú",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MenuActionRow(
+                            icon = Icons.Default.Home,
+                            title = if (hasHome) "Cambiar punto de Casa" else "Seleccionar Casa",
+                            subtitle = "Fija tu casa en el mapa o con tu GPS actual",
+                            onClick = onSelectHome
+                        )
+                        MenuActionRow(
+                            icon = AppIcons.Work,
+                            title = if (hasWork) "Cambiar punto de Trabajo" else "Seleccionar Trabajo",
+                            subtitle = "Fija tu trabajo en el mapa o con tu GPS actual",
+                            onClick = onSelectWork
+                        )
+                        MenuActionRow(
+                            icon = AppIcons.Bookmark,
+                            title = "Lugares guardados ($savedCount)",
+                            subtitle = "Casa, trabajo, fincas y destinos offline",
+                            onClick = onOpenSaved
+                        )
+                        MenuActionRow(
+                            icon = AppIcons.History,
+                            title = "Historial de rutas ($historyCount)",
+                            subtitle = "Destinos anteriores y nombres guardados localmente",
+                            onClick = onOpenHistory
+                        )
+                        MenuActionRow(
+                            icon = AppIcons.DoNotDisturbOn,
+                            title = "Calles bloqueadas ($blockedTurnsCount)",
+                            subtitle = "Giros en sentido contrario aprendidos offline",
+                            onClick = onOpenBlockedTurns
+                        )
+                        MenuActionRow(
+                            icon = AppIcons.AddLocationAlt,
+                            title = "Elegir punto en el mapa",
+                            subtitle = "Marca cualquier terreno o camino rural con la mira",
+                            onClick = onEnableCrosshair
+                        )
+                        MenuActionRow(
+                            icon = AppIcons.MyLocation,
+                            title = "Centrar en mi GPS",
+                            subtitle = "Seguir mi posición automáticamente en la ruta",
+                            onClick = onCenterGps
+                        )
+                        MenuActionRow(
+                            icon = if (isNightMode) AppIcons.LightMode else AppIcons.DarkMode,
+                            title = if (isNightMode) "Cambiar a mapa de día" else "Cambiar a mapa nocturno",
+                            subtitle = if (isAutoNightMode) {
+                                "Automático por horario (6:00 a. m. - 6:00 p. m.)"
+                            } else {
+                                "Modo manual hasta el próximo cambio de horario"
+                            },
+                            onClick = onToggleNightMode
+                        )
+                        MenuActionRow(
+                            icon = AppIcons.OfflinePin,
+                            title = "Novedades (Versión ${OfflineNavigationController.APP_RELEASE_VERSION})",
+                            subtitle = "Ver el resumen de lo que se cambió hoy",
+                            onClick = onOpenReleaseNotes
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
                                 modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !isCheckingUpdate && updateUiState !is AppUpdateUiState.Downloading) {
+                                        if (updateUiState is AppUpdateUiState.Available) {
+                                            onStartAvailableUpdateClick()
+                                        } else {
+                                            onCheckForUpdatesClick()
+                                        }
+                                    }
                                     .minimumInteractiveComponentSize()
-                                    .testTag("menu_update_now_button")
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    .testTag("menu_check_updates_button"),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = stringResource(R.string.update_action_now),
-                                    fontWeight = FontWeight.Bold
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
                                 )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = when {
+                                            isCheckingUpdate -> stringResource(R.string.update_checking_message)
+                                            updateUiState is AppUpdateUiState.Available -> stringResource(R.string.update_available_title)
+                                            updateUiState is AppUpdateUiState.Downloading -> stringResource(R.string.update_downloading_title)
+                                            else -> stringResource(R.string.menu_check_updates)
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    val subtitleText = when {
+                                        isCheckingUpdate -> "Consultando última versión disponible…"
+                                        updateUiState is AppUpdateUiState.Available ->
+                                            "Versión ${updateUiState.update.remoteVersion} disponible"
+                                        updateUiState is AppUpdateUiState.Downloading ->
+                                            "Descargando versión ${updateUiState.update.remoteVersion}"
+                                        !manualUpdateStatusText.isNullOrBlank() -> manualUpdateStatusText
+                                        else -> "Versión actual ${OfflineNavigationController.APP_RELEASE_VERSION}"
+                                    }
+                                    Text(
+                                        text = subtitleText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (!manualUpdateStatusText.isNullOrBlank() &&
+                                            updateUiState is AppUpdateUiState.Hidden &&
+                                            !isCheckingUpdate
+                                        ) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                when {
+                                    isCheckingUpdate -> {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            strokeWidth = 2.5.dp
+                                        )
+                                    }
+                                    updateUiState is AppUpdateUiState.Available -> {
+                                        Button(
+                                            onClick = onStartAvailableUpdateClick,
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("menu_update_now_button")
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.update_action_now),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
