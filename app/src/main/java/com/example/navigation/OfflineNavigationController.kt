@@ -31,6 +31,7 @@ import com.example.ui.CrosshairTarget
 import com.example.ui.CursorDisplayPosition
 import com.example.ui.MainUiState
 import com.example.ui.MapFocusTarget
+import com.example.ui.RouteOverviewBounds
 import com.example.ui.SelectedPoint
 import com.example.util.CoordinateParseResult
 import com.example.util.CoordinateParser
@@ -260,8 +261,8 @@ class OfflineNavigationController private constructor(context: Context) {
                         longitude = if (snapped) snap!!.snappedLon else pos.longitude,
                         bearingDegrees = when {
                             snapped -> snap!!.segmentBearingDegrees
-                            pos.bearing != 0f -> pos.bearing
-                            else -> state.cursorPosition?.bearingDegrees ?: 0f
+                            pos.speedMps >= MIN_SPEED_FOR_HEADING_MPS && pos.bearing.isFinite() -> pos.bearing
+                            else -> state.cursorPosition?.bearingDegrees ?: lastReliableHeadingDeg ?: 0f
                         },
                         accuracyMeters = pos.accuracyMeters,
                         isSnappedToRoute = snapped,
@@ -279,7 +280,8 @@ class OfflineNavigationController private constructor(context: Context) {
                     )
 
                     val dest = updatedNav.destination
-                    if (route != null &&
+                    if (updatedNav.isNavigating &&
+                        route != null &&
                         dest != null &&
                         updatedNav.manualOrigin == null &&
                         updatedNav.initState is OfflineInitState.Ready &&
@@ -872,7 +874,11 @@ class OfflineNavigationController private constructor(context: Context) {
                             CursorDisplayPosition(
                                 latitude = if (snapped) snap!!.snappedLat else gps.latitude,
                                 longitude = if (snapped) snap!!.snappedLon else gps.longitude,
-                                bearingDegrees = if (snapped) snap!!.segmentBearingDegrees else (current.cursorPosition?.bearingDegrees ?: gps.bearing),
+                                bearingDegrees = when {
+                                    snapped -> snap!!.segmentBearingDegrees
+                                    gps.speedMps >= MIN_SPEED_FOR_HEADING_MPS && gps.bearing.isFinite() -> gps.bearing
+                                    else -> current.cursorPosition?.bearingDegrees ?: lastReliableHeadingDeg ?: 0f
+                                },
                                 accuracyMeters = gps.accuracyMeters,
                                 isSnappedToRoute = snapped,
                                 nearestSegmentIndex = snap?.nearestSegmentIndex ?: 0,
@@ -880,15 +886,21 @@ class OfflineNavigationController private constructor(context: Context) {
                             )
                         } else current.cursorPosition
 
-                        val focusLat = updatedCursor?.latitude ?: route.origin.latitude
-                        val focusLon = updatedCursor?.longitude ?: route.origin.longitude
+                        val continueActiveNavigation = current.isNavigating && current.routeResult != null
+                        val focusTarget = if (continueActiveNavigation) {
+                            val focusLat = updatedCursor?.latitude ?: route.origin.latitude
+                            val focusLon = updatedCursor?.longitude ?: route.origin.longitude
+                            MapFocusTarget(focusLat, focusLon, zoom = 17.toByte())
+                        } else {
+                            buildRouteOverviewFocusTarget(route)
+                        }
 
                         current.copy(
                             isRouting = false,
                             routeResult = route,
                             routeError = null,
-                            isNavigating = true,
-                            isFollowingGps = current.manualOrigin == null,
+                            isNavigating = continueActiveNavigation,
+                            isFollowingGps = continueActiveNavigation && current.manualOrigin == null,
                             cursorPosition = updatedCursor,
                             activeStepIndex = 0,
                             distanceToNextTurnMeters = route.steps.firstOrNull()?.distanceMeters ?: 0.0,
@@ -896,7 +908,7 @@ class OfflineNavigationController private constructor(context: Context) {
                             remainingTimeMillis = route.totalTimeMillis,
                             currentRoadName = route.steps.firstOrNull()?.streetName?.takeIf { it.isNotBlank() }
                                 ?: current.currentRoadName,
-                            mapFocusRequest = MapFocusTarget(focusLat, focusLon, zoom = 17.toByte())
+                            mapFocusRequest = focusTarget
                         )
                     }
                     scope.launch(Dispatchers.IO) {
@@ -920,13 +932,15 @@ class OfflineNavigationController private constructor(context: Context) {
                         }
                     }
                     voiceNavigator.resetRouteState()
-                    voiceNavigator.onNavigationProgress(
-                        route = latest.routeResult,
-                        activeStepIndex = latest.activeStepIndex,
-                        distanceToTurnMeters = latest.distanceToNextTurnMeters,
-                        isNavigating = latest.isNavigating,
-                        isVoiceEnabled = latest.isVoiceEnabled
-                    )
+                    if (latest.isNavigating) {
+                        voiceNavigator.onNavigationProgress(
+                            route = latest.routeResult,
+                            activeStepIndex = latest.activeStepIndex,
+                            distanceToTurnMeters = latest.distanceToNextTurnMeters,
+                            isNavigating = true,
+                            isVoiceEnabled = latest.isVoiceEnabled
+                        )
+                    }
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -1536,6 +1550,36 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val MAX_ACCURACY_FOR_ARRIVAL_METERS = 65f
         private const val DAY_START_HOUR = 6
         private const val NIGHT_START_HOUR = 18
+
+        internal fun buildRouteOverviewFocusTarget(route: OfflineRouteResult): MapFocusTarget {
+            var minLat = minOf(route.origin.latitude, route.destination.latitude)
+            var maxLat = maxOf(route.origin.latitude, route.destination.latitude)
+            var minLon = minOf(route.origin.longitude, route.destination.longitude)
+            var maxLon = maxOf(route.origin.longitude, route.destination.longitude)
+
+            for (pt in route.routePoints) {
+                if (pt.latitude < minLat) minLat = pt.latitude
+                if (pt.latitude > maxLat) maxLat = pt.latitude
+                if (pt.longitude < minLon) minLon = pt.longitude
+                if (pt.longitude > maxLon) maxLon = pt.longitude
+            }
+            for (pt in route.offRoadTailPoints) {
+                if (pt.latitude < minLat) minLat = pt.latitude
+                if (pt.latitude > maxLat) maxLat = pt.latitude
+                if (pt.longitude < minLon) minLon = pt.longitude
+                if (pt.longitude > maxLon) maxLon = pt.longitude
+            }
+            return MapFocusTarget(
+                latitude = (minLat + maxLat) / 2.0,
+                longitude = (minLon + maxLon) / 2.0,
+                overviewBounds = RouteOverviewBounds(
+                    minLat = minLat,
+                    maxLat = maxLat,
+                    minLon = minLon,
+                    maxLon = maxLon
+                )
+            )
+        }
 
         internal fun isNightTimeForHour(hourOfDay: Int): Boolean =
             hourOfDay >= NIGHT_START_HOUR || hourOfDay < DAY_START_HOUR

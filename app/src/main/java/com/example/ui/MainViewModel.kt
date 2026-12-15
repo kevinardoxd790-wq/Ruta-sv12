@@ -92,10 +92,18 @@ data class MainUiState(
     val showReleaseNotesDialog: Boolean = false
 )
 
+data class RouteOverviewBounds(
+    val minLat: Double,
+    val maxLat: Double,
+    val minLon: Double,
+    val maxLon: Double
+)
+
 data class MapFocusTarget(
     val latitude: Double,
     val longitude: Double,
     val zoom: Byte? = null,
+    val overviewBounds: RouteOverviewBounds? = null,
     val nonce: Long = System.nanoTime()
 )
 

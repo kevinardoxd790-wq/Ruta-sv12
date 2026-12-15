@@ -550,4 +550,18 @@ object AppIcons {
             }
         }.build()
     }
+
+    val ChevronRight: ImageVector by lazy {
+        ImageVector.Builder(name = "ChevronRight", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(10.0f, 6.0f)
+                lineTo(8.59f, 7.41f)
+                lineTo(13.17f, 12.0f)
+                lineTo(8.59f, 16.59f)
+                lineTo(10.0f, 18.0f)
+                lineToRelative(6.0f, -6.0f)
+                close()
+            }
+        }.build()
+    }
 }

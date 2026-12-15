@@ -15,6 +15,7 @@ import com.example.map.RouteProfile
 import com.example.map.RouteStep
 import com.example.navigation.OfflineNavigationController
 import com.example.ui.ArrivalSharePrompt
+import com.example.ui.components.computeZoomForRouteBounds
 import com.example.util.LocationShareFormatter
 import com.example.util.RouteGeometry
 import com.graphhopper.util.Instruction
@@ -391,5 +392,33 @@ class BlockedTurnAndDetourTest {
         OfflineNavigationController.markReleaseNotesSeen(app, "1.0.2")
         assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.2"))
         assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.3"))
+    }
+
+    @Test
+    fun routeOverviewBoundsAndZoomFitEntireRoute() {
+        val origin = LatLong(13.6929, -89.2182)
+        val mid = LatLong(13.8400, -89.3800)
+        val dest = LatLong(13.9942, -89.5597)
+        val route = OfflineRouteResult(
+            profile = RouteProfile.CAR,
+            origin = origin,
+            destination = dest,
+            routePoints = listOf(origin, mid, dest),
+            offRoadTailPoints = emptyList(),
+            offRoadTailMeters = 0.0,
+            totalDistanceMeters = 58_000.0,
+            totalTimeMillis = 3_600_000L,
+            steps = emptyList()
+        )
+        val target = OfflineNavigationController.buildRouteOverviewFocusTarget(route)
+        val bounds = target.overviewBounds
+        assertNotNull(bounds)
+        assertEquals(13.6929, bounds!!.minLat, 1e-6)
+        assertEquals(13.9942, bounds.maxLat, 1e-6)
+        assertEquals(-89.5597, bounds.minLon, 1e-6)
+        assertEquals(-89.2182, bounds.maxLon, 1e-6)
+
+        val longTripZoom = computeZoomForRouteBounds(bounds, viewportWidthPx = 1080, viewportHeightPx = 2400).toInt()
+        assertTrue("Expected wide overview zoom in 8..13 for San Salvador->Santa Ana, got $longTripZoom", longTripZoom in 8..13)
     }
 }

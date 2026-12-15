@@ -97,6 +97,7 @@ class MainActivity : ComponentActivity() {
                             onSelectProfile = viewModel::selectProfile,
                             onToggleProfile = viewModel::toggleRouteProfile,
                             onCalculateRoute = viewModel::calculateCurrentRoute,
+                            onStartNavigation = viewModel::startNavigation,
                             onReportWrongWay = viewModel::reportWrongWayAndReroute,
                             onDeleteBlockedTurn = viewModel::deleteBlockedTurn,
                             onClearBlockedTurns = viewModel::clearBlockedTurns,

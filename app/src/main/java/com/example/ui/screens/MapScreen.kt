@@ -144,6 +144,7 @@ fun MapScreen(
     onSelectProfile: (RouteProfile) -> Unit,
     onToggleProfile: () -> Unit,
     onCalculateRoute: () -> Unit,
+    onStartNavigation: () -> Unit,
     onReportWrongWay: () -> Unit,
     onDeleteBlockedTurn: (Int) -> Unit,
     onClearBlockedTurns: () -> Unit,
@@ -202,7 +203,9 @@ fun MapScreen(
     }
 
     val isRouteActive = uiState.destination != null && !uiState.isCrosshairMode
-    val is3dActive = isRouteActive && uiState.routeResult != null
+    val isRoutePreview = isRouteActive && !uiState.isNavigating
+    val isDrivingNavigation = isRouteActive && uiState.isNavigating
+    val is3dActive = isDrivingNavigation && uiState.routeResult != null && uiState.isFollowingGps
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -277,8 +280,8 @@ fun MapScreen(
                 }
             }
 
-            // TOP CHROME: Full-bleed map in route mode (no turn banner, no GPS status pill); clean floating menu in browse mode
-            if (!isRouteActive) {
+            // TOP CHROME: Show floating menu in browse and full-route preview; unobstructed full-bleed map during driving navigation
+            if (!isDrivingNavigation) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -359,7 +362,7 @@ fun MapScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (isRouteActive) {
+                    if (isDrivingNavigation) {
                         Surface(
                             shape = CircleShape,
                             tonalElevation = 6.dp,
@@ -547,7 +550,22 @@ fun MapScreen(
                         }
                     }
 
-                    isRouteActive -> {
+                    isRoutePreview -> {
+                        WazeRoutePreviewSheet(
+                            uiState = uiState,
+                            onStartTrip = onStartNavigation,
+                            onRetryRoute = onCalculateRoute,
+                            onChangeDestination = { onShowSearchSheet(true) },
+                            onOpenMenu = { onShowMenuSheet(true) },
+                            onToggleProfile = onToggleProfile,
+                            onShowSteps = { onShowStepsSheet(true) },
+                            onUseSanSalvadorOrigin = onUseSanSalvadorOrigin,
+                            onPickOriginOnMap = onToggleCrosshairMode,
+                            onCancelRoute = onClearRoute
+                        )
+                    }
+
+                    isDrivingNavigation -> {
                         // Waze Drive HUD row above compact bottom bar: Speedometer (left) + Street pill (center) + Exit (right)
                         val speedKmh = ((uiState.gpsPosition?.speedMps ?: 0f) * 3.6f).roundToInt().coerceAtLeast(0)
                         Row(
@@ -865,6 +883,7 @@ fun MapScreen(
     if (uiState.showReleaseNotesDialog) {
         ReleaseNotesDialog(
             versionName = OfflineNavigationController.APP_RELEASE_VERSION,
+            isNightMode = uiState.isNightMode,
             onDismiss = onDismissReleaseNotes
         )
     }
@@ -1169,6 +1188,328 @@ private fun WazeCompactDriveBottomBar(
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WazeRoutePreviewSheet(
+    uiState: MainUiState,
+    onStartTrip: () -> Unit,
+    onRetryRoute: () -> Unit,
+    onChangeDestination: () -> Unit,
+    onOpenMenu: () -> Unit,
+    onToggleProfile: () -> Unit,
+    onShowSteps: () -> Unit,
+    onUseSanSalvadorOrigin: () -> Unit,
+    onPickOriginOnMap: () -> Unit,
+    onCancelRoute: () -> Unit
+) {
+    val dest = uiState.destination ?: return
+    val route = uiState.routeResult
+    val scheme = MaterialTheme.colorScheme
+
+    Surface(
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        tonalElevation = 10.dp,
+        shadowElevation = 16.dp,
+        color = scheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 600.dp)
+            .testTag("route_preview_sheet")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(top = 10.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(42.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(scheme.outline)
+                    .align(Alignment.CenterHorizontally)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Vista previa de ruta",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.primary
+                    )
+                    Text(
+                        text = dest.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val originText = uiState.manualOrigin?.label ?: "Desde tu ubicación GPS"
+                    val viaText = dest.nearestRoad?.takeIf { it.isNotBlank() }?.let { " • Por $it" }.orEmpty()
+                    Text(
+                        text = "$originText$viaText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onCancelRoute,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("cancel_preview_button")
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Cerrar ruta",
+                        tint = scheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            when {
+                uiState.isRouting -> {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = scheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Trazando ruta completa sin internet…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = scheme.onSurface
+                            )
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+
+                uiState.routeError != null -> {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = scheme.errorContainer.copy(alpha = 0.75f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = uiState.routeError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onErrorContainer
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton(
+                                    onClick = onUseSanSalvadorOrigin,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                ) {
+                                    Text("Desde San Salvador", fontSize = 12.sp, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onPickOriginOnMap,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(40.dp)
+                                ) {
+                                    Text("Fijar inicio", fontSize = 12.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                route != null -> {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = scheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = MainViewModel.formatDuration(route.totalTimeMillis),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = scheme.primary
+                                )
+                                Text(
+                                    text = "${MainViewModel.formatDistance(route.totalDistanceMeters)} • Llegas ${MainViewModel.formatClockEta(route.totalTimeMillis)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = scheme.onSurface
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = scheme.surface,
+                                    border = BorderStroke(1.dp, scheme.outline),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable(onClick = onToggleProfile)
+                                        .minimumInteractiveComponentSize()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (uiState.selectedProfile == RouteProfile.CAR) {
+                                                AppIcons.DirectionsCar
+                                            } else {
+                                                AppIcons.DirectionsWalk
+                                            },
+                                            contentDescription = "Cambiar vehículo o a pie",
+                                            tint = scheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (uiState.selectedProfile == RouteProfile.CAR) "Carro" else "A pie",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = scheme.onSurface
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = scheme.surface,
+                                    border = BorderStroke(1.dp, scheme.outline),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable(onClick = onShowSteps)
+                                        .minimumInteractiveComponentSize()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.List,
+                                            contentDescription = "Ver pasos de la ruta",
+                                            tint = scheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "${route.steps.size}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = scheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Primary Waze Start Trip button
+            Button(
+                onClick = { if (route != null) onStartTrip() else onRetryRoute() },
+                enabled = !uiState.isRouting,
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = scheme.primary,
+                    contentColor = scheme.onPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("start_trip_button")
+            ) {
+                Icon(
+                    imageVector = if (route != null) AppIcons.Directions else Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (route != null) "Iniciar viaje" else "Calcular ruta",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            // Secondary row: Cambiar destino | Ir al menú
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onChangeDestination,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("change_destination_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Cambiar destino",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onOpenMenu,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("preview_menu_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Menu,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Ir al menú",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

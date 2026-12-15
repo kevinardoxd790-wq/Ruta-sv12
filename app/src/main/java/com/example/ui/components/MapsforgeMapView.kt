@@ -41,6 +41,7 @@ import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineRouteResult
 import com.example.ui.CursorDisplayPosition
 import com.example.ui.MapFocusTarget
+import com.example.ui.RouteOverviewBounds
 import com.example.ui.SelectedPoint
 import com.example.util.RouteGeometry
 import kotlinx.coroutines.Dispatchers
@@ -209,15 +210,37 @@ fun MapsforgeMapView(
         mv.layerManager.redrawLayers()
     }
 
-    // Explicit center/zoom requests (destination selected, recenter, start navigation)
-    LaunchedEffect(focusTarget?.nonce) {
+    // Explicit center/zoom or full-route overview requests
+    var lastAppliedFocusNonce by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(focusTarget?.nonce, mapViewRef, mapViewSize) {
         val target = focusTarget ?: return@LaunchedEffect
         val mv = mapViewRef ?: return@LaunchedEffect
-        mv.model.mapViewPosition.setCenter(LatLong(target.latitude, target.longitude))
-        target.zoom?.let { z ->
-            mv.model.mapViewPosition.setZoomLevel(z)
+        if (lastAppliedFocusNonce == target.nonce) return@LaunchedEffect
+        val bounds = target.overviewBounds
+        if (bounds != null && (mapViewSize.width <= 0 || mapViewSize.height <= 0)) {
+            return@LaunchedEffect
         }
-        latestCenterChanged(target.latitude, target.longitude)
+        lastAppliedFocusNonce = target.nonce
+        if (bounds != null) {
+            val spanLat = (bounds.maxLat - bounds.minLat).coerceAtLeast(0.001)
+            val shiftedCenterLat = ((bounds.minLat + bounds.maxLat) / 2.0) - spanLat * 0.14
+            val centerLon = (bounds.minLon + bounds.maxLon) / 2.0
+            val overviewZoom = computeZoomForRouteBounds(
+                bounds = bounds,
+                viewportWidthPx = mapViewSize.width,
+                viewportHeightPx = mapViewSize.height,
+                tileSize = mv.model.displayModel.tileSize
+            )
+            mv.model.mapViewPosition.setCenter(LatLong(shiftedCenterLat, centerLon))
+            mv.model.mapViewPosition.setZoomLevel(overviewZoom)
+            latestCenterChanged(shiftedCenterLat, centerLon)
+        } else {
+            mv.model.mapViewPosition.setCenter(LatLong(target.latitude, target.longitude))
+            target.zoom?.let { z ->
+                mv.model.mapViewPosition.setZoomLevel(z)
+            }
+            latestCenterChanged(target.latitude, target.longitude)
+        }
     }
 
     // Zoom buttons
@@ -429,7 +452,7 @@ fun MapsforgeMapView(
         var lastRenderedLon = Double.NaN
         var lastRenderedBearing = Float.NaN
         var lastRenderedTrimDist = Double.NaN
-        var lastRenderedUserRot = Float.NaN
+        var lastAppliedMapRotation = Float.NaN
         var lastCursorVisible = false
 
         while (isActive) {
@@ -444,7 +467,17 @@ fun MapsforgeMapView(
                 val pos = latestCursor
                 val route = latestRoute
                 val cumDist = latestCumulative
-                val userRot = latestUserRotation
+                val isActiveDriveFollow = latestNavigating && latestFollowing
+                if (!latestNavigating && userRotationOffset != 0f) {
+                    userRotationOffset = 0f
+                }
+                val userRot = if (isActiveDriveFollow) latestUserRotation else 0f
+
+                if (!latestNavigating && (lastAppliedMapRotation.isNaN() || abs(lastAppliedMapRotation) > 0.05f)) {
+                    lastAppliedMapRotation = 0f
+                    mv.rotate(Rotation(0f, mv.width / 2f, mv.height / 2f))
+                    mv.invalidate()
+                }
 
                 if (pos == null || !animState.initialized) {
                     if (lastCursorVisible) {
@@ -452,14 +485,6 @@ fun MapsforgeMapView(
                         holder.accuracyCircle.isVisible = false
                         lastCursorVisible = false
                         mv.layerManager.redrawLayers()
-                    }
-                    val targetRot = (latestFallbackBearing ?: 0f) + userRot
-                    if (lastRenderedUserRot.isNaN() || abs(shortestAngleDelta(lastRenderedUserRot, targetRot)) > 0.05f) {
-                        lastRenderedUserRot = targetRot
-                        if (mv.width > 0 && mv.height > 0) {
-                            mv.rotate(Rotation(-targetRot, mv.width / 2f, mv.height / 2f))
-                            mv.invalidate()
-                        }
                     }
                     return@withFrameNanos
                 }
@@ -565,15 +590,20 @@ fun MapsforgeMapView(
                         holder.routePolyline.isVisible = true
                     }
 
-                    if (latestFollowing) {
+                    if (isActiveDriveFollow) {
                         mv.model.mapViewPosition.setCenter(carLatLong)
-                        if (latestNavigating && mv.model.mapViewPosition.zoomLevel < 17) {
+                        if (mv.model.mapViewPosition.zoomLevel < 17) {
                             mv.model.mapViewPosition.setZoomLevel(17.toByte())
                         }
-                    }
-
-                    if (mv.width > 0 && mv.height > 0) {
-                        mv.rotate(Rotation(-totalRotation, mv.width / 2f, mv.height / 2f))
+                        if (mv.width > 0 && mv.height > 0 &&
+                            (lastAppliedMapRotation.isNaN() || abs(shortestAngleDelta(lastAppliedMapRotation, totalRotation)) > 0.1f)
+                        ) {
+                            lastAppliedMapRotation = totalRotation
+                            mv.rotate(Rotation(-totalRotation, mv.width / 2f, mv.height / 2f))
+                        }
+                    } else if (!latestNavigating && (lastAppliedMapRotation.isNaN() || abs(lastAppliedMapRotation) > 0.05f)) {
+                        lastAppliedMapRotation = 0f
+                        mv.rotate(Rotation(0f, mv.width / 2f, mv.height / 2f))
                     }
 
                     mv.layerManager.redrawLayers()
@@ -631,11 +661,16 @@ fun MapsforgeMapView(
                     model.mapViewPosition.setZoomLevel(10.toByte())
 
                     setOnTouchListener { _, event ->
-                        rotationDetector.onTouchEvent(event)
+                        if (latestNavigating && latestFollowing) {
+                            rotationDetector.onTouchEvent(event)
+                        }
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
                                 downX = event.x
                                 downY = event.y
+                            }
+                            MotionEvent.ACTION_POINTER_DOWN -> {
+                                latestUserPan()
                             }
                             MotionEvent.ACTION_MOVE -> {
                                 if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
@@ -923,16 +958,22 @@ private class RotationGestureDetector(private val onRotation: (Float) -> Unit) {
     private var pointerId1 = -1
     private var pointerId2 = -1
     private var lastAngle = 0f
+    private var pendingTwist = 0f
+    private var engaged = false
 
     fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pointerId1 = event.getPointerId(0)
+                pendingTwist = 0f
+                engaged = false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (pointerId1 != -1) {
                     pointerId2 = event.getPointerId(event.actionIndex)
                     lastAngle = angleBetweenPointers(event, pointerId1, pointerId2)
+                    pendingTwist = 0f
+                    engaged = false
                 }
             }
             MotionEvent.ACTION_MOVE -> {
@@ -944,9 +985,16 @@ private class RotationGestureDetector(private val onRotation: (Float) -> Unit) {
                         var delta = newAngle - lastAngle
                         if (delta > 180f) delta -= 360f
                         if (delta < -180f) delta += 360f
-                        if (abs(delta) > 0.1f) {
+                        lastAngle = newAngle
+                        if (!engaged) {
+                            pendingTwist += delta
+                            if (abs(pendingTwist) >= 12f) {
+                                engaged = true
+                                onRotation(pendingTwist)
+                                pendingTwist = 0f
+                            }
+                        } else if (abs(delta) > 0.25f) {
                             onRotation(delta)
-                            lastAngle = newAngle
                         }
                     }
                 }
@@ -959,10 +1007,14 @@ private class RotationGestureDetector(private val onRotation: (Float) -> Unit) {
                 } else if (actionId == pointerId2) {
                     pointerId2 = -1
                 }
+                engaged = false
+                pendingTwist = 0f
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 pointerId1 = -1
                 pointerId2 = -1
+                engaged = false
+                pendingTwist = 0f
             }
         }
         return true
@@ -978,6 +1030,33 @@ private class RotationGestureDetector(private val onRotation: (Float) -> Unit) {
         val y2 = event.getY(i2)
         return Math.toDegrees(atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())).toFloat()
     }
+}
+
+internal fun computeZoomForRouteBounds(
+    bounds: RouteOverviewBounds,
+    viewportWidthPx: Int,
+    viewportHeightPx: Int,
+    tileSize: Int = 256
+): Byte {
+    val usableW = (viewportWidthPx * 0.76).coerceAtLeast(120.0)
+    val usableH = (viewportHeightPx * 0.44).coerceAtLeast(120.0)
+    var bestZoom = 8
+    for (z in 17 downTo 8) {
+        val mapSize = MercatorProjection.getMapSize(z.toByte(), tileSize)
+        val pxW = abs(
+            MercatorProjection.longitudeToPixelX(bounds.maxLon, mapSize) -
+                MercatorProjection.longitudeToPixelX(bounds.minLon, mapSize)
+        )
+        val pxH = abs(
+            MercatorProjection.latitudeToPixelY(bounds.minLat, mapSize) -
+                MercatorProjection.latitudeToPixelY(bounds.maxLat, mapSize)
+        )
+        if (pxW <= usableW && pxH <= usableH) {
+            bestZoom = z
+            break
+        }
+    }
+    return bestZoom.toByte()
 }
 
 private fun shortestAngleDelta(fromDeg: Float, toDeg: Float): Float {
