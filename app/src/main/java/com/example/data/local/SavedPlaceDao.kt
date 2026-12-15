@@ -18,6 +18,9 @@ interface SavedPlaceDao {
     @Update
     suspend fun updatePlace(place: SavedPlaceEntity)
 
+    @Query("SELECT * FROM saved_places WHERE LOWER(category) = LOWER(:cat) OR LOWER(name) = LOWER(:cat) ORDER BY lastUsedAt DESC LIMIT 1")
+    suspend fun findFirstByCategoryOrName(cat: String): SavedPlaceEntity?
+
     @Query("DELETE FROM saved_places WHERE id = :id")
     suspend fun deleteById(id: Int)
 

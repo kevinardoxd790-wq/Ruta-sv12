@@ -7,18 +7,27 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
+import com.example.data.local.CachedRouteRepository
 import com.example.data.local.OfflinePlaceFtsEntity
 import com.example.data.local.OfflinePlaceRepository
 import com.example.data.local.RouteHistoryRepository
+import com.example.data.local.SavedPlaceRepository
 import com.example.data.local.SearchedLocationRepository
+import com.example.map.OfflineRouteResult
+import com.example.map.RouteBlockZone
+import com.example.map.RouteProfile
+import com.example.map.RouteStep
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.zip.GZIPInputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mapsforge.core.model.LatLong
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -125,12 +134,13 @@ class OfflinePlaceSearchTest {
         )
         v1Helper.writableDatabase.close()
 
-        // Open with Room v4 + MIGRATION_1_2 + MIGRATION_2_3 + MIGRATION_3_4
+        // Open with Room v5 + MIGRATION_1_2 + MIGRATION_2_3 + MIGRATION_3_4 + MIGRATION_4_5
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(
                 AppDatabase.MIGRATION_1_2,
                 AppDatabase.MIGRATION_2_3,
-                AppDatabase.MIGRATION_3_4
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5
             )
             .allowMainThreadQueries()
             .build()
@@ -285,5 +295,103 @@ class OfflinePlaceSearchTest {
             "All signals should lie inside El Salvador bounds",
             coords.all { (lat, lon) -> lat in 13.05..14.55 && lon in -90.25..-87.60 }
         )
+    }
+
+    @Test
+    fun silentRouteCachePersistsAndInvalidatesWhenBlockedTurnsChange() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val cacheRepo = CachedRouteRepository(db.cachedRouteDao())
+            val p0 = LatLong(13.6985, -89.1914)
+            val p1 = LatLong(13.7001, -89.2055)
+            val p2 = LatLong(13.7015, -89.2245)
+            val route = OfflineRouteResult(
+                profile = RouteProfile.CAR,
+                origin = p0,
+                destination = p2,
+                routePoints = listOf(p0, p1, p2),
+                offRoadTailPoints = emptyList(),
+                offRoadTailMeters = 0.0,
+                totalDistanceMeters = 3600.0,
+                totalTimeMillis = 390_000L,
+                steps = listOf(
+                    RouteStep(0, 0, "Continúa por Alameda", "Alameda", 1800.0, 180_000L, p0.latitude, p0.longitude),
+                    RouteStep(1, 4, "Llegaste a Casa", "", 0.0, 0L, p2.latitude, p2.longitude)
+                )
+            )
+
+            cacheRepo.saveRouteSilently(route, "Casa", emptyList())
+
+            val cachedHit = cacheRepo.findMatchingRoute(
+                startLat = 13.6986,
+                startLon = -89.1915,
+                endLat = 13.7015,
+                endLon = -89.2245,
+                profile = RouteProfile.CAR,
+                blockedZones = emptyList()
+            )
+            assertNotNull("Expected silent cached route hit", cachedHit)
+            assertEquals(3, cachedHit!!.routePoints.size)
+            assertEquals(2, cachedHit.steps.size)
+            assertEquals(3600.0, cachedHit.totalDistanceMeters, 1e-3)
+
+            // Blocking a wrong-way street must invalidate the cached route
+            val invalidated = cacheRepo.findMatchingRoute(
+                startLat = 13.6986,
+                startLon = -89.1915,
+                endLat = 13.7015,
+                endLon = -89.2245,
+                profile = RouteProfile.CAR,
+                blockedZones = listOf(RouteBlockZone(13.7001, -89.2055, 16.0))
+            )
+            assertNull("Cache must invalidate when blocked zones change", invalidated)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun saveOrReplaceCategoryPlaceUpdatesCasaAndTrabajoWithoutDuplicates() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val savedRepo = SavedPlaceRepository(db.savedPlaceDao())
+            val firstCasa = savedRepo.saveOrReplaceCategoryPlace(
+                category = "Casa",
+                name = "Casa",
+                notes = "Ubicación fijada",
+                latitude = 13.6900,
+                longitude = -89.2100
+            )
+            assertEquals("Casa", firstCasa.name)
+
+            val updatedCasa = savedRepo.saveOrReplaceCategoryPlace(
+                category = "Casa",
+                name = "Casa",
+                notes = "Actualizada en mapa",
+                latitude = 13.7025,
+                longitude = -89.2400
+            )
+            assertEquals(firstCasa.id, updatedCasa.id)
+            assertEquals(13.7025, updatedCasa.latitude, 1e-6)
+            assertEquals(13.7025, savedRepo.getByCategoryOrName("Casa")!!.latitude, 1e-6)
+
+            val trabajo = savedRepo.saveOrReplaceCategoryPlace(
+                category = "Trabajo",
+                name = "Trabajo",
+                notes = "Oficina",
+                latitude = 13.7089,
+                longitude = -89.2422
+            )
+            assertEquals("Trabajo", trabajo.category)
+            assertNotNull(savedRepo.getByCategoryOrName("Trabajo"))
+        } finally {
+            db.close()
+        }
     }
 }

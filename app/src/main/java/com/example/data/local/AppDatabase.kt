@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OfflinePlaceFtsEntity::class,
         BlockedTurnEntity::class,
         RouteHistoryEntity::class,
-        SearchedLocationEntity::class
+        SearchedLocationEntity::class,
+        CachedRouteEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -24,6 +25,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun blockedTurnDao(): BlockedTurnDao
     abstract fun routeHistoryDao(): RouteHistoryDao
     abstract fun searchedLocationDao(): SearchedLocationDao
+    abstract fun cachedRouteDao(): CachedRouteDao
 
     companion object {
         @Volatile
@@ -105,6 +107,35 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_routes` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `cacheKey` TEXT NOT NULL,
+                        `destinationLabel` TEXT NOT NULL,
+                        `profileName` TEXT NOT NULL,
+                        `originLatitude` REAL NOT NULL,
+                        `originLongitude` REAL NOT NULL,
+                        `destinationLatitude` REAL NOT NULL,
+                        `destinationLongitude` REAL NOT NULL,
+                        `blockedSignature` TEXT NOT NULL,
+                        `routePointsEncoded` TEXT NOT NULL,
+                        `offRoadTailEncoded` TEXT NOT NULL,
+                        `offRoadTailMeters` REAL NOT NULL,
+                        `totalDistanceMeters` REAL NOT NULL,
+                        `totalTimeMillis` INTEGER NOT NULL,
+                        `stepsSerialized` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_cached_routes_cacheKey` ON `cached_routes` (`cacheKey`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_cached_routes_updatedAt` ON `cached_routes` (`updatedAt`)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -112,7 +143,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "rutasv_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

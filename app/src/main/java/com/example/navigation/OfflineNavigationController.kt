@@ -10,6 +10,7 @@ import com.example.data.ElSalvadorPlaces
 import com.example.data.local.AppDatabase
 import com.example.data.local.BlockedTurnEntity
 import com.example.data.local.BlockedTurnRepository
+import com.example.data.local.CachedRouteRepository
 import com.example.data.local.OfflinePlaceMatch
 import com.example.data.local.OfflinePlaceRepository
 import com.example.data.local.RouteHistoryEntity
@@ -25,6 +26,8 @@ import com.example.map.OfflineMapDataManager
 import com.example.map.OfflineRouteResult
 import com.example.map.RouteBlockZone
 import com.example.map.RouteProfile
+import com.example.ui.ArrivalSharePrompt
+import com.example.ui.CrosshairTarget
 import com.example.ui.CursorDisplayPosition
 import com.example.ui.MainUiState
 import com.example.ui.MapFocusTarget
@@ -47,6 +50,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
 class OfflineNavigationController private constructor(context: Context) {
 
@@ -61,8 +65,15 @@ class OfflineNavigationController private constructor(context: Context) {
     private val blockedTurnRepository = BlockedTurnRepository(db.blockedTurnDao())
     private val routeHistoryRepository = RouteHistoryRepository(db.routeHistoryDao())
     private val searchedLocationRepository = SearchedLocationRepository(db.searchedLocationDao(), db.offlinePlaceDao())
+    private val cachedRouteRepository = CachedRouteRepository(db.cachedRouteDao())
 
-    private val _uiState = MutableStateFlow(MainUiState())
+    private val _uiState = MutableStateFlow(
+        MainUiState(
+            isNightMode = isNightTimeNow(),
+            isAutoNightMode = true,
+            showReleaseNotesDialog = shouldShowReleaseNotesOnLaunch(appContext)
+        )
+    )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     val savedPlaces: StateFlow<List<SavedPlaceEntity>> = repository.allPlaces.stateIn(
@@ -94,14 +105,21 @@ class OfflineNavigationController private constructor(context: Context) {
     private var rerouteJob: Job? = null
     private var searchJob: Job? = null
     private var indexJob: Job? = null
+    private var arrivalPromptTimerJob: Job? = null
+    private var themeScheduleJob: Job? = null
+    private var manualThemeOverridePeriodIsNight: Boolean? = null
     private var isAutoRerouting: Boolean = false
+    private var hasShownArrivalShareForCurrentTrip: Boolean = false
     private var lastRerouteElapsedMs: Long = 0L
     private var lastLocationStartElapsedMs: Long = 0L
     private var lastRoadLookupElapsedMs: Long = 0L
+    private var lastReliableHeadingDeg: Float? = null
+    private var lastReliableHeadingElapsedMs: Long = 0L
     private val sessionBlockedZones = mutableListOf<RouteBlockZone>()
     private var pendingApproachedTurn: ApproachedTurnSnapshot? = null
 
     init {
+        startAutoThemeScheduleObserver()
         refreshLocationPermission()
         initializeOfflineData()
     }
@@ -190,6 +208,7 @@ class OfflineNavigationController private constructor(context: Context) {
     }
 
     fun onAppResumed() {
+        syncAutoThemeWithClock()
         val granted = refreshLocationPermission()
         if (!granted) return
         val existingPos = _uiState.value.gpsPosition
@@ -210,9 +229,15 @@ class OfflineNavigationController private constructor(context: Context) {
         locationJob = scope.launch {
             OfflineLocationTracker.observeLocation(appContext).collect { pos ->
                 if (pos == null) return@collect
+                if (pos.speedMps >= MIN_SPEED_FOR_HEADING_MPS && pos.bearing.isFinite()) {
+                    lastReliableHeadingDeg = pos.bearing
+                    lastReliableHeadingElapsedMs = SystemClock.elapsedRealtime()
+                }
                 var shouldSilentReroute = false
                 var rerouteDest: SelectedPoint? = null
                 var rerouteProfile = RouteProfile.CAR
+                var shouldTriggerArrivalPrompt = false
+                var arrivalDestLabel = ""
 
                 val updatedState = _uiState.updateAndGet { state ->
                     val route = state.routeResult
@@ -277,6 +302,24 @@ class OfflineNavigationController private constructor(context: Context) {
                         }
                     }
 
+                    val arrivalDest = updatedNav.destination
+                    if (shouldTriggerArrivalShare(
+                            alreadyShownForTrip = hasShownArrivalShareForCurrentTrip,
+                            isNavigating = updatedNav.isNavigating,
+                            hasRoute = updatedNav.routeResult != null,
+                            hasManualOrigin = updatedNav.manualOrigin != null,
+                            gpsLat = pos.latitude,
+                            gpsLon = pos.longitude,
+                            gpsAccuracyMeters = pos.accuracyMeters,
+                            destLat = arrivalDest?.latitude,
+                            destLon = arrivalDest?.longitude
+                        ) && arrivalDest != null
+                    ) {
+                        hasShownArrivalShareForCurrentTrip = true
+                        shouldTriggerArrivalPrompt = true
+                        arrivalDestLabel = arrivalDest.label
+                    }
+
                     updatedNav
                 }
 
@@ -287,6 +330,14 @@ class OfflineNavigationController private constructor(context: Context) {
                     isNavigating = updatedState.isNavigating,
                     isVoiceEnabled = updatedState.isVoiceEnabled
                 )
+
+                if (shouldTriggerArrivalPrompt) {
+                    triggerArrivalSharePrompt(
+                        destinationLabel = arrivalDestLabel,
+                        latitude = pos.latitude,
+                        longitude = pos.longitude
+                    )
+                }
 
                 if (shouldSilentReroute && rerouteDest != null) {
                     val missedTurn = pendingApproachedTurn
@@ -347,10 +398,13 @@ class OfflineNavigationController private constructor(context: Context) {
         endLon: Double,
         profile: RouteProfile,
         gps: GpsPosition?,
-        allowForwardOriginRetry: Boolean
+        allowForwardOriginRetry: Boolean,
+        destinationLabel: String = "Ruta offline"
     ): Result<OfflineRouteResult> {
         val blocks = buildCombinedBlockZones()
+        val nowElapsed = SystemClock.elapsedRealtime()
         val liveBearing = gps?.takeIf { it.speedMps >= MIN_SPEED_FOR_HEADING_MPS }?.bearing
+            ?: lastReliableHeadingDeg?.takeIf { nowElapsed - lastReliableHeadingElapsedMs <= RECENT_HEADING_MEMORY_MS }
         val initial = mapDataManager.calculateRoute(
             startLat = startLat,
             startLon = startLon,
@@ -389,12 +443,34 @@ class OfflineNavigationController private constructor(context: Context) {
                         RouteGeometry.shortestAngleDiffDegrees(liveBearing, retryBearing) <
                         RouteGeometry.shortestAngleDiffDegrees(liveBearing, departureBearing)
                     ) {
+                        silentlyPersistCachedRoute(retryRoute, destinationLabel, blocks)
                         return retry
                     }
                 }
             }
         }
-        return initial
+
+        if (initial.isSuccess) {
+            silentlyPersistCachedRoute(initial.getOrThrow(), destinationLabel, blocks)
+            return initial
+        }
+
+        val cachedFallback = runCatching {
+            cachedRouteRepository.findMatchingRoute(startLat, startLon, endLat, endLon, profile, blocks)
+        }.getOrNull()
+        return if (cachedFallback != null) Result.success(cachedFallback) else initial
+    }
+
+    private fun silentlyPersistCachedRoute(
+        route: OfflineRouteResult,
+        destinationLabel: String,
+        blocks: List<RouteBlockZone>
+    ) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                cachedRouteRepository.saveRouteSilently(route, destinationLabel, blocks)
+            }
+        }
     }
 
     private fun computeDepartureBearing(route: OfflineRouteResult): Float? {
@@ -426,7 +502,8 @@ class OfflineNavigationController private constructor(context: Context) {
                     endLon = dest.longitude,
                     profile = profile,
                     gps = gps,
-                    allowForwardOriginRetry = true
+                    allowForwardOriginRetry = true,
+                    destinationLabel = dest.label
                 )
                 result.onSuccess { newRoute ->
                     val latest = _uiState.updateAndGet { state ->
@@ -639,6 +716,9 @@ class OfflineNavigationController private constructor(context: Context) {
             longitude = lon,
             label = displayLabel
         )
+        hasShownArrivalShareForCurrentTrip = false
+        arrivalPromptTimerJob?.cancel()
+        arrivalPromptTimerJob = null
         _uiState.update {
             it.copy(
                 destination = point,
@@ -648,6 +728,7 @@ class OfflineNavigationController private constructor(context: Context) {
                 routeError = null,
                 isNavigating = false,
                 isFollowingGps = false,
+                arrivalSharePrompt = null,
                 mapFocusRequest = MapFocusTarget(lat, lon, zoom = 15.toByte())
             )
         }
@@ -776,7 +857,8 @@ class OfflineNavigationController private constructor(context: Context) {
                 endLon = dest.longitude,
                 profile = state.selectedProfile,
                 gps = if (state.manualOrigin == null) state.gpsPosition else null,
-                allowForwardOriginRetry = state.manualOrigin == null
+                allowForwardOriginRetry = state.manualOrigin == null,
+                destinationLabel = dest.label
             )
             result.fold(
                 onSuccess = { route ->
@@ -900,6 +982,9 @@ class OfflineNavigationController private constructor(context: Context) {
 
     fun clearRoute() {
         rerouteJob?.cancel()
+        arrivalPromptTimerJob?.cancel()
+        arrivalPromptTimerJob = null
+        hasShownArrivalShareForCurrentTrip = false
         isAutoRerouting = false
         sessionBlockedZones.clear()
         pendingApproachedTurn = null
@@ -913,6 +998,7 @@ class OfflineNavigationController private constructor(context: Context) {
                 showStepsSheet = false,
                 showRouteOptionsSheet = false,
                 showBlockedTurnsSheet = false,
+                arrivalSharePrompt = null,
                 remainingDistanceMeters = 0.0,
                 remainingTimeMillis = 0L
             )
@@ -996,7 +1082,46 @@ class OfflineNavigationController private constructor(context: Context) {
     }
 
     fun toggleNightMode() {
-        _uiState.update { it.copy(isNightMode = !it.isNightMode) }
+        val scheduleIsNight = isNightTimeNow()
+        _uiState.update { state ->
+            val targetIsNight = !state.isNightMode
+            val matchesSchedule = (targetIsNight == scheduleIsNight)
+            manualThemeOverridePeriodIsNight = if (matchesSchedule) null else scheduleIsNight
+            state.copy(
+                isNightMode = targetIsNight,
+                isAutoNightMode = matchesSchedule
+            )
+        }
+    }
+
+    private fun syncAutoThemeWithClock() {
+        val scheduleIsNight = isNightTimeNow()
+        val overridePeriod = manualThemeOverridePeriodIsNight
+        if (overridePeriod != null && overridePeriod != scheduleIsNight) {
+            manualThemeOverridePeriodIsNight = null
+        }
+        if (manualThemeOverridePeriodIsNight == null) {
+            _uiState.update { state ->
+                if (state.isNightMode == scheduleIsNight && state.isAutoNightMode) {
+                    state
+                } else {
+                    state.copy(isNightMode = scheduleIsNight, isAutoNightMode = true)
+                }
+            }
+        }
+    }
+
+    private fun startAutoThemeScheduleObserver() {
+        themeScheduleJob?.cancel()
+        themeScheduleJob = scope.launch {
+            syncAutoThemeWithClock()
+            while (true) {
+                val waitMs = (millisUntilNextDayNightBoundary() + 250L)
+                    .coerceIn(1_000L, 60_000L)
+                delay(waitMs)
+                syncAutoThemeWithClock()
+            }
+        }
     }
 
     fun toggleVoiceGuidance() {
@@ -1014,7 +1139,116 @@ class OfflineNavigationController private constructor(context: Context) {
     }
 
     fun toggleCrosshairMode() {
-        _uiState.update { it.copy(isCrosshairMode = !it.isCrosshairMode, showMenuSheet = false) }
+        _uiState.update {
+            it.copy(
+                isCrosshairMode = !it.isCrosshairMode,
+                crosshairTarget = CrosshairTarget.PICK_POINT,
+                showMenuSheet = false
+            )
+        }
+    }
+
+    fun startSelectHomeOrWork(isWork: Boolean) {
+        val category = if (isWork) "Trabajo" else "Casa"
+        val existing = savedPlaces.value.firstOrNull {
+            it.category.equals(category, ignoreCase = true) || it.name.equals(category, ignoreCase = true)
+        }
+        val focus = when {
+            existing != null -> MapFocusTarget(existing.latitude, existing.longitude, zoom = 16.toByte())
+            _uiState.value.gpsPosition != null -> {
+                val gps = _uiState.value.gpsPosition!!
+                MapFocusTarget(gps.latitude, gps.longitude, zoom = 16.toByte())
+            }
+            else -> _uiState.value.mapFocusRequest
+        }
+        _uiState.update {
+            it.copy(
+                isCrosshairMode = true,
+                crosshairTarget = if (isWork) CrosshairTarget.SET_WORK else CrosshairTarget.SET_HOME,
+                showMenuSheet = false,
+                showSearchSheet = false,
+                isFollowingGps = false,
+                mapFocusRequest = focus,
+                pendingMessage = if (isWork) {
+                    "Mueve la mira al lugar de tu Trabajo y toca Guardar Trabajo."
+                } else {
+                    "Mueve la mira al lugar de tu Casa y toca Guardar Casa."
+                }
+            )
+        }
+    }
+
+    fun onHomeOrWorkQuickClick(isWork: Boolean) {
+        val category = if (isWork) "Trabajo" else "Casa"
+        val existing = savedPlaces.value.firstOrNull {
+            it.category.equals(category, ignoreCase = true) || it.name.equals(category, ignoreCase = true)
+        }
+        if (existing != null) {
+            openSavedPlace(existing)
+        } else {
+            _uiState.update {
+                it.copy(
+                    isCrosshairMode = true,
+                    crosshairTarget = if (isWork) CrosshairTarget.SET_WORK else CrosshairTarget.SET_HOME,
+                    showMenuSheet = false,
+                    showSearchSheet = false,
+                    isFollowingGps = false,
+                    pendingMessage = if (isWork) {
+                        "Aún no tienes Trabajo guardado. Ubica la mira en el mapa para guardarlo."
+                    } else {
+                        "Aún no tienes Casa guardada. Ubica la mira en el mapa para guardarla."
+                    }
+                )
+            }
+        }
+    }
+
+    fun saveCrosshairAsHomeOrWork(lat: Double, lon: Double, isWork: Boolean) {
+        val category = if (isWork) "Trabajo" else "Casa"
+        scope.launch {
+            val road = runCatching { mapDataManager.findNearestRoadName(lat, lon) }.getOrNull()
+            val notes = road?.let { "Cerca de $it" } ?: "Fijado localmente en el mapa"
+            repository.saveOrReplaceCategoryPlace(
+                category = category,
+                name = category,
+                notes = notes,
+                latitude = lat,
+                longitude = lon
+            )
+            runCatching {
+                searchedLocationRepository.saveSearchedLocation(
+                    name = category,
+                    searchQuery = category,
+                    category = category,
+                    subtitle = notes,
+                    latitude = lat,
+                    longitude = lon
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    isCrosshairMode = false,
+                    crosshairTarget = CrosshairTarget.PICK_POINT,
+                    mapFocusRequest = MapFocusTarget(lat, lon, zoom = 16.toByte()),
+                    pendingMessage = if (isWork) {
+                        "Trabajo guardado localmente. Toca Trabajo cuando quieras ir."
+                    } else {
+                        "Casa guardada localmente. Toca Casa cuando quieras ir."
+                    }
+                )
+            }
+        }
+    }
+
+    fun saveCurrentGpsAsHomeOrWork(isWork: Boolean) {
+        val gps = _uiState.value.gpsPosition
+        if (gps == null) {
+            _uiState.update {
+                it.copy(pendingMessage = "Esperando señal GPS… Mueve la mira al punto en el mapa para guardarlo.")
+            }
+            return
+        }
+        saveCrosshairAsHomeOrWork(gps.latitude, gps.longitude, isWork)
     }
 
     fun setSearchSheetVisible(visible: Boolean) {
@@ -1129,6 +1363,62 @@ class OfflineNavigationController private constructor(context: Context) {
         _uiState.update { it.copy(pendingMessage = null) }
     }
 
+    private fun triggerArrivalSharePrompt(
+        destinationLabel: String,
+        latitude: Double,
+        longitude: Double
+    ) {
+        arrivalPromptTimerJob?.cancel()
+        val prompt = ArrivalSharePrompt(
+            destinationLabel = destinationLabel,
+            latitude = latitude,
+            longitude = longitude,
+            secondsRemaining = ArrivalSharePrompt.ARRIVAL_SHARE_TIMEOUT_SECONDS
+        )
+        _uiState.update { it.copy(arrivalSharePrompt = prompt) }
+        arrivalPromptTimerJob = scope.launch {
+            for (remaining in (ArrivalSharePrompt.ARRIVAL_SHARE_TIMEOUT_SECONDS - 1) downTo 1) {
+                delay(1_000L)
+                _uiState.update { state ->
+                    val current = state.arrivalSharePrompt
+                    if (current != null && current.id == prompt.id) {
+                        state.copy(arrivalSharePrompt = current.copy(secondsRemaining = remaining))
+                    } else {
+                        state
+                    }
+                }
+            }
+            delay(1_000L)
+            _uiState.update { state ->
+                if (state.arrivalSharePrompt?.id == prompt.id) {
+                    state.copy(arrivalSharePrompt = null)
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    fun dismissArrivalShare() {
+        arrivalPromptTimerJob?.cancel()
+        arrivalPromptTimerJob = null
+        _uiState.update { it.copy(arrivalSharePrompt = null) }
+    }
+
+    fun dismissReleaseNotesDialog() {
+        markReleaseNotesSeen(appContext)
+        _uiState.update { it.copy(showReleaseNotesDialog = false) }
+    }
+
+    fun openReleaseNotesDialog() {
+        _uiState.update {
+            it.copy(
+                showReleaseNotesDialog = true,
+                showMenuSheet = false
+            )
+        }
+    }
+
     fun saveCurrentDestination(name: String, notes: String, category: String) {
         val dest = _uiState.value.destination ?: return
         val finalName = name.trim().ifEmpty { dest.label }
@@ -1211,6 +1501,26 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val PREFS_NAME = "rutasv_offline_prefs"
         private const val KEY_POI_INDEX_VERSION = "offline_poi_index_version"
         private const val CURRENT_POI_INDEX_VERSION = 3
+        private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version"
+        const val APP_RELEASE_VERSION = "1.0.2"
+
+        internal fun shouldShowReleaseNotesOnLaunch(
+            context: Context,
+            version: String = APP_RELEASE_VERSION
+        ): Boolean {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return prefs.getString(KEY_SEEN_RELEASE_NOTES_VERSION, null) != version
+        }
+
+        internal fun markReleaseNotesSeen(
+            context: Context,
+            version: String = APP_RELEASE_VERSION
+        ) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_SEEN_RELEASE_NOTES_VERSION, version)
+                .apply()
+        }
         private const val OFF_ROUTE_REROUTE_THRESHOLD_METERS = 45.0
         private const val MAX_ACCURACY_FOR_REROUTE_METERS = 55f
         private const val SILENT_REROUTE_COOLDOWN_MS = 4500L
@@ -1221,6 +1531,53 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val MIN_SPEED_FOR_AUTO_MISSED_TURN_MPS = 2.0f
         private const val OPPOSITE_DEPARTURE_ANGLE_DEG = 115f
         private const val AUTO_MISSED_TURN_EXPIRY_MS = 12_000L
+        private const val RECENT_HEADING_MEMORY_MS = 180_000L
+        private const val ARRIVAL_SHARE_TRIGGER_METERS = 40.0
+        private const val MAX_ACCURACY_FOR_ARRIVAL_METERS = 65f
+        private const val DAY_START_HOUR = 6
+        private const val NIGHT_START_HOUR = 18
+
+        internal fun isNightTimeForHour(hourOfDay: Int): Boolean =
+            hourOfDay >= NIGHT_START_HOUR || hourOfDay < DAY_START_HOUR
+
+        fun isNightTimeNow(calendar: Calendar = Calendar.getInstance()): Boolean =
+            isNightTimeForHour(calendar.get(Calendar.HOUR_OF_DAY))
+
+        internal fun millisUntilNextDayNightBoundary(now: Calendar = Calendar.getInstance()): Long {
+            val hour = now.get(Calendar.HOUR_OF_DAY)
+            val nextBoundary = (now.clone() as Calendar).apply {
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                when {
+                    hour < DAY_START_HOUR -> set(Calendar.HOUR_OF_DAY, DAY_START_HOUR)
+                    hour < NIGHT_START_HOUR -> set(Calendar.HOUR_OF_DAY, NIGHT_START_HOUR)
+                    else -> {
+                        add(Calendar.DAY_OF_YEAR, 1)
+                        set(Calendar.HOUR_OF_DAY, DAY_START_HOUR)
+                    }
+                }
+            }
+            return (nextBoundary.timeInMillis - now.timeInMillis).coerceAtLeast(1_000L)
+        }
+
+        internal fun shouldTriggerArrivalShare(
+            alreadyShownForTrip: Boolean,
+            isNavigating: Boolean,
+            hasRoute: Boolean,
+            hasManualOrigin: Boolean,
+            gpsLat: Double,
+            gpsLon: Double,
+            gpsAccuracyMeters: Float,
+            destLat: Double?,
+            destLon: Double?
+        ): Boolean {
+            if (alreadyShownForTrip || !isNavigating || !hasRoute || hasManualOrigin) return false
+            if (destLat == null || destLon == null) return false
+            if (!gpsAccuracyMeters.isFinite() || gpsAccuracyMeters > MAX_ACCURACY_FOR_ARRIVAL_METERS) return false
+            val dist = OfflineLocationTracker.haversineMeters(gpsLat, gpsLon, destLat, destLon)
+            return dist <= ARRIVAL_SHARE_TRIGGER_METERS
+        }
 
         internal data class ApproachedTurnSnapshot(
             val streetName: String,

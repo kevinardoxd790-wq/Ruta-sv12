@@ -8,6 +8,15 @@ import com.graphhopper.reader.ReaderNode;
 import com.graphhopper.reader.ReaderRelation;
 import com.graphhopper.reader.ReaderWay;
 import com.graphhopper.reader.osm.OSMInputFile;
+import com.graphhopper.routing.DefaultWeightingFactory;
+import com.graphhopper.routing.WeightingFactory;
+import com.graphhopper.routing.ev.EnumEncodedValue;
+import com.graphhopper.routing.ev.RoadClass;
+import com.graphhopper.routing.ev.RoadEnvironment;
+import com.graphhopper.routing.util.EncodingManager;
+import com.graphhopper.routing.util.FlagEncoder;
+import com.graphhopper.routing.weighting.Weighting;
+import com.graphhopper.util.EdgeIteratorState;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
@@ -85,15 +94,40 @@ public class GhGraphBuilder {
             deleteRecursively(graphDir);
             graphDir.mkdirs();
 
-            GraphHopper hopper = new GraphHopper();
+            GraphHopper hopper = new GraphHopper() {
+                @Override
+                protected WeightingFactory createWeightingFactory() {
+                    final DefaultWeightingFactory baseFactory =
+                        new DefaultWeightingFactory(getGraphHopperStorage(), getEncodingManager());
+                    final EncodingManager em = getEncodingManager();
+                    final EnumEncodedValue<RoadClass> roadClassEnc =
+                        em.hasEncodedValue(RoadClass.KEY)
+                            ? em.getEnumEncodedValue(RoadClass.KEY, RoadClass.class)
+                            : null;
+                    final EnumEncodedValue<RoadEnvironment> roadEnvEnc =
+                        em.hasEncodedValue(RoadEnvironment.KEY)
+                            ? em.getEnumEncodedValue(RoadEnvironment.KEY, RoadEnvironment.class)
+                            : null;
+                    return (profile, hints, disableTurnCosts) -> {
+                        Weighting base = baseFactory.createWeighting(profile, hints, disableTurnCosts);
+                        if ("car".equals(profile.getName())) {
+                            return wrapMainRoadCarWeighting(base, roadClassEnc, roadEnvEnc);
+                        }
+                        return base;
+                    };
+                }
+            };
             hopper.setOSMFile(pbfFile.getAbsolutePath());
             hopper.setGraphHopperLocation(graphDir.getAbsolutePath());
+            hopper.getEncodingManagerBuilder().addIfAbsent(hopper.getTagParserFactory(), "road_class");
+            hopper.getEncodingManagerBuilder().addIfAbsent(hopper.getTagParserFactory(), "road_environment");
+
             hopper.setProfiles(
                 new Profile("car")
                     .setVehicle("car")
                     .setWeighting("fastest")
                     .setTurnCosts(true)
-                    .putHint("u_turn_costs", 120),
+                    .putHint("u_turn_costs", 180),
                 new Profile("foot")
                     .setVehicle("foot")
                     .setWeighting("fastest")
@@ -112,13 +146,13 @@ public class GhGraphBuilder {
                 throw new RuntimeException("Car smoke test failed: " + carTest.getErrors());
             }
             System.out.println(
-                "El Salvador GraphHopper (turn_costs=true) smoke test OK! San Salvador -> Santa Ana: "
+                "El Salvador GraphHopper (main-road + turn_costs=true) smoke test OK! San Salvador -> Santa Ana: "
                     + Math.round(carTest.getBest().getDistance() / 1000.0)
                     + " km"
             );
             hopper.close();
 
-            new File(graphDir, ".sv_graph_tc2").createNewFile();
+            new File(graphDir, ".sv_graph_tc4").createNewFile();
             zipDirectory(graphDir, ghZipFile);
             System.out.println("Created " + ghZipFile.getName() + " (" + (ghZipFile.length() / 1024) + " KB)");
         } else {
@@ -820,10 +854,75 @@ public class GhGraphBuilder {
         }
     }
 
+    private static Weighting wrapMainRoadCarWeighting(
+        final Weighting delegate,
+        final EnumEncodedValue<RoadClass> roadClassEnc,
+        final EnumEncodedValue<RoadEnvironment> roadEnvEnc
+    ) {
+        return new Weighting() {
+            @Override
+            public double getMinWeight(double distance) {
+                return delegate.getMinWeight(distance);
+            }
+
+            @Override
+            public double calcEdgeWeight(EdgeIteratorState edgeState, boolean reverse) {
+                double base = delegate.calcEdgeWeight(edgeState, reverse);
+                if (Double.isInfinite(base) || Double.isNaN(base)) {
+                    return base;
+                }
+                double penaltyFactor = 1.0;
+                if (roadClassEnc != null) {
+                    RoadClass rc = edgeState.get(roadClassEnc);
+                    if (rc == RoadClass.TERTIARY) penaltyFactor = 1.25;
+                    else if (rc == RoadClass.UNCLASSIFIED) penaltyFactor = 2.85;
+                    else if (rc == RoadClass.RESIDENTIAL) penaltyFactor = 4.0;
+                    else if (rc == RoadClass.LIVING_STREET) penaltyFactor = 6.5;
+                    else if (rc == RoadClass.SERVICE) penaltyFactor = 10.0;
+                    else if (rc == RoadClass.TRACK) penaltyFactor = 12.5;
+                }
+                if (roadEnvEnc != null && edgeState.get(roadEnvEnc) == RoadEnvironment.FERRY) {
+                    penaltyFactor = Math.max(penaltyFactor, 20.0);
+                }
+                return base * penaltyFactor;
+            }
+
+            @Override
+            public long calcEdgeMillis(EdgeIteratorState edgeState, boolean reverse) {
+                return delegate.calcEdgeMillis(edgeState, reverse);
+            }
+
+            @Override
+            public double calcTurnWeight(int inEdge, int viaNode, int outEdge) {
+                return delegate.calcTurnWeight(inEdge, viaNode, outEdge);
+            }
+
+            @Override
+            public long calcTurnMillis(int inEdge, int viaNode, int outEdge) {
+                return delegate.calcTurnMillis(inEdge, viaNode, outEdge);
+            }
+
+            @Override
+            public boolean hasTurnCosts() {
+                return delegate.hasTurnCosts();
+            }
+
+            @Override
+            public FlagEncoder getFlagEncoder() {
+                return delegate.getFlagEncoder();
+            }
+
+            @Override
+            public String getName() {
+                return delegate.getName();
+            }
+        };
+    }
+
     private static boolean hasTurnCostsArchive(File zipFile) {
         if (!zipFile.exists() || zipFile.length() < 1_000_000L) return false;
         try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(zipFile)) {
-            return zf.getEntry(".sv_graph_tc2") != null && zf.getEntry("turn_costs") != null;
+            return zf.getEntry(".sv_graph_tc4") != null && zf.getEntry("turn_costs") != null;
         } catch (IOException e) {
             return false;
         }

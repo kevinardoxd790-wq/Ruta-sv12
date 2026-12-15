@@ -14,11 +14,14 @@ import com.example.map.RouteBlockZone
 import com.example.map.RouteProfile
 import com.example.map.RouteStep
 import com.example.navigation.OfflineNavigationController
+import com.example.ui.ArrivalSharePrompt
+import com.example.util.LocationShareFormatter
 import com.example.util.RouteGeometry
 import com.graphhopper.util.Instruction
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import java.util.Calendar
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -269,5 +272,124 @@ class BlockedTurnAndDetourTest {
         assertTrue(route.totalDistanceMeters > 500.0)
         assertTrue(route.steps.isNotEmpty())
         manager.close()
+    }
+
+    @Test
+    fun arrivalShareTriggersAtDestinationAndFormatsGoogleMapsAndWazeLinks() {
+        assertEquals(30, ArrivalSharePrompt.ARRIVAL_SHARE_TIMEOUT_SECONDS)
+
+        val destLat = 13.692900
+        val destLon = -89.218200
+
+        // Too far (200m) -> must NOT trigger
+        assertFalse(
+            OfflineNavigationController.shouldTriggerArrivalShare(
+                alreadyShownForTrip = false,
+                isNavigating = true,
+                hasRoute = true,
+                hasManualOrigin = false,
+                gpsLat = 13.694700,
+                gpsLon = -89.218200,
+                gpsAccuracyMeters = 8f,
+                destLat = destLat,
+                destLon = destLon
+            )
+        )
+
+        // Manual preview origin -> must NOT trigger
+        assertFalse(
+            OfflineNavigationController.shouldTriggerArrivalShare(
+                alreadyShownForTrip = false,
+                isNavigating = true,
+                hasRoute = true,
+                hasManualOrigin = true,
+                gpsLat = destLat,
+                gpsLon = destLon,
+                gpsAccuracyMeters = 8f,
+                destLat = destLat,
+                destLon = destLon
+            )
+        )
+
+        // Within 40m with valid GPS lock -> triggers
+        assertTrue(
+            OfflineNavigationController.shouldTriggerArrivalShare(
+                alreadyShownForTrip = false,
+                isNavigating = true,
+                hasRoute = true,
+                hasManualOrigin = false,
+                gpsLat = 13.692980,
+                gpsLon = -89.218210,
+                gpsAccuracyMeters = 10f,
+                destLat = destLat,
+                destLon = destLon
+            )
+        )
+
+        // Already shown for current trip -> does NOT repeat
+        assertFalse(
+            OfflineNavigationController.shouldTriggerArrivalShare(
+                alreadyShownForTrip = true,
+                isNavigating = true,
+                hasRoute = true,
+                hasManualOrigin = false,
+                gpsLat = destLat,
+                gpsLon = destLon,
+                gpsAccuracyMeters = 8f,
+                destLat = destLat,
+                destLon = destLon
+            )
+        )
+
+        val msg = LocationShareFormatter.buildShareMessage("Metrocentro", destLat, destLon)
+        assertTrue(msg.contains("https://maps.google.com/?q=13.692900,-89.218200"))
+        assertTrue(msg.contains("https://waze.com/ul?ll=13.692900,-89.218200&navigate=yes"))
+        assertTrue(msg.contains("Metrocentro"))
+    }
+
+    @Test
+    fun automaticDayNightScheduleFollows6AmTo6PmWindow() {
+        // Night hours: 18:00 through 05:59
+        assertTrue(OfflineNavigationController.isNightTimeForHour(0))
+        assertTrue(OfflineNavigationController.isNightTimeForHour(5))
+        assertTrue(OfflineNavigationController.isNightTimeForHour(18))
+        assertTrue(OfflineNavigationController.isNightTimeForHour(23))
+
+        // Day hours: 06:00 through 17:59
+        assertFalse(OfflineNavigationController.isNightTimeForHour(6))
+        assertFalse(OfflineNavigationController.isNightTimeForHour(12))
+        assertFalse(OfflineNavigationController.isNightTimeForHour(17))
+
+        val beforeDawn = Calendar.getInstance().apply {
+            set(2026, Calendar.MAY, 10, 5, 59, 30)
+            set(Calendar.MILLISECOND, 0)
+        }
+        assertTrue(OfflineNavigationController.isNightTimeNow(beforeDawn))
+        assertEquals(30_000L, OfflineNavigationController.millisUntilNextDayNightBoundary(beforeDawn))
+
+        val daytime = Calendar.getInstance().apply {
+            set(2026, Calendar.MAY, 10, 17, 59, 45)
+            set(Calendar.MILLISECOND, 0)
+        }
+        assertFalse(OfflineNavigationController.isNightTimeNow(daytime))
+        assertEquals(15_000L, OfflineNavigationController.millisUntilNextDayNightBoundary(daytime))
+
+        val evening = Calendar.getInstance().apply {
+            set(2026, Calendar.MAY, 10, 18, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        assertTrue(OfflineNavigationController.isNightTimeNow(evening))
+        assertEquals(12L * 3_600_000L, OfflineNavigationController.millisUntilNextDayNightBoundary(evening))
+    }
+
+    @Test
+    fun releaseNotesVersionIs102AndPersistsDismissal() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals("1.0.2", OfflineNavigationController.APP_RELEASE_VERSION)
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.2"))
+
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.0.2")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.2"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.3"))
     }
 }

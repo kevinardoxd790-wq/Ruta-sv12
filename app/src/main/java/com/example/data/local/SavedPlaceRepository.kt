@@ -25,6 +25,45 @@ class SavedPlaceRepository(private val dao: SavedPlaceDao) {
         )
     }
 
+    suspend fun getByCategoryOrName(category: String): SavedPlaceEntity? =
+        dao.findFirstByCategoryOrName(category)
+
+    suspend fun saveOrReplaceCategoryPlace(
+        category: String,
+        name: String,
+        notes: String,
+        latitude: Double,
+        longitude: Double
+    ): SavedPlaceEntity {
+        val now = System.currentTimeMillis()
+        val existing = dao.findFirstByCategoryOrName(category)
+        if (existing != null) {
+            val updated = existing.copy(
+                name = name.ifBlank { category },
+                notes = notes,
+                category = category,
+                latitude = latitude,
+                longitude = longitude,
+                isFavorite = true,
+                lastUsedAt = now
+            )
+            dao.updatePlace(updated)
+            return updated
+        }
+        val created = SavedPlaceEntity(
+            name = name.ifBlank { category },
+            notes = notes,
+            category = category,
+            latitude = latitude,
+            longitude = longitude,
+            isFavorite = true,
+            createdAt = now,
+            lastUsedAt = now
+        )
+        val id = dao.insertPlace(created).toInt()
+        return created.copy(id = id)
+    }
+
     suspend fun updatePlace(place: SavedPlaceEntity) = dao.updatePlace(place)
 
     suspend fun deleteById(id: Int) = dao.deleteById(id)

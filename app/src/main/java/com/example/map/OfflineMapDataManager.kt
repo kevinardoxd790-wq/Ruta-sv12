@@ -6,7 +6,15 @@ import com.graphhopper.GHRequest
 import com.graphhopper.GraphHopper
 import com.graphhopper.config.CHProfile
 import com.graphhopper.config.Profile
+import com.graphhopper.routing.DefaultWeightingFactory
+import com.graphhopper.routing.WeightingFactory
+import com.graphhopper.routing.ev.EnumEncodedValue
+import com.graphhopper.routing.ev.RoadClass
+import com.graphhopper.routing.ev.RoadEnvironment
 import com.graphhopper.routing.util.EdgeFilter
+import com.graphhopper.routing.util.FlagEncoder
+import com.graphhopper.routing.weighting.Weighting
+import com.graphhopper.util.EdgeIteratorState
 import com.graphhopper.util.Instruction
 import com.graphhopper.util.Parameters
 import kotlinx.coroutines.Dispatchers
@@ -119,7 +127,7 @@ class OfflineMapDataManager(private val context: Context) {
 
                     // 2. Copy bundled GraphHopper routing graph for El Salvador (or download fallback)
                     val ghDir = File(offlineDir, "el-salvador-gh")
-                    val markerFile = File(ghDir, ".sv_graph_ready_gh53_tc2")
+                    val markerFile = File(ghDir, ".sv_graph_ready_gh53_tc4")
                     val ghZipFile = File(offlineDir, "el-salvador-gh53.zip")
                     if (!markerFile.exists()) {
                         onProgress(
@@ -198,14 +206,37 @@ class OfflineMapDataManager(private val context: Context) {
                             0.80f
                         )
                     )
-                    val gh = GraphHopper().apply {
+                    val gh = object : GraphHopper() {
+                        override fun createWeightingFactory(): WeightingFactory {
+                            val baseFactory = DefaultWeightingFactory(graphHopperStorage, encodingManager)
+                            val em = encodingManager
+                            val roadClassEnc = if (em.hasEncodedValue(RoadClass.KEY)) {
+                                em.getEnumEncodedValue(RoadClass.KEY, RoadClass::class.java)
+                            } else {
+                                null
+                            }
+                            val roadEnvEnc = if (em.hasEncodedValue(RoadEnvironment.KEY)) {
+                                em.getEnumEncodedValue(RoadEnvironment.KEY, RoadEnvironment::class.java)
+                            } else {
+                                null
+                            }
+                            return WeightingFactory { profile, hints, disableTurnCosts ->
+                                val base = baseFactory.createWeighting(profile, hints, disableTurnCosts)
+                                if (profile.name == "car") {
+                                    MainRoadCarWeighting(base, roadClassEnc, roadEnvEnc)
+                                } else {
+                                    base
+                                }
+                            }
+                        }
+                    }.apply {
                         graphHopperLocation = ghDir.absolutePath
                         setProfiles(
                             Profile("car")
                                 .setVehicle("car")
                                 .setWeighting("fastest")
                                 .setTurnCosts(true)
-                                .putHint(Parameters.Routing.U_TURN_COSTS, 120),
+                                .putHint(Parameters.Routing.U_TURN_COSTS, 180),
                             Profile("foot")
                                 .setVehicle("foot")
                                 .setWeighting("fastest")
@@ -434,13 +465,14 @@ class OfflineMapDataManager(private val context: Context) {
         val req = GHRequest(startLat, startLon, endLat, endLon)
             .setProfile(profile.ghName)
             .setLocale(Locale.forLanguageTag("es"))
+            .setSnapPreventions(listOf("motorway", "trunk", "tunnel", "bridge", "ferry", "ford"))
 
         if (bearingDeg != null || blocks.isNotEmpty()) {
             req.putHint(Parameters.CH.DISABLE, true)
             req.algorithm = Parameters.Algorithms.ASTAR_BI
             if (bearingDeg != null) {
                 req.setHeadings(listOf(bearingDeg.toDouble(), Double.NaN))
-                req.putHint(Parameters.Routing.HEADING_PENALTY, 500.0)
+                req.putHint(Parameters.Routing.HEADING_PENALTY, 700.0)
             }
             if (blocks.isNotEmpty()) {
                 req.putHint(Parameters.Routing.BLOCK_AREA, formatBlockAreaHint(blocks))
@@ -487,4 +519,48 @@ class OfflineMapDataManager(private val context: Context) {
                 String.format(Locale.US, "%.6f,%.6f,%.1f", z.latitude, z.longitude, radius)
             }
     }
+}
+
+private class MainRoadCarWeighting(
+    private val delegate: Weighting,
+    private val roadClassEnc: EnumEncodedValue<RoadClass>?,
+    private val roadEnvEnc: EnumEncodedValue<RoadEnvironment>?
+) : Weighting {
+    override fun getMinWeight(distance: Double): Double = delegate.getMinWeight(distance)
+
+    override fun calcEdgeWeight(edgeState: EdgeIteratorState, reverse: Boolean): Double {
+        val base = delegate.calcEdgeWeight(edgeState, reverse)
+        if (base.isInfinite() || base.isNaN()) return base
+        var penaltyFactor = 1.0
+        if (roadClassEnc != null) {
+            penaltyFactor = when (edgeState.get(roadClassEnc)) {
+                RoadClass.TERTIARY -> 1.25
+                RoadClass.UNCLASSIFIED -> 2.85
+                RoadClass.RESIDENTIAL -> 4.0
+                RoadClass.LIVING_STREET -> 6.5
+                RoadClass.SERVICE -> 10.0
+                RoadClass.TRACK -> 12.5
+                else -> 1.0
+            }
+        }
+        if (roadEnvEnc != null && edgeState.get(roadEnvEnc) == RoadEnvironment.FERRY) {
+            penaltyFactor = maxOf(penaltyFactor, 20.0)
+        }
+        return base * penaltyFactor
+    }
+
+    override fun calcEdgeMillis(edgeState: EdgeIteratorState, reverse: Boolean): Long =
+        delegate.calcEdgeMillis(edgeState, reverse)
+
+    override fun calcTurnWeight(inEdge: Int, viaNode: Int, outEdge: Int): Double =
+        delegate.calcTurnWeight(inEdge, viaNode, outEdge)
+
+    override fun calcTurnMillis(inEdge: Int, viaNode: Int, outEdge: Int): Long =
+        delegate.calcTurnMillis(inEdge, viaNode, outEdge)
+
+    override fun hasTurnCosts(): Boolean = delegate.hasTurnCosts()
+
+    override fun getFlagEncoder(): FlagEncoder = delegate.flagEncoder
+
+    override fun getName(): String = delegate.name
 }

@@ -81,6 +81,10 @@ class MainActivity : ComponentActivity() {
                             onToggleNightMode = viewModel::toggleNightMode,
                             onToggleVoice = viewModel::toggleVoiceGuidance,
                             onToggleCrosshairMode = viewModel::toggleCrosshairMode,
+                            onHomeOrWorkQuickClick = viewModel::onHomeOrWorkQuickClick,
+                            onStartSelectHomeOrWork = viewModel::startSelectHomeOrWork,
+                            onSaveCrosshairHomeOrWork = viewModel::saveCrosshairAsHomeOrWork,
+                            onSaveCurrentGpsHomeOrWork = viewModel::saveCurrentGpsAsHomeOrWork,
                             onSelectDestination = { lat, lon, label ->
                                 viewModel.setDestinationPoint(lat, lon, label, autoRoute = true)
                             },
@@ -108,7 +112,10 @@ class MainActivity : ComponentActivity() {
                             onPasteIncomingText = viewModel::onIncomingTextOrUri,
                             onSearchQueryChanged = viewModel::onSearchQueryChanged,
                             onRetryInit = viewModel::initializeOfflineData,
-                            onDismissMessage = viewModel::dismissPendingMessage
+                            onDismissMessage = viewModel::dismissPendingMessage,
+                            onDismissArrivalShare = viewModel::dismissArrivalShare,
+                            onDismissReleaseNotes = viewModel::dismissReleaseNotesDialog,
+                            onOpenReleaseNotes = viewModel::openReleaseNotesDialog
                         )
                     }
 

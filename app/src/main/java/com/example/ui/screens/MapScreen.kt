@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,12 +74,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.ElSalvadorPlaces
 import com.example.data.local.BlockedTurnEntity
 import com.example.data.local.RouteHistoryEntity
@@ -84,14 +91,19 @@ import com.example.data.local.SearchedLocationEntity
 import com.example.map.OfflineInitState
 import com.example.map.RouteProfile
 import com.example.map.RouteStep
+import com.example.navigation.OfflineNavigationController
+import com.example.ui.ArrivalSharePrompt
+import com.example.ui.CrosshairTarget
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.KeepScreenOnEffect
 import com.example.ui.components.LocationInputSheet
 import com.example.ui.components.MapsforgeMapView
+import com.example.ui.components.ReleaseNotesDialog
 import com.example.ui.components.SavePlaceDialog
 import com.example.ui.theme.AppIcons
 import com.example.util.CoordinateParser
+import com.example.util.LocationShareFormatter
 import com.graphhopper.util.Instruction
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -118,6 +130,10 @@ fun MapScreen(
     onToggleNightMode: () -> Unit,
     onToggleVoice: () -> Unit,
     onToggleCrosshairMode: () -> Unit,
+    onHomeOrWorkQuickClick: (Boolean) -> Unit,
+    onStartSelectHomeOrWork: (Boolean) -> Unit,
+    onSaveCrosshairHomeOrWork: (Double, Double, Boolean) -> Unit,
+    onSaveCurrentGpsHomeOrWork: (Boolean) -> Unit,
     onSelectDestination: (Double, Double, String?) -> Unit,
     onSelectSearchedDestination: (Double, Double, String, String, String, String) -> Unit,
     onSelectOrigin: (Double, Double, String?) -> Unit,
@@ -143,9 +159,13 @@ fun MapScreen(
     onPasteIncomingText: (String) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onRetryInit: () -> Unit,
-    onDismissMessage: () -> Unit
+    onDismissMessage: () -> Unit,
+    onDismissArrivalShare: () -> Unit,
+    onDismissReleaseNotes: () -> Unit,
+    onOpenReleaseNotes: () -> Unit
 ) {
     KeepScreenOnEffect()
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -471,6 +491,36 @@ fun MapScreen(
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                val arrivalShareTitle = stringResource(R.string.arrival_share_title)
+                AnimatedVisibility(
+                    visible = uiState.arrivalSharePrompt != null && !uiState.isCrosshairMode,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    val prompt = uiState.arrivalSharePrompt
+                    if (prompt != null) {
+                        ArrivalShareBanner(
+                            prompt = prompt,
+                            onConfirmShare = {
+                                val message = LocationShareFormatter.buildShareMessage(
+                                    label = prompt.destinationLabel,
+                                    latitude = prompt.latitude,
+                                    longitude = prompt.longitude
+                                )
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "$arrivalShareTitle: ${prompt.destinationLabel}")
+                                    putExtra(Intent.EXTRA_TEXT, message)
+                                }
+                                val chooser = Intent.createChooser(sendIntent, arrivalShareTitle)
+                                runCatching { context.startActivity(chooser) }
+                                onDismissArrivalShare()
+                            },
+                            onDismiss = onDismissArrivalShare
+                        )
+                    }
+                }
+
                 when {
                     uiState.isCrosshairMode -> {
                         Box(
@@ -481,10 +531,17 @@ fun MapScreen(
                             contentAlignment = Alignment.BottomCenter
                         ) {
                             CrosshairPickerBar(
+                                target = uiState.crosshairTarget,
                                 centerLat = mapCenterLat,
                                 centerLon = mapCenterLon,
                                 onSetDestination = { onSelectDestination(mapCenterLat, mapCenterLon, null) },
                                 onSetOrigin = { onSelectOrigin(mapCenterLat, mapCenterLon, null) },
+                                onConfirmHomeOrWork = { isWork ->
+                                    onSaveCrosshairHomeOrWork(mapCenterLat, mapCenterLon, isWork)
+                                },
+                                onUseGpsForHomeOrWork = { isWork ->
+                                    onSaveCurrentGpsHomeOrWork(isWork)
+                                },
                                 onCancel = onToggleCrosshairMode
                             )
                         }
@@ -569,23 +626,34 @@ fun MapScreen(
                             ) {
                                 if (uiState.routeResult != null) {
                                     Surface(
-                                        shape = CircleShape,
+                                        shape = RoundedCornerShape(24.dp),
                                         color = Color(0xFFDC2626),
                                         border = BorderStroke(2.dp, Color.White),
                                         shadowElevation = 6.dp,
-                                        modifier = Modifier.size(48.dp)
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(24.dp))
+                                            .clickable(onClick = onReportWrongWay)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("wrong_way_button")
                                     ) {
-                                        IconButton(
-                                            onClick = onReportWrongWay,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .testTag("wrong_way_button")
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
                                             Icon(
                                                 AppIcons.DoNotDisturbOn,
-                                                contentDescription = "Sentido contrario",
+                                                contentDescription = "Reportar sentido contrario",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(22.dp)
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "Sentido\ncontrario",
+                                                color = Color.White,
+                                                fontSize = 10.sp,
+                                                lineHeight = 11.sp,
+                                                fontWeight = FontWeight.Bold
                                             )
                                         }
                                     }
@@ -729,13 +797,8 @@ fun MapScreen(
                             onOpenHistory = { onShowHistorySheet(true) },
                             onOpenCrosshair = onToggleCrosshairMode,
                             onOpenSaved = onOpenSavedPlaces,
-                            onShortcutPlaceClick = { place ->
-                                if (place != null) {
-                                    onOpenSavedPlace(place)
-                                } else {
-                                    onShowSearchSheet(true)
-                                }
-                            }
+                            onQuickHomeOrWork = onHomeOrWorkQuickClick,
+                            onSelectHomeOrWork = onStartSelectHomeOrWork
                         )
                     }
                 }
@@ -771,9 +834,12 @@ fun MapScreen(
     if (uiState.showMenuSheet) {
         WazeMenuBottomSheet(
             isNightMode = uiState.isNightMode,
+            isAutoNightMode = uiState.isAutoNightMode,
             savedCount = savedPlaces.size,
             historyCount = routeHistory.size,
             blockedTurnsCount = blockedTurns.size,
+            hasHome = homePlace != null,
+            hasWork = workPlace != null,
             onDismiss = { onShowMenuSheet(false) },
             onOpenSaved = {
                 onShowMenuSheet(false)
@@ -781,6 +847,8 @@ fun MapScreen(
             },
             onOpenHistory = { onShowHistorySheet(true) },
             onOpenBlockedTurns = { onShowBlockedTurnsSheet(true) },
+            onSelectHome = { onStartSelectHomeOrWork(false) },
+            onSelectWork = { onStartSelectHomeOrWork(true) },
             onEnableCrosshair = {
                 onShowMenuSheet(false)
                 onToggleCrosshairMode()
@@ -789,7 +857,15 @@ fun MapScreen(
             onCenterGps = {
                 onShowMenuSheet(false)
                 onCenterMyLocation()
-            }
+            },
+            onOpenReleaseNotes = onOpenReleaseNotes
+        )
+    }
+
+    if (uiState.showReleaseNotesDialog) {
+        ReleaseNotesDialog(
+            versionName = OfflineNavigationController.APP_RELEASE_VERSION,
+            onDismiss = onDismissReleaseNotes
         )
     }
 
@@ -804,6 +880,10 @@ fun MapScreen(
             },
             onShowSteps = { onShowStepsSheet(true) },
             onSavePlace = { onShowSaveDialog(true) },
+            onReportWrongWay = {
+                onShowRouteOptionsSheet(false)
+                onReportWrongWay()
+            },
             onOpenBlockedTurns = { onShowBlockedTurnsSheet(true) },
             onRecalculate = {
                 onShowRouteOptionsSheet(false)
@@ -1104,6 +1184,7 @@ private fun WazeRouteOptionsBottomSheet(
     onSelectProfile: (RouteProfile) -> Unit,
     onShowSteps: () -> Unit,
     onSavePlace: () -> Unit,
+    onReportWrongWay: () -> Unit,
     onOpenBlockedTurns: () -> Unit,
     onRecalculate: () -> Unit,
     onClearRoute: () -> Unit
@@ -1139,6 +1220,12 @@ private fun WazeRouteOptionsBottomSheet(
                 title = "Ver pasos (${uiState.routeResult?.steps?.size ?: 0})",
                 subtitle = "Lista completa de giros y calles",
                 onClick = onShowSteps
+            )
+            MenuActionRow(
+                icon = AppIcons.DoNotDisturbOn,
+                title = "Reportar sentido contrario y desviar",
+                subtitle = "Bloquea este tramo localmente y recalcula otra vía",
+                onClick = onReportWrongWay
             )
             MenuActionRow(
                 icon = AppIcons.BookmarkBorder,
@@ -1207,7 +1294,8 @@ private fun WazeSearchBottomSheet(
     onOpenHistory: () -> Unit,
     onOpenCrosshair: () -> Unit,
     onOpenSaved: () -> Unit,
-    onShortcutPlaceClick: (SavedPlaceEntity?) -> Unit
+    onQuickHomeOrWork: (Boolean) -> Unit,
+    onSelectHomeOrWork: (Boolean) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -1291,19 +1379,36 @@ private fun WazeSearchBottomSheet(
                     icon = Icons.Default.Home,
                     title = "Casa",
                     subtitle = if (homePlace != null) "Ir ahora" else "Definir",
-                    onClick = { onShortcutPlaceClick(homePlace) }
+                    highlighted = homePlace != null,
+                    testTagName = "quick_home_button",
+                    onClick = { onQuickHomeOrWork(false) }
                 )
                 WazeShortcutCard(
                     icon = AppIcons.Work,
                     title = "Trabajo",
                     subtitle = if (workPlace != null) "Ir ahora" else "Definir",
-                    onClick = { onShortcutPlaceClick(workPlace) }
+                    highlighted = workPlace != null,
+                    testTagName = "quick_work_button",
+                    onClick = { onQuickHomeOrWork(true) }
+                )
+                WazeShortcutCard(
+                    icon = AppIcons.AddLocationAlt,
+                    title = "Seleccionar Casa",
+                    subtitle = if (homePlace != null) "Cambiar" else "En el mapa",
+                    testTagName = "select_home_button",
+                    onClick = { onSelectHomeOrWork(false) }
+                )
+                WazeShortcutCard(
+                    icon = AppIcons.AddLocationAlt,
+                    title = "Seleccionar Trabajo",
+                    subtitle = if (workPlace != null) "Cambiar" else "En el mapa",
+                    testTagName = "select_work_button",
+                    onClick = { onSelectHomeOrWork(true) }
                 )
                 WazeShortcutCard(
                     icon = AppIcons.ContentPaste,
                     title = "Link Maps",
                     subtitle = "Pegar enlace",
-                    highlighted = true,
                     onClick = onPasteLinkClick
                 )
                 WazeShortcutCard(
@@ -1335,6 +1440,7 @@ private fun WazeShortcutCard(
     title: String,
     subtitle: String,
     highlighted: Boolean = false,
+    testTagName: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -1342,6 +1448,7 @@ private fun WazeShortcutCard(
         color = if (highlighted) MaterialTheme.colorScheme.primaryContainer
         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
         modifier = Modifier
+            .then(if (testTagName != null) Modifier.testTag(testTagName) else Modifier)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()
@@ -1381,16 +1488,22 @@ private fun WazeShortcutCard(
 @Composable
 private fun WazeMenuBottomSheet(
     isNightMode: Boolean,
+    isAutoNightMode: Boolean,
     savedCount: Int,
     historyCount: Int,
     blockedTurnsCount: Int,
+    hasHome: Boolean,
+    hasWork: Boolean,
     onDismiss: () -> Unit,
     onOpenSaved: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenBlockedTurns: () -> Unit,
+    onSelectHome: () -> Unit,
+    onSelectWork: () -> Unit,
     onEnableCrosshair: () -> Unit,
     onToggleNightMode: () -> Unit,
-    onCenterGps: () -> Unit
+    onCenterGps: () -> Unit,
+    onOpenReleaseNotes: () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1411,12 +1524,24 @@ private fun WazeMenuBottomSheet(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Mapa completo y rutas de El Salvador sin internet",
+                text = "Mapa completo y rutas de El Salvador sin internet • Versión ${OfflineNavigationController.APP_RELEASE_VERSION}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(6.dp))
 
+            MenuActionRow(
+                icon = Icons.Default.Home,
+                title = if (hasHome) "Cambiar punto de Casa" else "Seleccionar Casa",
+                subtitle = "Fija tu casa en el mapa o con tu GPS actual",
+                onClick = onSelectHome
+            )
+            MenuActionRow(
+                icon = AppIcons.Work,
+                title = if (hasWork) "Cambiar punto de Trabajo" else "Seleccionar Trabajo",
+                subtitle = "Fija tu trabajo en el mapa o con tu GPS actual",
+                onClick = onSelectWork
+            )
             MenuActionRow(
                 icon = AppIcons.Bookmark,
                 title = "Lugares guardados ($savedCount)",
@@ -1450,8 +1575,18 @@ private fun WazeMenuBottomSheet(
             MenuActionRow(
                 icon = if (isNightMode) AppIcons.LightMode else AppIcons.DarkMode,
                 title = if (isNightMode) "Cambiar a mapa de día" else "Cambiar a mapa nocturno",
-                subtitle = "Reduce el brillo para conducir de noche",
+                subtitle = if (isAutoNightMode) {
+                    "Automático por horario (6:00 a. m. - 6:00 p. m.)"
+                } else {
+                    "Modo manual hasta el próximo cambio de horario"
+                },
                 onClick = onToggleNightMode
+            )
+            MenuActionRow(
+                icon = AppIcons.OfflinePin,
+                title = "Novedades (Versión ${OfflineNavigationController.APP_RELEASE_VERSION})",
+                subtitle = "Ver el resumen de cambios de esta actualización",
+                onClick = onOpenReleaseNotes
             )
         }
     }
@@ -1822,12 +1957,17 @@ private fun MenuActionRow(
 
 @Composable
 private fun CrosshairPickerBar(
+    target: CrosshairTarget,
     centerLat: Double,
     centerLon: Double,
     onSetDestination: () -> Unit,
     onSetOrigin: () -> Unit,
+    onConfirmHomeOrWork: (Boolean) -> Unit,
+    onUseGpsForHomeOrWork: (Boolean) -> Unit,
     onCancel: () -> Unit
 ) {
+    val isSettingHome = target == CrosshairTarget.SET_HOME
+    val isSettingWork = target == CrosshairTarget.SET_WORK
     Card(
         shape = RoundedCornerShape(24.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
@@ -1843,7 +1983,11 @@ private fun CrosshairPickerBar(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Apunta la mira al destino",
+                        text = when (target) {
+                            CrosshairTarget.SET_HOME -> "Fija tu Casa en el mapa"
+                            CrosshairTarget.SET_WORK -> "Fija tu Trabajo en el mapa"
+                            CrosshairTarget.PICK_POINT -> "Apunta la mira al destino"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -1862,27 +2006,174 @@ private fun CrosshairPickerBar(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
-                    onClick = onSetDestination,
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("crosshair_set_destination_button")
-                ) {
-                    Icon(AppIcons.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Ir aquí")
+                if (isSettingHome || isSettingWork) {
+                    Button(
+                        onClick = { onConfirmHomeOrWork(isSettingWork) },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("crosshair_confirm_home_work_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isSettingWork) AppIcons.Work else Icons.Default.Home,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isSettingWork) "Guardar Trabajo" else "Guardar Casa")
+                    }
+                    OutlinedButton(
+                        onClick = { onUseGpsForHomeOrWork(isSettingWork) },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("crosshair_gps_home_work_button")
+                    ) {
+                        Icon(AppIcons.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Mi GPS")
+                    }
+                } else {
+                    Button(
+                        onClick = onSetDestination,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("crosshair_set_destination_button")
+                    ) {
+                        Icon(AppIcons.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Ir aquí")
+                    }
+                    OutlinedButton(
+                        onClick = onSetOrigin,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("crosshair_set_origin_button")
+                    ) {
+                        Text("Usar inicio")
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArrivalShareBanner(
+    prompt: ArrivalSharePrompt,
+    onConfirmShare: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val progress = (prompt.secondsRemaining.toFloat() / ArrivalSharePrompt.ARRIVAL_SHARE_TIMEOUT_SECONDS.toFloat())
+        .coerceIn(0f, 1f)
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        tonalElevation = 8.dp,
+        shadowElevation = 10.dp,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 560.dp)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .testTag("arrival_share_banner")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.Flag,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = stringResource(R.string.arrival_share_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Llegaste a: ${prompt.destinationLabel}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = "${prompt.secondsRemaining} s",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedButton(
-                    onClick = onSetOrigin,
+                    onClick = onDismiss,
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .weight(1f)
                         .minimumInteractiveComponentSize()
-                        .testTag("crosshair_set_origin_button")
+                        .testTag("arrival_share_no_button")
                 ) {
-                    Text("Usar inicio")
+                    Text(stringResource(R.string.arrival_share_no))
+                }
+                Button(
+                    onClick = onConfirmShare,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("arrival_share_yes_button")
+                ) {
+                    Text(stringResource(R.string.arrival_share_yes))
                 }
             }
         }

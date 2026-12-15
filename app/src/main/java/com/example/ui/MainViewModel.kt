@@ -34,6 +34,24 @@ data class CursorDisplayPosition(
     val distanceAlongRouteMeters: Double = 0.0
 )
 
+enum class CrosshairTarget {
+    PICK_POINT,
+    SET_HOME,
+    SET_WORK
+}
+
+data class ArrivalSharePrompt(
+    val destinationLabel: String,
+    val latitude: Double,
+    val longitude: Double,
+    val secondsRemaining: Int = ARRIVAL_SHARE_TIMEOUT_SECONDS,
+    val id: Long = System.nanoTime()
+) {
+    companion object {
+        const val ARRIVAL_SHARE_TIMEOUT_SECONDS = 30
+    }
+}
+
 data class MainUiState(
     val initState: OfflineInitState = OfflineInitState.Preparing("Iniciando…", 0.05f),
     val hasLocationPermission: Boolean = false,
@@ -53,8 +71,10 @@ data class MainUiState(
     val remainingTimeMillis: Long = 0L,
     val currentRoadName: String? = null,
     val isNightMode: Boolean = false,
+    val isAutoNightMode: Boolean = true,
     val isVoiceEnabled: Boolean = true,
     val isCrosshairMode: Boolean = false,
+    val crosshairTarget: CrosshairTarget = CrosshairTarget.PICK_POINT,
     val showStepsSheet: Boolean = false,
     val showSearchSheet: Boolean = false,
     val showMenuSheet: Boolean = false,
@@ -67,7 +87,9 @@ data class MainUiState(
     val searchQuery: String = "",
     val offlineSearchResults: List<OfflinePlaceMatch> = emptyList(),
     val isIndexingOfflinePlaces: Boolean = false,
-    val indexedPlacesCount: Int = 0
+    val indexedPlacesCount: Int = 0,
+    val arrivalSharePrompt: ArrivalSharePrompt? = null,
+    val showReleaseNotesDialog: Boolean = false
 )
 
 data class MapFocusTarget(
@@ -177,6 +199,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissPendingMessage() = controller.dismissPendingMessage()
 
+    fun dismissArrivalShare() = controller.dismissArrivalShare()
+
+    fun dismissReleaseNotesDialog() = controller.dismissReleaseNotesDialog()
+
+    fun openReleaseNotesDialog() = controller.openReleaseNotesDialog()
+
     fun saveCurrentDestination(name: String, notes: String, category: String) =
         controller.saveCurrentDestination(name, notes, category)
 
@@ -193,6 +221,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSavedPlace(id: Int) = controller.deleteSavedPlace(id)
 
     fun focusOnStep(lat: Double, lon: Double) = controller.focusOnStep(lat, lon)
+
+    fun startSelectHomeOrWork(isWork: Boolean) = controller.startSelectHomeOrWork(isWork)
+
+    fun onHomeOrWorkQuickClick(isWork: Boolean) = controller.onHomeOrWorkQuickClick(isWork)
+
+    fun saveCrosshairAsHomeOrWork(lat: Double, lon: Double, isWork: Boolean) =
+        controller.saveCrosshairAsHomeOrWork(lat, lon, isWork)
+
+    fun saveCurrentGpsAsHomeOrWork(isWork: Boolean) =
+        controller.saveCurrentGpsAsHomeOrWork(isWork)
 
     companion object {
         fun formatDistance(meters: Double): String {
