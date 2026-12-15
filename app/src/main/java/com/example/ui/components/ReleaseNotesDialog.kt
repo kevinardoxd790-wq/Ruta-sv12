@@ -21,8 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -80,46 +78,28 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
-            icon = Icons.Default.Search,
+            icon = AppIcons.RotateRight,
             circleColor = Color(0xFF007BFF),
-            title = "Más de 112,000 lugares disponibles sin internet",
-            description = "Explora todo El Salvador con comercios, plazas, centros comerciales, gasolineras, hospitales y colonias ordenados por cercanía."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.Traffic,
-            circleColor = Color(0xFFFF8C00),
-            title = "Semáforos visibles y mayor nivel de acercamiento",
-            description = "Ahora ves los semáforos en las intersecciones, acercamiento hasta manzanas y edificios y más nombres en pantalla."
+            title = "Giro y acercamiento separados al estilo Waze",
+            description = "Al usar dos dedos el mapa distingue si estás girando o haciendo zoom para que no se mezclen."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.Directions,
             circleColor = Color(0xFF00A859),
-            title = "Rutas más precisas y control de sentidos",
-            description = "Prioriza calles y avenidas principales, respeta mejor sentidos únicos y rotondas, aprende bloqueos y permite reportar sentido contrario al instante."
+            title = "Zoom con un dedo y botones de giro rápido",
+            description = "Acerca o aleja tocando dos veces y deslizando con un dedo, o gira el mapa con un toque."
         ),
         ReleaseFeatureItem(
-            icon = AppIcons.DarkMode,
-            circleColor = Color(0xFF0095D9),
-            title = "Modo claro y nocturno según la hora",
-            description = "Cambia automáticamente a mapa de día de 6:00 a. m. a 5:59 p. m. y a modo oscuro por la noche, con cambio manual cuando quieras."
-        ),
-        ReleaseFeatureItem(
-            icon = Icons.Default.Home,
+            icon = AppIcons.OfflinePin,
             circleColor = Color(0xFF6C3CE9),
-            title = "Casa, Trabajo e historial en tu teléfono",
-            description = "Fija tu Casa y Trabajo con un toque, guarda búsquedas y viajes anteriores y conserva rutas recientes en silencio para ir sin señal."
+            title = "Actualizaciones automáticas y botón en el menú",
+            description = "La app revisa si hay una nueva versión disponible, permite descargarla e instalarla directo y agrega Buscar actualización en el menú."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.MyLocation,
-            circleColor = Color(0xFF0891B2),
-            title = "Aviso rápido para compartir tu ubicación al llegar",
-            description = "Al llegar a tu destino aparece 30 segundos un cartel para enviarla lista para abrir en Google Maps o Waze, y luego desaparece solo."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.GpsFixed,
-            circleColor = Color(0xFFF41F7B),
-            title = "Pantalla siempre encendida y GPS más estable",
-            description = "Mantiene la pantalla activa al conducir, evita saltos falsos y muestra primero toda la ruta completa antes de iniciar tu viaje."
+            circleColor = Color(0xFF0095D9),
+            title = "Mapa más despejado en pantalla",
+            description = "Se retiró la brújula flotante para dejar la vista del mapa más limpia mientras navegas."
         )
     )
 
@@ -351,7 +331,7 @@ fun ReleaseNotesDialog(
                     Spacer(Modifier.height(6.dp))
 
                     Text(
-                        text = "Resumen de todo lo que hace hoy tu app\ndespués de esta actualización.",
+                        text = "Esto fue lo único que se actualizó hoy\nen la versión $versionName.",
                         style = MaterialTheme.typography.bodySmall,
                         color = subtitleColor,
                         textAlign = TextAlign.Center,

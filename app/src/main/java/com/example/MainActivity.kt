@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -52,6 +53,9 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
 
     private var updateUiState by mutableStateOf<AppUpdateUiState>(AppUpdateUiState.Hidden)
+    private var isCheckingUpdate by mutableStateOf(false)
+    private var manualUpdateStatusText by mutableStateOf<String?>(null)
+    private var lastAutoCheckElapsedMs: Long = 0L
     private var activeDownloadId: Long = -1L
     private var activeApkFile: File? = null
     private var downloadPollJob: Job? = null
@@ -169,7 +173,18 @@ class MainActivity : ComponentActivity() {
                                 onDismissMessage = viewModel::dismissPendingMessage,
                                 onDismissArrivalShare = viewModel::dismissArrivalShare,
                                 onDismissReleaseNotes = viewModel::dismissReleaseNotesDialog,
-                                onOpenReleaseNotes = viewModel::openReleaseNotesDialog
+                                onOpenReleaseNotes = viewModel::openReleaseNotesDialog,
+                                updateUiState = updateUiState,
+                                isCheckingUpdate = isCheckingUpdate,
+                                manualUpdateStatusText = manualUpdateStatusText,
+                                onCheckForUpdatesClick = { checkGitHubReleaseManually() },
+                                onStartAvailableUpdateClick = {
+                                    val available = updateUiState as? AppUpdateUiState.Available
+                                    if (available != null) {
+                                        viewModel.setMenuSheetVisible(false)
+                                        startApkUpdateDownload(available.update)
+                                    }
+                                }
                             )
                         }
 
@@ -228,11 +243,33 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkGitHubReleaseSilently() {
+        lastAutoCheckElapsedMs = SystemClock.elapsedRealtime()
         lifecycleScope.launch {
             val availableUpdate = GitHubAppUpdater.checkForAvailableUpdate(applicationContext)
             if (availableUpdate != null && activeDownloadId == -1L && updateUiState is AppUpdateUiState.Hidden) {
                 updateUiState = AppUpdateUiState.Available(availableUpdate)
             }
+        }
+    }
+
+    private fun checkGitHubReleaseManually() {
+        if (isCheckingUpdate || activeDownloadId != -1L) return
+        isCheckingUpdate = true
+        manualUpdateStatusText = null
+        lifecycleScope.launch {
+            when (val result = GitHubAppUpdater.checkForUpdateWithResult(applicationContext)) {
+                is com.example.update.ManualUpdateCheckResult.UpdateAvailable -> {
+                    manualUpdateStatusText = null
+                    updateUiState = AppUpdateUiState.Available(result.update)
+                }
+                is com.example.update.ManualUpdateCheckResult.UpToDate -> {
+                    manualUpdateStatusText = getString(R.string.update_up_to_date_message)
+                }
+                com.example.update.ManualUpdateCheckResult.NetworkError -> {
+                    manualUpdateStatusText = getString(R.string.update_offline_error_message)
+                }
+            }
+            isCheckingUpdate = false
         }
     }
 
@@ -294,6 +331,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         keepScreenAwake()
         viewModel.onAppResumed()
+        val now = SystemClock.elapsedRealtime()
+        if (activeDownloadId == -1L &&
+            updateUiState is AppUpdateUiState.Hidden &&
+            now - lastAutoCheckElapsedMs > 60_000L
+        ) {
+            checkGitHubReleaseSilently()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

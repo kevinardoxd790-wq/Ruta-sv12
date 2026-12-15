@@ -29,6 +29,12 @@ sealed interface AppUpdateUiState {
     data class Downloading(val update: GitHubReleaseUpdate, val progress: Float?) : AppUpdateUiState
 }
 
+sealed interface ManualUpdateCheckResult {
+    data class UpdateAvailable(val update: GitHubReleaseUpdate) : ManualUpdateCheckResult
+    data class UpToDate(val currentVersion: String) : ManualUpdateCheckResult
+    data object NetworkError : ManualUpdateCheckResult
+}
+
 data class DownloadStatusSnapshot(
     val status: Int,
     val bytesDownloaded: Long,
@@ -43,6 +49,9 @@ object GitHubAppUpdater {
     private val SAFE_FILENAME_REGEX = Regex("[^A-Za-z0-9._-]")
 
     suspend fun checkForAvailableUpdate(context: Context): GitHubReleaseUpdate? =
+        (checkForUpdateWithResult(context) as? ManualUpdateCheckResult.UpdateAvailable)?.update
+
+    suspend fun checkForUpdateWithResult(context: Context): ManualUpdateCheckResult =
         withContext(Dispatchers.IO) {
             runCatching {
                 val installedVersion = getInstalledVersionName(context)
@@ -56,19 +65,20 @@ object GitHubAppUpdater {
                 }
                 try {
                     if (connection.responseCode !in 200..299) {
-                        return@runCatching null
+                        return@runCatching ManualUpdateCheckResult.NetworkError
                     }
                     val body = connection.inputStream.bufferedReader().use { it.readText() }
-                    val candidate = parseLatestReleaseJson(body) ?: return@runCatching null
+                    val candidate = parseLatestReleaseJson(body)
+                        ?: return@runCatching ManualUpdateCheckResult.UpToDate(installedVersion)
                     if (isRemoteVersionNewer(candidate.remoteVersion, installedVersion)) {
-                        candidate
+                        ManualUpdateCheckResult.UpdateAvailable(candidate)
                     } else {
-                        null
+                        ManualUpdateCheckResult.UpToDate(installedVersion)
                     }
                 } finally {
                     connection.disconnect()
                 }
-            }.getOrNull()
+            }.getOrDefault(ManualUpdateCheckResult.NetworkError)
         }
 
     fun getInstalledVersionName(context: Context): String {

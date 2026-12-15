@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
@@ -103,6 +104,7 @@ import com.example.ui.components.MapsforgeMapView
 import com.example.ui.components.ReleaseNotesDialog
 import com.example.ui.components.SavePlaceDialog
 import com.example.ui.theme.AppIcons
+import com.example.update.AppUpdateUiState
 import com.example.util.CoordinateParser
 import com.example.util.LocationShareFormatter
 import com.graphhopper.util.Instruction
@@ -164,7 +166,12 @@ fun MapScreen(
     onDismissMessage: () -> Unit,
     onDismissArrivalShare: () -> Unit,
     onDismissReleaseNotes: () -> Unit,
-    onOpenReleaseNotes: () -> Unit
+    onOpenReleaseNotes: () -> Unit,
+    updateUiState: AppUpdateUiState = AppUpdateUiState.Hidden,
+    isCheckingUpdate: Boolean = false,
+    manualUpdateStatusText: String? = null,
+    onCheckForUpdatesClick: () -> Unit = {},
+    onStartAvailableUpdateClick: () -> Unit = {}
 ) {
     KeepScreenOnEffect()
     val context = LocalContext.current
@@ -919,7 +926,12 @@ fun MapScreen(
                 onShowMenuSheet(false)
                 onCenterMyLocation()
             },
-            onOpenReleaseNotes = onOpenReleaseNotes
+            onOpenReleaseNotes = onOpenReleaseNotes,
+            updateUiState = updateUiState,
+            isCheckingUpdate = isCheckingUpdate,
+            manualUpdateStatusText = manualUpdateStatusText,
+            onCheckForUpdatesClick = onCheckForUpdatesClick,
+            onStartAvailableUpdateClick = onStartAvailableUpdateClick
         )
     }
 
@@ -1887,7 +1899,12 @@ private fun WazeMenuBottomSheet(
     onEnableCrosshair: () -> Unit,
     onToggleNightMode: () -> Unit,
     onCenterGps: () -> Unit,
-    onOpenReleaseNotes: () -> Unit
+    onOpenReleaseNotes: () -> Unit,
+    updateUiState: AppUpdateUiState,
+    isCheckingUpdate: Boolean,
+    manualUpdateStatusText: String?,
+    onCheckForUpdatesClick: () -> Unit,
+    onStartAvailableUpdateClick: () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1897,6 +1914,7 @@ private fun WazeMenuBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 24.dp),
@@ -1969,9 +1987,97 @@ private fun WazeMenuBottomSheet(
             MenuActionRow(
                 icon = AppIcons.OfflinePin,
                 title = "Novedades (Versión ${OfflineNavigationController.APP_RELEASE_VERSION})",
-                subtitle = "Ver el resumen de cambios de esta actualización",
+                subtitle = "Ver el resumen de lo que se cambió hoy",
                 onClick = onOpenReleaseNotes
             )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isCheckingUpdate && updateUiState !is AppUpdateUiState.Downloading) {
+                            if (updateUiState is AppUpdateUiState.Available) {
+                                onStartAvailableUpdateClick()
+                            } else {
+                                onCheckForUpdatesClick()
+                            }
+                        }
+                        .minimumInteractiveComponentSize()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("menu_check_updates_button"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                isCheckingUpdate -> stringResource(R.string.update_checking_message)
+                                updateUiState is AppUpdateUiState.Available -> stringResource(R.string.update_available_title)
+                                updateUiState is AppUpdateUiState.Downloading -> stringResource(R.string.update_downloading_title)
+                                else -> stringResource(R.string.menu_check_updates)
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val subtitleText = when {
+                            isCheckingUpdate -> "Consultando última versión disponible…"
+                            updateUiState is AppUpdateUiState.Available ->
+                                "Versión ${updateUiState.update.remoteVersion} disponible"
+                            updateUiState is AppUpdateUiState.Downloading ->
+                                "Descargando versión ${updateUiState.update.remoteVersion}"
+                            !manualUpdateStatusText.isNullOrBlank() -> manualUpdateStatusText
+                            else -> "Versión actual ${OfflineNavigationController.APP_RELEASE_VERSION}"
+                        }
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (!manualUpdateStatusText.isNullOrBlank() &&
+                                updateUiState is AppUpdateUiState.Hidden &&
+                                !isCheckingUpdate
+                            ) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    when {
+                        isCheckingUpdate -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                        }
+                        updateUiState is AppUpdateUiState.Available -> {
+                            Button(
+                                onClick = onStartAvailableUpdateClick,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("menu_update_now_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.update_action_now),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

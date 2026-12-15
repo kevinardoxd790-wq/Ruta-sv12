@@ -1516,7 +1516,7 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val KEY_POI_INDEX_VERSION = "offline_poi_index_version"
         private const val CURRENT_POI_INDEX_VERSION = 3
         private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version"
-        const val APP_RELEASE_VERSION = "1.0.2"
+        const val APP_RELEASE_VERSION = "1.0.3"
 
         internal fun shouldShowReleaseNotesOnLaunch(
             context: Context,

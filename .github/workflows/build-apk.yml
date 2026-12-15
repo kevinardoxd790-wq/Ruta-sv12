@@ -37,13 +37,17 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Generar debug.keystore temporal para CI
+      - name: Configurar firma consistente para actualizaciones
         run: |
-          rm -f debug.keystore
-          keytool -genkeypair -v -keystore debug.keystore \
-            -storepass android -alias androiddebugkey -keypass android \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          else
+            rm -f debug.keystore
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Verificar datos offline de El Salvador
         run: gradle :app:prepareElSalvadorOfflineData --no-configuration-cache
@@ -58,16 +62,21 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Publicar APK directo en Releases (sin ZIP)
+      - name: Publicar APK directo en Releases con versión real
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk RutaSV-Offline.apk
-          if gh release view latest-apk >/dev/null 2>&1; then
-            gh release upload latest-apk RutaSV-Offline.apk --clobber
+          APP_VER=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          TAG_NAME="v${APP_VER}"
+          APK_NAME="RutaSV-Offline-${TAG_NAME}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$APK_NAME"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$APK_NAME" --clobber
+            gh release edit "$TAG_NAME" --latest
           else
-            gh release create latest-apk RutaSV-Offline.apk \
+            gh release create "$TAG_NAME" "$APK_NAME" \
               --target "$GITHUB_SHA" \
-              --title "RutaSV Offline APK" \
-              --notes "Descarga directa del APK de RutaSV Offline (mapa y rutas de El Salvador 100% sin internet)."
+              --latest \
+              --title "RutaSV Offline ${TAG_NAME}" \
+              --notes "Actualización ${TAG_NAME} de RutaSV Offline (mapa y rutas de El Salvador 100% sin internet)."
           fi
