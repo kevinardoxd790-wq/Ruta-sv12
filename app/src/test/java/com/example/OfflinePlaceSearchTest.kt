@@ -134,14 +134,15 @@ class OfflinePlaceSearchTest {
         )
         v1Helper.writableDatabase.close()
 
-        // Open with Room v6 + MIGRATION_1_2 .. MIGRATION_5_6
+        // Open with Room v7 + MIGRATION_1_2 .. MIGRATION_6_7
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
             .addMigrations(
                 AppDatabase.MIGRATION_1_2,
                 AppDatabase.MIGRATION_2_3,
                 AppDatabase.MIGRATION_3_4,
                 AppDatabase.MIGRATION_4_5,
-                AppDatabase.MIGRATION_5_6
+                AppDatabase.MIGRATION_5_6,
+                AppDatabase.MIGRATION_6_7
             )
             .allowMainThreadQueries()
             .build()
@@ -163,8 +164,11 @@ class OfflinePlaceSearchTest {
             )
             assertEquals(1, offlineRepo.count())
             assertEquals("Torre Futura", offlineRepo.search("torre", null, null).first().name)
-            assertEquals(0, migratedDb.blockedTurnDao().getAll().size)
-            assertEquals(0, migratedDb.potholeDao().getAllPotholesList().size)
+            val survivingPlaces = migratedDb.savedPlaceDao().getAllPlacesOnce()
+            assertEquals(1, survivingPlaces.size)
+            assertEquals("Casa", survivingPlaces.first().name)
+            assertEquals(0, migratedDb.routeHistoryDao().getAll().size)
+            assertEquals(0, migratedDb.searchedLocationDao().getAll().size)
         } finally {
             migratedDb.close()
             context.deleteDatabase(dbName)

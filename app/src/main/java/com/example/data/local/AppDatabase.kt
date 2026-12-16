@@ -11,23 +11,19 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         SavedPlaceEntity::class,
         OfflinePlaceFtsEntity::class,
-        BlockedTurnEntity::class,
         RouteHistoryEntity::class,
         SearchedLocationEntity::class,
-        CachedRouteEntity::class,
-        PotholeEntity::class
+        CachedRouteEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun savedPlaceDao(): SavedPlaceDao
     abstract fun offlinePlaceDao(): OfflinePlaceDao
-    abstract fun blockedTurnDao(): BlockedTurnDao
     abstract fun routeHistoryDao(): RouteHistoryDao
     abstract fun searchedLocationDao(): SearchedLocationDao
     abstract fun cachedRouteDao(): CachedRouteDao
-    abstract fun potholeDao(): PotholeDao
 
     companion object {
         @Volatile
@@ -155,6 +151,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `blocked_turns`")
+                db.execSQL("DROP TABLE IF EXISTS `potholes`")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -162,7 +165,14 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "rutasv_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

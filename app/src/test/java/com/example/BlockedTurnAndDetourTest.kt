@@ -6,16 +6,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppBackupSnapshot
 import com.example.data.local.AppDatabase
-import com.example.data.local.BlockedTurnEntity
-import com.example.data.local.BlockedTurnRepository
 import com.example.data.local.OfflineBackupCodec
 import com.example.data.local.OfflineBackupManager
-import com.example.data.local.PotholeEntity
-import com.example.data.local.PotholeRepository
 import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SearchedLocationEntity
-import com.example.location.GpsPosition
 import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineMapDataManager
 import com.example.map.OfflineRouteResult
@@ -27,11 +22,8 @@ import com.example.ui.ArrivalSharePrompt
 import com.example.ui.components.TwoFingerGestureMode
 import com.example.ui.components.classifyTwoFingerGesture
 import com.example.ui.components.computeZoomForRouteBounds
-import com.example.ui.components.shouldRenderPotholeMarkerAtZoom
 import com.example.update.GitHubAppUpdater
 import com.example.util.LocationShareFormatter
-import com.example.util.RouteGeometry
-import com.graphhopper.util.Instruction
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -52,7 +44,6 @@ import org.robolectric.annotation.Config
 class BlockedTurnAndDetourTest {
 
     private lateinit var db: AppDatabase
-    private lateinit var repo: BlockedTurnRepository
 
     @Before
     fun setUp() {
@@ -60,51 +51,11 @@ class BlockedTurnAndDetourTest {
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repo = BlockedTurnRepository(db.blockedTurnDao())
     }
 
     @After
     fun tearDown() {
         db.close()
-    }
-
-    @Test
-    fun autoMissedTurnsConfirmOnSecondOccurrenceAndRespectDirection() = runBlocking {
-        val lat = 13.7010
-        val lon = -89.2240
-
-        // First auto-miss northbound -> recorded but not permanently blocked yet
-        val first = repo.recordAutoMissedTurn("15 Calle Poniente", lat, lon, 10f)
-        assertEquals(1, first.missedCount)
-        assertFalse(first.isConfirmedBlocked)
-        assertTrue(repo.getConfirmedBlocked().isEmpty())
-
-        // Opposite direction at the same intersection (southbound, 190 deg) must stay separate
-        val opposite = repo.recordAutoMissedTurn("15 Calle Poniente", lat, lon, 190f)
-        assertEquals(1, opposite.missedCount)
-        assertFalse(opposite.isConfirmedBlocked)
-
-        // Second auto-miss in the original northbound direction -> auto-confirms permanently
-        val second = repo.recordAutoMissedTurn("15 Calle Poniente", lat, lon, 18f)
-        assertEquals(2, second.missedCount)
-        assertTrue(second.isConfirmedBlocked)
-        val confirmed = repo.getConfirmedBlocked()
-        assertEquals(1, confirmed.size)
-        assertEquals("15 Calle Poniente", confirmed.first().streetName)
-
-        // Delete & clear
-        repo.deleteById(confirmed.first().id)
-        assertTrue(repo.getConfirmedBlocked().isEmpty())
-    }
-
-    @Test
-    fun manualWrongWayConfirmsImmediately() = runBlocking {
-        val saved = repo.markConfirmedWrongWay("Av. Roosevelt", 13.6980, -89.2150, 90f)
-        assertTrue(saved.isConfirmedBlocked)
-        assertEquals(1, repo.getConfirmedBlocked().size)
-
-        repo.clearAll()
-        assertTrue(repo.getConfirmedBlocked().isEmpty())
     }
 
     @Test
@@ -199,75 +150,12 @@ class BlockedTurnAndDetourTest {
         )
     }
 
-    @Test
-    fun autoMissedTurnDetectorAndBlockTargetWalkIntoTurnStreet() {
-        val approach = OfflineNavigationController.Companion.ApproachedTurnSnapshot(
-            streetName = "Calle Forbidden",
-            blockLat = 13.7012,
-            blockLon = -89.2000,
-            incomingBearing = 90f,
-            outgoingBearing = 0f,
-            recordedElapsedMs = 5_000L
-        )
-        // Drove straight East (92 deg) past the North (0 deg) turn -> should block
-        assertTrue(
-            OfflineNavigationController.shouldAutoBlockMissedTurn(
-                approach = approach,
-                gpsBearing = 92f,
-                gpsSpeedMps = 8f,
-                nowElapsedMs = 9_000L
-            )
-        )
-        // Actually turned North (5 deg) -> should NOT block
-        assertFalse(
-            OfflineNavigationController.shouldAutoBlockMissedTurn(
-                approach = approach,
-                gpsBearing = 5f,
-                gpsSpeedMps = 8f,
-                nowElapsedMs = 9_000L
-            )
-        )
-
-        // Build a synthetic L-shaped route going East then turning North onto "3a Calle"
-        val p0 = LatLong(13.7000, -89.2010)
-        val corner = LatLong(13.7000, -89.2000)
-        val p2 = LatLong(13.7008, -89.2000)
-        val steps = listOf(
-            RouteStep(0, Instruction.CONTINUE_ON_STREET, "Continúa", "Alameda", 108.0, 10_000L, p0.latitude, p0.longitude),
-            RouteStep(1, Instruction.TURN_LEFT, "Gira a la izquierda hacia 3a Calle", "3a Calle", 89.0, 9_000L, corner.latitude, corner.longitude),
-            RouteStep(2, Instruction.FINISH, "Llegaste", "", 0.0, 0L, p2.latitude, p2.longitude)
-        )
-        val route = OfflineRouteResult(
-            profile = RouteProfile.CAR,
-            origin = p0,
-            destination = p2,
-            routePoints = listOf(p0, corner, p2),
-            offRoadTailPoints = emptyList(),
-            offRoadTailMeters = 0.0,
-            totalDistanceMeters = 197.0,
-            totalTimeMillis = 19_000L,
-            steps = steps
-        )
-        val gps = GpsPosition(13.7000, -89.2005, 6f, 90f, 10f, LocationManager.GPS_PROVIDER, 1000L)
-        val target = OfflineNavigationController.determineWrongWayBlockTarget(
-            route = route,
-            activeStepIndex = 0,
-            distanceToNextTurnMeters = 54.0,
-            gps = gps,
-            cursor = null,
-            currentRoadName = "Alameda"
-        )
-        assertNotNull(target)
-        assertEquals("3a Calle", target!!.streetName)
-        // Block point must be ~30m North INSIDE 3a Calle, away from the corner
-        val distFromCorner = OfflineLocationTracker.haversineMeters(corner.latitude, corner.longitude, target.lat, target.lon)
-        assertTrue("Expected block inside 3a Calle (~30m from corner), got $distFromCorner", distFromCorner in 20.0..40.0)
-        assertTrue(RouteGeometry.shortestAngleDiffDegrees(target.bearingDeg, 0f) < 10f)
-    }
 
     @Test
     fun bundledTurnRestrictedGraphRoutesCarWithHeadingAndBlockArea() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        val offlineDir = java.io.File(app.filesDir, "offline_sv").apply { mkdirs() }
+        java.io.File(offlineDir, "el-salvador.map").writeBytes(ByteArray(120_000))
         val manager = OfflineMapDataManager(app)
         val init = manager.initialize {}
         assertTrue("Expected Ready init state, got $init", init is com.example.map.OfflineInitState.Ready)
@@ -599,49 +487,30 @@ class BlockedTurnAndDetourTest {
                     searchCount = 3,
                     lastSearchedAt = 1700000004000L
                 )
-            ),
-            blockedTurns = listOf(
-                BlockedTurnEntity(
-                    streetName = "Calle El Mirador",
-                    latitude = 13.7010,
-                    longitude = -89.2350,
-                    radiusMeters = 14.0,
-                    directionBearingDeg = 85f,
-                    missedCount = 2,
-                    isConfirmedBlocked = true,
-                    lastUpdatedAt = 1700000005000L
-                )
-            ),
-            potholes = listOf(
-                PotholeEntity(
-                    streetName = "Alameda Roosevelt",
-                    notes = "Túmulo alto",
-                    latitude = 13.6980,
-                    longitude = -89.2220,
-                    createdAt = 1700000006000L
-                )
             )
         )
 
         val encoded = OfflineBackupCodec.encode(snapshot, nowMillis = 1700000007000L)
         assertTrue(encoded.contains("[LUGAR]"))
         assertTrue(encoded.contains("[RUTA]"))
-        assertTrue(encoded.contains("[TUMULO]"))
+        assertTrue(encoded.contains("[BUSQUEDA]"))
 
-        val decoded = OfflineBackupCodec.decode(encoded)
+        // Legacy lines from older backups must be harmlessly ignored when decoding
+        val withLegacyLines = encoded + "\n" +
+            "[BLOQUEO]|street=Calle El Mirador|lat=13.701|lon=-89.235|radius=14.0|bearing=85.0|missed=2|confirmed=true|updated=1700000005000\n" +
+            "[TUMULO]|street=Alameda Roosevelt|notes=Alto|lat=13.698|lon=-89.222|created=1700000006000"
+
+        val decoded = OfflineBackupCodec.decode(withLegacyLines)
         assertEquals(1, decoded.savedPlaces.size)
         assertEquals("Casa | Centro", decoded.savedPlaces[0].name)
         assertEquals("Portón azul = entrada", decoded.savedPlaces[0].notes)
         assertEquals(1, decoded.routeHistory.size)
         assertEquals("Metrocentro San Salvador", decoded.routeHistory[0].destinationLabel)
         assertEquals(1, decoded.searchedLocations.size)
-        assertEquals(1, decoded.blockedTurns.size)
-        assertEquals(1, decoded.potholes.size)
-        assertEquals("Alameda Roosevelt", decoded.potholes[0].streetName)
 
         // Restoring twice into Room must insert once and skip duplicates on second pass
         val insertedFirst = OfflineBackupManager.restoreSnapshotIntoDatabase(db, decoded)
-        assertEquals(5, insertedFirst)
+        assertEquals(3, insertedFirst)
         val insertedSecond = OfflineBackupManager.restoreSnapshotIntoDatabase(db, decoded)
         assertEquals(0, insertedSecond)
 
@@ -664,37 +533,5 @@ class BlockedTurnAndDetourTest {
                 android.net.Uri.parse("file:///storage/emulated/0/Download/foto.jpg")
             )
         )
-    }
-
-    @Test
-    fun potholesShowOnlyAtNormalZoomAndDeduplicateNearbyReports() = runBlocking {
-        // Zoomed-out overview / city levels hide speed bump (túmulo) icons to avoid clutter
-        assertFalse(shouldRenderPotholeMarkerAtZoom(10))
-        assertFalse(shouldRenderPotholeMarkerAtZoom(13))
-        assertFalse(shouldRenderPotholeMarkerAtZoom(14))
-
-        // Normal street and driving zoom levels show speed bump (túmulo) icons
-        assertTrue(shouldRenderPotholeMarkerAtZoom(15))
-        assertTrue(shouldRenderPotholeMarkerAtZoom(16))
-        assertTrue(shouldRenderPotholeMarkerAtZoom(17))
-        assertTrue(shouldRenderPotholeMarkerAtZoom(20))
-
-        val potholeRepo = PotholeRepository(db.potholeDao())
-        assertTrue(
-            potholeRepo.addPotholeIfNotDuplicate(
-                latitude = 13.6980,
-                longitude = -89.2220,
-                streetName = "Alameda Roosevelt"
-            )
-        )
-        // Within 15m of the first túmulo -> deduplicated
-        assertFalse(
-            potholeRepo.addPotholeIfNotDuplicate(
-                latitude = 13.69804,
-                longitude = -89.22204,
-                streetName = "Alameda Roosevelt"
-            )
-        )
-        assertEquals(1, potholeRepo.getAllOnce().size)
     }
 }

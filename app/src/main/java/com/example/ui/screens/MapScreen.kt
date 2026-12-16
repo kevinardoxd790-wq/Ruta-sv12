@@ -91,9 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.ElSalvadorPlaces
-import com.example.data.local.BlockedTurnEntity
 import com.example.data.local.OfflineBackupManager
-import com.example.data.local.PotholeEntity
 import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SearchedLocationEntity
@@ -126,8 +124,6 @@ import kotlin.math.roundToInt
 fun MapScreen(
     uiState: MainUiState,
     savedPlaces: List<SavedPlaceEntity>,
-    blockedTurns: List<BlockedTurnEntity>,
-    potholes: List<PotholeEntity> = emptyList(),
     routeHistory: List<RouteHistoryEntity>,
     searchedLocations: List<SearchedLocationEntity>,
     onPermissionResult: (Boolean) -> Unit,
@@ -137,8 +133,6 @@ fun MapScreen(
     onShowRouteOptionsSheet: (Boolean) -> Unit,
     onShowStepsSheet: (Boolean) -> Unit,
     onShowSaveDialog: (Boolean) -> Unit,
-    onShowBlockedTurnsSheet: (Boolean) -> Unit,
-    onShowPotholesSheet: (Boolean) -> Unit = {},
     onShowHistorySheet: (Boolean) -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleVoice: () -> Unit,
@@ -147,12 +141,6 @@ fun MapScreen(
     onStartSelectHomeOrWork: (Boolean) -> Unit,
     onSaveCrosshairHomeOrWork: (Double, Double, Boolean) -> Unit,
     onSaveCurrentGpsHomeOrWork: (Boolean) -> Unit,
-    onStartReportPotholeCrosshair: () -> Unit = {},
-    onReportPotholeAtGps: () -> Unit = {},
-    onSaveCrosshairPothole: (Double, Double) -> Unit = { _, _ -> },
-    onDeletePothole: (Int) -> Unit = {},
-    onClearPotholes: () -> Unit = {},
-    onFocusPothole: (PotholeEntity) -> Unit = {},
     onExportBackupClick: () -> Unit = {},
     onImportBackupClick: () -> Unit = {},
     onSelectDestination: (Double, Double, String?) -> Unit,
@@ -166,9 +154,6 @@ fun MapScreen(
     onToggleProfile: () -> Unit,
     onCalculateRoute: () -> Unit,
     onStartNavigation: () -> Unit,
-    onReportWrongWay: () -> Unit,
-    onDeleteBlockedTurn: (Int) -> Unit,
-    onClearBlockedTurns: () -> Unit,
     onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
     onDeleteHistoryItem: (Int) -> Unit,
     onClearRouteHistory: () -> Unit,
@@ -251,7 +236,6 @@ fun MapScreen(
                         routeResult = uiState.routeResult,
                         activeStepIndex = uiState.activeStepIndex,
                         savedPlaces = savedPlaces,
-                        potholes = potholes,
                         focusTarget = uiState.mapFocusRequest,
                         zoomCommandNonce = zoomCommandNonce,
                         zoomDelta = zoomDelta,
@@ -434,29 +418,6 @@ fun MapScreen(
                             }
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            tonalElevation = 6.dp,
-                            shadowElevation = 6.dp,
-                            color = Color(0xFFF59E0B),
-                            border = BorderStroke(2.dp, Color.White),
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            IconButton(
-                                onClick = onReportPotholeAtGps,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .testTag("report_pothole_drive_button")
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Warning,
-                                    contentDescription = "Marcar túmulo",
-                                    tint = Color(0xFF111827),
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-
                         if (!uiState.isFollowingGps) {
                             Surface(
                                 shape = CircleShape,
@@ -595,10 +556,6 @@ fun MapScreen(
                                 onUseGpsForHomeOrWork = { isWork ->
                                     onSaveCurrentGpsHomeOrWork(isWork)
                                 },
-                                onConfirmPothole = {
-                                    onSaveCrosshairPothole(mapCenterLat, mapCenterLon)
-                                },
-                                onUseGpsForPothole = onReportPotholeAtGps,
                                 onCancel = onToggleCrosshairMode
                             )
                         }
@@ -691,65 +648,25 @@ fun MapScreen(
                                 )
                             }
 
-                            // Right HUD controls: small circular Wrong-Way ("Sentido contrario") + yellow Exit button
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            // Yellow Exit button
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFFFACC15),
+                                shadowElevation = 6.dp,
+                                modifier = Modifier.size(54.dp)
                             ) {
-                                if (uiState.routeResult != null) {
-                                    Surface(
-                                        shape = RoundedCornerShape(24.dp),
-                                        color = Color(0xFFDC2626),
-                                        border = BorderStroke(2.dp, Color.White),
-                                        shadowElevation = 6.dp,
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .clip(RoundedCornerShape(24.dp))
-                                            .clickable(onClick = onReportWrongWay)
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("wrong_way_button")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                AppIcons.DoNotDisturbOn,
-                                                contentDescription = "Reportar sentido contrario",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "Sentido\ncontrario",
-                                                color = Color.White,
-                                                fontSize = 10.sp,
-                                                lineHeight = 11.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color(0xFFFACC15),
-                                    shadowElevation = 6.dp,
-                                    modifier = Modifier.size(54.dp)
+                                IconButton(
+                                    onClick = onClearRoute,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("clear_destination_button")
                                 ) {
-                                    IconButton(
-                                        onClick = onClearRoute,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .testTag("clear_destination_button")
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = "Finalizar ruta",
-                                            tint = Color(0xFF1A2230),
-                                            modifier = Modifier.size(26.dp)
-                                        )
-                                    }
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Finalizar ruta",
+                                        tint = Color(0xFF1A2230),
+                                        modifier = Modifier.size(26.dp)
+                                    )
                                 }
                             }
                         }
@@ -851,38 +768,6 @@ fun MapScreen(
                                     )
                                 }
                             }
-
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                shadowElevation = 6.dp,
-                                color = Color(0xFFF59E0B),
-                                border = BorderStroke(1.5.dp, Color.White),
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(onClick = onReportPotholeAtGps)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("report_pothole_browse_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.Warning,
-                                        contentDescription = "Marcar túmulo",
-                                        tint = Color(0xFF111827),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = "Túmulo",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF111827)
-                                    )
-                                }
-                            }
                         }
 
                         WazeSearchBottomSheet(
@@ -914,8 +799,6 @@ fun MapScreen(
                 isAutoNightMode = uiState.isAutoNightMode,
                 savedCount = savedPlaces.size,
                 historyCount = routeHistory.size,
-                blockedTurnsCount = blockedTurns.size,
-                potholesCount = potholes.size,
                 hasHome = homePlace != null,
                 hasWork = workPlace != null,
                 onDismiss = { onShowMenuSheet(false) },
@@ -924,9 +807,6 @@ fun MapScreen(
                     onOpenSavedPlaces()
                 },
                 onOpenHistory = { onShowHistorySheet(true) },
-                onOpenBlockedTurns = { onShowBlockedTurnsSheet(true) },
-                onReportPotholeCrosshair = onStartReportPotholeCrosshair,
-                onOpenPotholes = { onShowPotholesSheet(true) },
                 onSelectHome = { onStartSelectHomeOrWork(false) },
                 onSelectWork = { onStartSelectHomeOrWork(true) },
                 onEnableCrosshair = {
@@ -992,7 +872,6 @@ fun MapScreen(
     if (uiState.showRouteOptionsSheet && uiState.destination != null) {
         WazeRouteOptionsBottomSheet(
             uiState = uiState,
-            blockedTurnsCount = blockedTurns.size,
             onDismiss = { onShowRouteOptionsSheet(false) },
             onSelectProfile = { profile ->
                 onShowRouteOptionsSheet(false)
@@ -1000,11 +879,6 @@ fun MapScreen(
             },
             onShowSteps = { onShowStepsSheet(true) },
             onSavePlace = { onShowSaveDialog(true) },
-            onReportWrongWay = {
-                onShowRouteOptionsSheet(false)
-                onReportWrongWay()
-            },
-            onOpenBlockedTurns = { onShowBlockedTurnsSheet(true) },
             onRecalculate = {
                 onShowRouteOptionsSheet(false)
                 onCalculateRoute()
@@ -1107,26 +981,6 @@ fun MapScreen(
             longitude = uiState.destination.longitude,
             onDismiss = { onShowSaveDialog(false) },
             onSave = onSavePlace
-        )
-    }
-
-    if (uiState.showBlockedTurnsSheet) {
-        WazeBlockedTurnsBottomSheet(
-            blockedTurns = blockedTurns,
-            onDismiss = { onShowBlockedTurnsSheet(false) },
-            onDeleteTurn = onDeleteBlockedTurn,
-            onClearAll = onClearBlockedTurns
-        )
-    }
-
-    if (uiState.showPotholesSheet) {
-        WazePotholesBottomSheet(
-            potholes = potholes,
-            onDismiss = { onShowPotholesSheet(false) },
-            onAddWithCrosshair = onStartReportPotholeCrosshair,
-            onFocusPothole = onFocusPothole,
-            onDeletePothole = onDeletePothole,
-            onClearAll = onClearPotholes
         )
     }
 
@@ -1632,13 +1486,10 @@ private fun WazeRoutePreviewSheet(
 @Composable
 private fun WazeRouteOptionsBottomSheet(
     uiState: MainUiState,
-    blockedTurnsCount: Int,
     onDismiss: () -> Unit,
     onSelectProfile: (RouteProfile) -> Unit,
     onShowSteps: () -> Unit,
     onSavePlace: () -> Unit,
-    onReportWrongWay: () -> Unit,
-    onOpenBlockedTurns: () -> Unit,
     onRecalculate: () -> Unit,
     onClearRoute: () -> Unit
 ) {
@@ -1675,12 +1526,6 @@ private fun WazeRouteOptionsBottomSheet(
                 onClick = onShowSteps
             )
             MenuActionRow(
-                icon = AppIcons.DoNotDisturbOn,
-                title = "Reportar sentido contrario y desviar",
-                subtitle = "Bloquea este tramo localmente y recalcula otra vía",
-                onClick = onReportWrongWay
-            )
-            MenuActionRow(
                 icon = AppIcons.BookmarkBorder,
                 title = "Guardar lugar offline",
                 subtitle = "Guarda como Casa, Trabajo o punto favorito",
@@ -1706,12 +1551,6 @@ private fun WazeRouteOptionsBottomSheet(
                     }
                     onSelectProfile(next)
                 }
-            )
-            MenuActionRow(
-                icon = AppIcons.DoNotDisturbOn,
-                title = "Calles en sentido contrario ($blockedTurnsCount)",
-                subtitle = "Ver o quitar giros bloqueados guardados",
-                onClick = onOpenBlockedTurns
             )
             MenuActionRow(
                 icon = Icons.Default.Refresh,
@@ -1944,16 +1783,11 @@ private fun WazeVerticalMenuDrawer(
     isAutoNightMode: Boolean,
     savedCount: Int,
     historyCount: Int,
-    blockedTurnsCount: Int,
-    potholesCount: Int,
     hasHome: Boolean,
     hasWork: Boolean,
     onDismiss: () -> Unit,
     onOpenSaved: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenBlockedTurns: () -> Unit,
-    onReportPotholeCrosshair: () -> Unit,
-    onOpenPotholes: () -> Unit,
     onSelectHome: () -> Unit,
     onSelectWork: () -> Unit,
     onEnableCrosshair: () -> Unit,
@@ -2096,12 +1930,6 @@ private fun WazeVerticalMenuDrawer(
                             onClick = onOpenHistory
                         )
                         MenuActionRow(
-                            icon = AppIcons.DoNotDisturbOn,
-                            title = "Calles bloqueadas ($blockedTurnsCount)",
-                            subtitle = "Giros en sentido contrario aprendidos offline",
-                            onClick = onOpenBlockedTurns
-                        )
-                        MenuActionRow(
                             icon = AppIcons.AddLocationAlt,
                             title = "Elegir punto en el mapa",
                             subtitle = "Marca cualquier terreno o camino rural con la mira",
@@ -2132,7 +1960,7 @@ private fun WazeVerticalMenuDrawer(
                         MenuActionRow(
                             icon = AppIcons.History,
                             title = "Cargar datos",
-                            subtitle = "Restaura tus lugares, rutas y marcas guardadas",
+                            subtitle = "Restaura tus lugares y rutas guardadas",
                             onClick = onImportBackupClick
                         )
 
@@ -2220,260 +2048,6 @@ private fun WazeVerticalMenuDrawer(
                                             )
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun WazeBlockedTurnsBottomSheet(
-    blockedTurns: List<BlockedTurnEntity>,
-    onDismiss: () -> Unit,
-    onDeleteTurn: (Int) -> Unit,
-    onClearAll: () -> Unit
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        KeepScreenOnEffect()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Calles en sentido contrario",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "La app evita estos giros automáticamente sin internet",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (blockedTurns.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = onClearAll,
-                        modifier = Modifier.testTag("clear_blocked_turns_button")
-                    ) {
-                        Text("Limpiar")
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            if (blockedTurns.isEmpty()) {
-                Text(
-                    text = "Aún no hay giros bloqueados. Si la ruta te manda en sentido contrario, toca el botón rojo circular en el mapa.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(blockedTurns, key = { it.id }) { turn ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    AppIcons.DoNotDisturbOn,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = turn.streetName.ifBlank { "Giro bloqueado" },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = CoordinateParser.formatCoordinates(turn.latitude, turn.longitude),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onDeleteTurn(turn.id) },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("delete_blocked_turn_${turn.id}")
-                                ) {
-                                    Icon(
-                                        AppIcons.DeleteOutline,
-                                        contentDescription = "Quitar bloqueo",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun WazePotholesBottomSheet(
-    potholes: List<PotholeEntity>,
-    onDismiss: () -> Unit,
-    onAddWithCrosshair: () -> Unit,
-    onFocusPothole: (PotholeEntity) -> Unit,
-    onDeletePothole: (Int) -> Unit,
-    onClearAll: () -> Unit
-) {
-    val dateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale("es", "SV")) }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        KeepScreenOnEffect()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Túmulos reportados",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Los íconos aparecen solo en zoom normal para mantener el mapa limpio.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (potholes.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = onClearAll,
-                        modifier = Modifier.testTag("clear_potholes_button")
-                    ) {
-                        Text("Limpiar")
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = onAddWithCrosshair,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFF59E0B),
-                    contentColor = Color(0xFF111827)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("potholes_sheet_add_button")
-            ) {
-                Icon(AppIcons.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Marcar nuevo túmulo en el mapa")
-            }
-            Spacer(Modifier.height(12.dp))
-            if (potholes.isEmpty()) {
-                Text(
-                    text = "Todavía no has marcado túmulos. Toca el botón \"Túmulo\" cuando pases por uno o ubícalo con la mira.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(potholes, key = { it.id }) { pothole ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onFocusPothole(pothole) }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    AppIcons.Warning,
-                                    contentDescription = null,
-                                    tint = Color(0xFFF59E0B),
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = pothole.streetName.ifBlank { "Túmulo en vía" },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${CoordinateParser.formatCoordinates(pothole.latitude, pothole.longitude)} • ${dateFormat.format(Date(pothole.createdAt))}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onDeletePothole(pothole.id) },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("delete_pothole_${pothole.id}")
-                                ) {
-                                    Icon(
-                                        AppIcons.DeleteOutline,
-                                        contentDescription = "Quitar túmulo",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
@@ -2741,13 +2315,10 @@ private fun CrosshairPickerBar(
     onSetOrigin: () -> Unit,
     onConfirmHomeOrWork: (Boolean) -> Unit,
     onUseGpsForHomeOrWork: (Boolean) -> Unit,
-    onConfirmPothole: () -> Unit = {},
-    onUseGpsForPothole: () -> Unit = {},
     onCancel: () -> Unit
 ) {
     val isSettingHome = target == CrosshairTarget.SET_HOME
     val isSettingWork = target == CrosshairTarget.SET_WORK
-    val isReportingPothole = target == CrosshairTarget.REPORT_POTHOLE
     Card(
         shape = RoundedCornerShape(24.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
@@ -2766,7 +2337,6 @@ private fun CrosshairPickerBar(
                         text = when (target) {
                             CrosshairTarget.SET_HOME -> "Fija tu Casa en el mapa"
                             CrosshairTarget.SET_WORK -> "Fija tu Trabajo en el mapa"
-                            CrosshairTarget.REPORT_POTHOLE -> "Apunta la mira al túmulo"
                             CrosshairTarget.PICK_POINT -> "Apunta la mira al destino"
                         },
                         style = MaterialTheme.typography.titleSmall,
@@ -2788,36 +2358,6 @@ private fun CrosshairPickerBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when {
-                    isReportingPothole -> {
-                        Button(
-                            onClick = onConfirmPothole,
-                            shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFF59E0B),
-                                contentColor = Color(0xFF111827)
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .testTag("crosshair_confirm_pothole_button")
-                        ) {
-                            Icon(AppIcons.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Guardar túmulo")
-                        }
-                        OutlinedButton(
-                            onClick = onUseGpsForPothole,
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("crosshair_gps_pothole_button")
-                        ) {
-                            Icon(AppIcons.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Mi GPS")
-                        }
-                    }
-
                     isSettingHome || isSettingWork -> {
                         Button(
                             onClick = { onConfirmHomeOrWork(isSettingWork) },

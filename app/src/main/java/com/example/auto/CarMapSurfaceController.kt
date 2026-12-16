@@ -113,7 +113,6 @@ class CarMapSurfaceController(
             setContent {
                 val state by controller.uiState.collectAsState()
                 val savedPlaces by controller.savedPlaces.collectAsState()
-                val potholes by controller.potholes.collectAsState()
                 val isDark by carDarkMode.collectAsState()
                 val zoomNonce by carZoomCommandNonce.collectAsState()
                 val zoomDelta by carZoomDelta.collectAsState()
@@ -143,7 +142,6 @@ class CarMapSurfaceController(
                                 routeResult = state.routeResult,
                                 activeStepIndex = state.activeStepIndex,
                                 savedPlaces = savedPlaces,
-                                potholes = potholes,
                                 focusTarget = effectiveFocus,
                                 zoomCommandNonce = zoomNonce,
                                 zoomDelta = zoomDelta,

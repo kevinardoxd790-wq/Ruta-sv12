@@ -10,15 +10,11 @@ import com.example.audio.OfflineVoiceNavigator
 import com.example.data.ElSalvadorPlaces
 import com.example.data.local.AppBackupSnapshot
 import com.example.data.local.AppDatabase
-import com.example.data.local.BlockedTurnEntity
-import com.example.data.local.BlockedTurnRepository
 import com.example.data.local.CachedRouteRepository
 import com.example.data.local.OfflineBackupCodec
 import com.example.data.local.OfflineBackupManager
 import com.example.data.local.OfflinePlaceMatch
 import com.example.data.local.OfflinePlaceRepository
-import com.example.data.local.PotholeEntity
-import com.example.data.local.PotholeRepository
 import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.RouteHistoryRepository
 import com.example.data.local.SavedPlaceEntity
@@ -30,7 +26,6 @@ import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineInitState
 import com.example.map.OfflineMapDataManager
 import com.example.map.OfflineRouteResult
-import com.example.map.RouteBlockZone
 import com.example.map.RouteProfile
 import com.example.ui.ArrivalSharePrompt
 import com.example.ui.CrosshairTarget
@@ -43,7 +38,6 @@ import com.example.util.CoordinateParseResult
 import com.example.util.CoordinateParser
 import com.example.util.GoogleMapsLinkResolver
 import com.example.util.RouteGeometry
-import com.graphhopper.util.Instruction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -74,8 +68,6 @@ class OfflineNavigationController private constructor(context: Context) {
     private val db = AppDatabase.getInstance(appContext)
     private val repository = SavedPlaceRepository(db.savedPlaceDao())
     private val offlinePlaceRepository = OfflinePlaceRepository(db.offlinePlaceDao())
-    private val blockedTurnRepository = BlockedTurnRepository(db.blockedTurnDao())
-    private val potholeRepository = PotholeRepository(db.potholeDao())
     private val routeHistoryRepository = RouteHistoryRepository(db.routeHistoryDao())
     private val searchedLocationRepository = SearchedLocationRepository(db.searchedLocationDao(), db.offlinePlaceDao())
     private val cachedRouteRepository = CachedRouteRepository(db.cachedRouteDao())
@@ -90,18 +82,6 @@ class OfflineNavigationController private constructor(context: Context) {
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     val savedPlaces: StateFlow<List<SavedPlaceEntity>> = repository.allPlaces.stateIn(
-        scope = scope,
-        started = SharingStarted.Eagerly,
-        initialValue = emptyList()
-    )
-
-    val blockedTurns: StateFlow<List<BlockedTurnEntity>> = blockedTurnRepository.confirmedBlocked.stateIn(
-        scope = scope,
-        started = SharingStarted.Eagerly,
-        initialValue = emptyList()
-    )
-
-    val potholes: StateFlow<List<PotholeEntity>> = potholeRepository.allPotholes.stateIn(
         scope = scope,
         started = SharingStarted.Eagerly,
         initialValue = emptyList()
@@ -135,9 +115,6 @@ class OfflineNavigationController private constructor(context: Context) {
     private var lastRoadLookupElapsedMs: Long = 0L
     private var lastReliableHeadingDeg: Float? = null
     private var lastReliableHeadingElapsedMs: Long = 0L
-    private val sessionBlockedZones = mutableListOf<RouteBlockZone>()
-    private var pendingApproachedTurn: ApproachedTurnSnapshot? = null
-    private val recentPotholeAlertTimesMs = HashMap<Int, Long>()
     private var allowEmptyBackupOverwrite: Boolean = false
 
     init {
@@ -355,12 +332,6 @@ class OfflineNavigationController private constructor(context: Context) {
                     isVoiceEnabled = updatedState.isVoiceEnabled
                 )
 
-                checkUpcomingPotholeAlert(
-                    pos = pos,
-                    isNavigating = updatedState.isNavigating,
-                    isVoiceEnabled = updatedState.isVoiceEnabled
-                )
-
                 if (shouldTriggerArrivalPrompt) {
                     triggerArrivalSharePrompt(
                         destinationLabel = arrivalDestLabel,
@@ -370,22 +341,6 @@ class OfflineNavigationController private constructor(context: Context) {
                 }
 
                 if (shouldSilentReroute && rerouteDest != null) {
-                    val missedTurn = pendingApproachedTurn
-                    val nowMissed = SystemClock.elapsedRealtime()
-                    if (shouldAutoBlockMissedTurn(missedTurn, pos.bearing, pos.speedMps, nowMissed) && missedTurn != null) {
-                        pendingApproachedTurn = null
-                        addSessionBlockZone(RouteBlockZone(missedTurn.blockLat, missedTurn.blockLon))
-                        scope.launch {
-                            runCatching {
-                                blockedTurnRepository.recordAutoMissedTurn(
-                                    streetName = missedTurn.streetName,
-                                    latitude = missedTurn.blockLat,
-                                    longitude = missedTurn.blockLon,
-                                    directionBearingDeg = missedTurn.outgoingBearing
-                                )
-                            }
-                        }
-                    }
                     triggerSilentAutoReroute(pos, rerouteDest!!, rerouteProfile)
                 }
 
@@ -403,24 +358,6 @@ class OfflineNavigationController private constructor(context: Context) {
         }
     }
 
-    private fun addSessionBlockZone(zone: RouteBlockZone) {
-        val exists = sessionBlockedZones.any { existing ->
-            OfflineLocationTracker.haversineMeters(
-                existing.latitude, existing.longitude, zone.latitude, zone.longitude
-            ) < 20.0
-        }
-        if (!exists) {
-            sessionBlockedZones.add(zone)
-        }
-    }
-
-    private suspend fun buildCombinedBlockZones(): List<RouteBlockZone> {
-        val persisted = runCatching { blockedTurnRepository.getConfirmedBlocked() }
-            .getOrDefault(emptyList())
-            .map { RouteBlockZone(it.latitude, it.longitude, it.radiusMeters) }
-        return (sessionBlockedZones + persisted)
-    }
-
     private suspend fun calculateRouteSmart(
         startLat: Double,
         startLon: Double,
@@ -431,7 +368,6 @@ class OfflineNavigationController private constructor(context: Context) {
         allowForwardOriginRetry: Boolean,
         destinationLabel: String = "Ruta offline"
     ): Result<OfflineRouteResult> {
-        val blocks = buildCombinedBlockZones()
         val nowElapsed = SystemClock.elapsedRealtime()
         val liveBearing = gps?.takeIf { it.speedMps >= MIN_SPEED_FOR_HEADING_MPS }?.bearing
             ?: lastReliableHeadingDeg?.takeIf { nowElapsed - lastReliableHeadingElapsedMs <= RECENT_HEADING_MEMORY_MS }
@@ -441,8 +377,7 @@ class OfflineNavigationController private constructor(context: Context) {
             endLat = endLat,
             endLon = endLon,
             profile = profile,
-            originBearingDegrees = liveBearing,
-            blockedZones = blocks
+            originBearingDegrees = liveBearing
         )
 
         if (allowForwardOriginRetry && liveBearing != null && initial.isSuccess) {
@@ -463,8 +398,7 @@ class OfflineNavigationController private constructor(context: Context) {
                     endLat = endLat,
                     endLon = endLon,
                     profile = profile,
-                    originBearingDegrees = liveBearing,
-                    blockedZones = blocks
+                    originBearingDegrees = liveBearing
                 )
                 if (retry.isSuccess) {
                     val retryRoute = retry.getOrThrow()
@@ -473,7 +407,7 @@ class OfflineNavigationController private constructor(context: Context) {
                         RouteGeometry.shortestAngleDiffDegrees(liveBearing, retryBearing) <
                         RouteGeometry.shortestAngleDiffDegrees(liveBearing, departureBearing)
                     ) {
-                        silentlyPersistCachedRoute(retryRoute, destinationLabel, blocks)
+                        silentlyPersistCachedRoute(retryRoute, destinationLabel)
                         return retry
                     }
                 }
@@ -481,24 +415,23 @@ class OfflineNavigationController private constructor(context: Context) {
         }
 
         if (initial.isSuccess) {
-            silentlyPersistCachedRoute(initial.getOrThrow(), destinationLabel, blocks)
+            silentlyPersistCachedRoute(initial.getOrThrow(), destinationLabel)
             return initial
         }
 
         val cachedFallback = runCatching {
-            cachedRouteRepository.findMatchingRoute(startLat, startLon, endLat, endLon, profile, blocks)
+            cachedRouteRepository.findMatchingRoute(startLat, startLon, endLat, endLon, profile, emptyList())
         }.getOrNull()
         return if (cachedFallback != null) Result.success(cachedFallback) else initial
     }
 
     private fun silentlyPersistCachedRoute(
         route: OfflineRouteResult,
-        destinationLabel: String,
-        blocks: List<RouteBlockZone>
+        destinationLabel: String
     ) {
         scope.launch(Dispatchers.IO) {
             runCatching {
-                cachedRouteRepository.saveRouteSilently(route, destinationLabel, blocks)
+                cachedRouteRepository.saveRouteSilently(route, destinationLabel, emptyList())
             }
         }
     }
@@ -606,35 +539,6 @@ class OfflineNavigationController private constructor(context: Context) {
         val distToTurn = OfflineLocationTracker.haversineMeters(
             pos.latitude, pos.longitude, targetStep.lat, targetStep.lon
         )
-
-        if (distToTurn <= APPROACH_TURN_CAPTURE_METERS &&
-            isTurnManeuverSign(targetStep.sign) &&
-            pos.speedMps >= MIN_SPEED_FOR_AUTO_MISSED_TURN_MPS
-        ) {
-            val blockPoint = RouteGeometry.computeForwardBlockPointOnRoute(
-                route = route,
-                anchorLat = targetStep.lat,
-                anchorLon = targetStep.lon,
-                offsetIntoSegmentMeters = BLOCK_OFFSET_INTO_STREET_METERS
-            )
-            if (blockPoint != null) {
-                val now = SystemClock.elapsedRealtime()
-                val existing = pendingApproachedTurn
-                val farFromPrev = existing == null || OfflineLocationTracker.haversineMeters(
-                    existing.blockLat, existing.blockLon, blockPoint.first, blockPoint.second
-                ) > 30.0
-                if (farFromPrev || (now - existing!!.recordedElapsedMs) > 4_000L) {
-                    pendingApproachedTurn = ApproachedTurnSnapshot(
-                        streetName = targetStep.streetName.ifBlank { state.currentRoadName.orEmpty() },
-                        blockLat = blockPoint.first,
-                        blockLon = blockPoint.second,
-                        incomingBearing = snap?.segmentBearingDegrees ?: pos.bearing,
-                        outgoingBearing = blockPoint.third,
-                        recordedElapsedMs = now
-                    )
-                }
-            }
-        }
 
         val remainingDist = snap?.remainingDistanceMeters ?: route.totalDistanceMeters
         val ratio = if (route.totalDistanceMeters > 1.0) {
@@ -1028,8 +932,6 @@ class OfflineNavigationController private constructor(context: Context) {
         arrivalPromptTimerJob = null
         hasShownArrivalShareForCurrentTrip = false
         isAutoRerouting = false
-        sessionBlockedZones.clear()
-        pendingApproachedTurn = null
         voiceNavigator.resetRouteState()
         _uiState.update {
             it.copy(
@@ -1039,199 +941,9 @@ class OfflineNavigationController private constructor(context: Context) {
                 isNavigating = false,
                 showStepsSheet = false,
                 showRouteOptionsSheet = false,
-                showBlockedTurnsSheet = false,
                 arrivalSharePrompt = null,
                 remainingDistanceMeters = 0.0,
                 remainingTimeMillis = 0L
-            )
-        }
-    }
-
-    fun reportWrongWayAndReroute() {
-        val state = _uiState.value
-        val route = state.routeResult
-        if (state.destination == null || route == null) {
-            _uiState.update { it.copy(pendingMessage = "Inicia una ruta para reportar sentido contrario.") }
-            return
-        }
-
-        val blockTarget = determineWrongWayBlockTarget(
-            route = route,
-            activeStepIndex = state.activeStepIndex,
-            distanceToNextTurnMeters = state.distanceToNextTurnMeters,
-            gps = state.gpsPosition,
-            cursor = state.cursorPosition,
-            currentRoadName = state.currentRoadName
-        )
-
-        rerouteJob?.cancel()
-        isAutoRerouting = false
-        pendingApproachedTurn = null
-
-        scope.launch {
-            if (blockTarget != null) {
-                addSessionBlockZone(RouteBlockZone(blockTarget.lat, blockTarget.lon))
-                runCatching {
-                    blockedTurnRepository.markConfirmedWrongWay(
-                        streetName = blockTarget.streetName,
-                        latitude = blockTarget.lat,
-                        longitude = blockTarget.lon,
-                        directionBearingDeg = blockTarget.bearingDeg
-                    )
-                }
-            }
-            val streetLabel = blockTarget?.streetName?.takeIf { it.isNotBlank() }
-            val msg = if (streetLabel != null) {
-                "Sentido contrario guardado ($streetLabel). Recalculando por otra vía…"
-            } else {
-                "Sentido contrario guardado. Recalculando por otra vía…"
-            }
-            _uiState.update { it.copy(pendingMessage = msg) }
-            calculateCurrentRoute()
-        }
-    }
-
-    fun deleteBlockedTurn(id: Int) {
-        allowEmptyBackupOverwrite = true
-        scope.launch {
-            blockedTurnRepository.deleteById(id)
-            if (_uiState.value.destination != null) {
-                calculateCurrentRoute()
-            }
-        }
-    }
-
-    fun clearBlockedTurns() {
-        allowEmptyBackupOverwrite = true
-        sessionBlockedZones.clear()
-        scope.launch {
-            blockedTurnRepository.clearAll()
-            _uiState.update {
-                it.copy(pendingMessage = "Lista de calles bloqueadas limpiada.")
-            }
-            if (_uiState.value.destination != null) {
-                calculateCurrentRoute()
-            }
-        }
-    }
-
-    fun setBlockedTurnsSheetVisible(visible: Boolean) {
-        _uiState.update {
-            it.copy(
-                showBlockedTurnsSheet = visible,
-                showRouteOptionsSheet = false,
-                showMenuSheet = false
-            )
-        }
-    }
-
-    fun startReportPotholeWithCrosshair() {
-        val gps = _uiState.value.gpsPosition
-        val focus = if (gps != null) {
-            MapFocusTarget(gps.latitude, gps.longitude, zoom = 17.toByte())
-        } else {
-            _uiState.value.mapFocusRequest
-        }
-        _uiState.update {
-            it.copy(
-                isCrosshairMode = true,
-                crosshairTarget = CrosshairTarget.REPORT_POTHOLE,
-                showMenuSheet = false,
-                showSearchSheet = false,
-                showPotholesSheet = false,
-                isFollowingGps = false,
-                mapFocusRequest = focus,
-                pendingMessage = "Apunta la mira al túmulo y toca Guardar túmulo."
-            )
-        }
-    }
-
-    fun reportPotholeAtGpsOrCrosshair() {
-        val gps = _uiState.value.gpsPosition
-        if (gps == null) {
-            startReportPotholeWithCrosshair()
-            return
-        }
-        scope.launch {
-            val road = runCatching {
-                mapDataManager.findNearestRoadName(gps.latitude, gps.longitude)
-            }.getOrNull().orEmpty()
-            val added = potholeRepository.addPotholeIfNotDuplicate(
-                latitude = gps.latitude,
-                longitude = gps.longitude,
-                streetName = road,
-                notes = "Marcado en ruta"
-            )
-            _uiState.update {
-                it.copy(
-                    pendingMessage = if (added) {
-                        if (road.isNotBlank()) "Túmulo guardado en $road."
-                        else "Túmulo guardado. Visible al usar zoom normal."
-                    } else {
-                        "Ya hay un túmulo marcado en este punto."
-                    }
-                )
-            }
-        }
-    }
-
-    fun saveCrosshairAsPothole(lat: Double, lon: Double) {
-        scope.launch {
-            val road = runCatching { mapDataManager.findNearestRoadName(lat, lon) }.getOrNull().orEmpty()
-            val added = potholeRepository.addPotholeIfNotDuplicate(
-                latitude = lat,
-                longitude = lon,
-                streetName = road,
-                notes = "Marcado en el mapa"
-            )
-            _uiState.update {
-                it.copy(
-                    isCrosshairMode = false,
-                    crosshairTarget = CrosshairTarget.PICK_POINT,
-                    mapFocusRequest = MapFocusTarget(lat, lon, zoom = 16.toByte()),
-                    pendingMessage = if (added) {
-                        "Túmulo guardado. Se muestra cuando el mapa está en zoom normal."
-                    } else {
-                        "Ya había un túmulo marcado cerca de este punto."
-                    }
-                )
-            }
-        }
-    }
-
-    fun deletePothole(id: Int) {
-        allowEmptyBackupOverwrite = true
-        scope.launch {
-            potholeRepository.deleteById(id)
-        }
-    }
-
-    fun clearPotholes() {
-        allowEmptyBackupOverwrite = true
-        scope.launch {
-            potholeRepository.clearAll()
-            _uiState.update {
-                it.copy(pendingMessage = "Marcas de túmulos limpiadas.")
-            }
-        }
-    }
-
-    fun setPotholesSheetVisible(visible: Boolean) {
-        _uiState.update {
-            it.copy(
-                showPotholesSheet = visible,
-                showMenuSheet = false,
-                showRouteOptionsSheet = false
-            )
-        }
-    }
-
-    fun focusOnPothole(pothole: PotholeEntity) {
-        _uiState.update {
-            it.copy(
-                showPotholesSheet = false,
-                isFollowingGps = false,
-                mapFocusRequest = MapFocusTarget(pothole.latitude, pothole.longitude, zoom = 17.toByte())
             )
         }
     }
@@ -1299,16 +1011,12 @@ class OfflineNavigationController private constructor(context: Context) {
             combine(
                 savedPlaces,
                 routeHistory,
-                searchedLocations,
-                blockedTurns,
-                potholes
-            ) { places, history, searches, blocks, potholeList ->
+                searchedLocations
+            ) { places, history, searches ->
                 AppBackupSnapshot(
                     savedPlaces = places,
                     routeHistory = history,
-                    searchedLocations = searches,
-                    blockedTurns = blocks,
-                    potholes = potholeList
+                    searchedLocations = searches
                 )
             }
                 .drop(1)
@@ -1328,48 +1036,8 @@ class OfflineNavigationController private constructor(context: Context) {
         return AppBackupSnapshot(
             savedPlaces = runCatching { db.savedPlaceDao().getAllPlacesOnce() }.getOrDefault(emptyList()),
             routeHistory = runCatching { db.routeHistoryDao().getAll() }.getOrDefault(emptyList()),
-            searchedLocations = runCatching { db.searchedLocationDao().getAll() }.getOrDefault(emptyList()),
-            blockedTurns = runCatching { db.blockedTurnDao().getAll() }.getOrDefault(emptyList()),
-            potholes = runCatching { potholeRepository.getAllOnce() }.getOrDefault(emptyList())
+            searchedLocations = runCatching { db.searchedLocationDao().getAll() }.getOrDefault(emptyList())
         )
-    }
-
-    private fun checkUpcomingPotholeAlert(
-        pos: GpsPosition,
-        isNavigating: Boolean,
-        isVoiceEnabled: Boolean
-    ) {
-        if (!isNavigating || !isVoiceEnabled) return
-        val list = potholes.value
-        if (list.isEmpty()) return
-        val nowMs = SystemClock.elapsedRealtime()
-        for (pothole in list) {
-            val dist = OfflineLocationTracker.haversineMeters(
-                pos.latitude,
-                pos.longitude,
-                pothole.latitude,
-                pothole.longitude
-            )
-            if (dist !in 25.0..115.0) continue
-
-            if (pos.speedMps >= 2.0f && pos.bearing.isFinite()) {
-                val bearingToPothole = RouteGeometry.bearingDegrees(
-                    pos.latitude,
-                    pos.longitude,
-                    pothole.latitude,
-                    pothole.longitude
-                )
-                if (RouteGeometry.shortestAngleDiffDegrees(pos.bearing, bearingToPothole) > 70f) {
-                    continue
-                }
-            }
-
-            val lastAlert = recentPotholeAlertTimesMs[pothole.id] ?: 0L
-            if (nowMs - lastAlert < 120_000L) continue
-            recentPotholeAlertTimesMs[pothole.id] = nowMs
-            voiceNavigator.speakHazardAlert("Precaución, túmulo adelante.", isVoiceEnabled = true)
-            break
-        }
     }
 
     fun toggleNightMode() {
@@ -1820,13 +1488,8 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val OFF_ROUTE_REROUTE_THRESHOLD_METERS = 45.0
         private const val MAX_ACCURACY_FOR_REROUTE_METERS = 55f
         private const val SILENT_REROUTE_COOLDOWN_MS = 4500L
-        private const val APPROACH_TURN_CAPTURE_METERS = 55.0
-        private const val MANUAL_UPCOMING_TURN_WINDOW_METERS = 120.0
-        private const val BLOCK_OFFSET_INTO_STREET_METERS = 30.0
         private const val MIN_SPEED_FOR_HEADING_MPS = 2.5f
-        private const val MIN_SPEED_FOR_AUTO_MISSED_TURN_MPS = 2.0f
         private const val OPPOSITE_DEPARTURE_ANGLE_DEG = 115f
-        private const val AUTO_MISSED_TURN_EXPIRY_MS = 12_000L
         private const val RECENT_HEADING_MEMORY_MS = 180_000L
         private const val ARRIVAL_SHARE_TRIGGER_METERS = 40.0
         private const val MAX_ACCURACY_FOR_ARRIVAL_METERS = 65f
@@ -1903,110 +1566,6 @@ class OfflineNavigationController private constructor(context: Context) {
             if (!gpsAccuracyMeters.isFinite() || gpsAccuracyMeters > MAX_ACCURACY_FOR_ARRIVAL_METERS) return false
             val dist = OfflineLocationTracker.haversineMeters(gpsLat, gpsLon, destLat, destLon)
             return dist <= ARRIVAL_SHARE_TRIGGER_METERS
-        }
-
-        internal data class ApproachedTurnSnapshot(
-            val streetName: String,
-            val blockLat: Double,
-            val blockLon: Double,
-            val incomingBearing: Float,
-            val outgoingBearing: Float,
-            val recordedElapsedMs: Long
-        )
-
-        internal data class WrongWayBlockTarget(
-            val streetName: String,
-            val lat: Double,
-            val lon: Double,
-            val bearingDeg: Float
-        )
-
-        internal fun isTurnManeuverSign(sign: Int): Boolean = when (sign) {
-            Instruction.TURN_LEFT,
-            Instruction.TURN_SLIGHT_LEFT,
-            Instruction.TURN_SHARP_LEFT,
-            Instruction.TURN_RIGHT,
-            Instruction.TURN_SLIGHT_RIGHT,
-            Instruction.TURN_SHARP_RIGHT,
-            Instruction.KEEP_LEFT,
-            Instruction.KEEP_RIGHT,
-            Instruction.U_TURN_LEFT,
-            Instruction.U_TURN_RIGHT,
-            Instruction.U_TURN_UNKNOWN -> true
-            else -> false
-        }
-
-        internal fun shouldAutoBlockMissedTurn(
-            approach: ApproachedTurnSnapshot?,
-            gpsBearing: Float,
-            gpsSpeedMps: Float,
-            nowElapsedMs: Long
-        ): Boolean {
-            if (approach == null) return false
-            if (nowElapsedMs - approach.recordedElapsedMs > AUTO_MISSED_TURN_EXPIRY_MS) return false
-            if (gpsSpeedMps < MIN_SPEED_FOR_AUTO_MISSED_TURN_MPS) return false
-            val stayedStraight = RouteGeometry.shortestAngleDiffDegrees(gpsBearing, approach.incomingBearing) <= 55f
-            val avoidedTurn = RouteGeometry.shortestAngleDiffDegrees(gpsBearing, approach.outgoingBearing) > 50f
-            return stayedStraight && avoidedTurn
-        }
-
-        internal fun determineWrongWayBlockTarget(
-            route: OfflineRouteResult,
-            activeStepIndex: Int,
-            distanceToNextTurnMeters: Double,
-            gps: GpsPosition?,
-            cursor: CursorDisplayPosition?,
-            currentRoadName: String?
-        ): WrongWayBlockTarget? {
-            val nextStep = route.steps.getOrNull(activeStepIndex + 1)
-            if (nextStep != null &&
-                isTurnManeuverSign(nextStep.sign) &&
-                distanceToNextTurnMeters <= MANUAL_UPCOMING_TURN_WINDOW_METERS
-            ) {
-                val intoTurn = RouteGeometry.computeForwardBlockPointOnRoute(
-                    route = route,
-                    anchorLat = nextStep.lat,
-                    anchorLon = nextStep.lon,
-                    offsetIntoSegmentMeters = BLOCK_OFFSET_INTO_STREET_METERS
-                )
-                if (intoTurn != null) {
-                    return WrongWayBlockTarget(
-                        streetName = nextStep.streetName.ifBlank { currentRoadName ?: "Giro bloqueado" },
-                        lat = intoTurn.first,
-                        lon = intoTurn.second,
-                        bearingDeg = intoTurn.third
-                    )
-                }
-            }
-
-            val anchorLat = cursor?.latitude ?: gps?.latitude ?: route.origin.latitude
-            val anchorLon = cursor?.longitude ?: gps?.longitude ?: route.origin.longitude
-            val forwardOnRoute = RouteGeometry.computeForwardBlockPointOnRoute(
-                route = route,
-                anchorLat = anchorLat,
-                anchorLon = anchorLon,
-                offsetIntoSegmentMeters = 32.0
-            )
-            if (forwardOnRoute != null) {
-                val road = route.steps.getOrNull(activeStepIndex)?.streetName?.takeIf { it.isNotBlank() }
-                    ?: currentRoadName
-                    ?: "Vía bloqueada"
-                return WrongWayBlockTarget(
-                    streetName = road,
-                    lat = forwardOnRoute.first,
-                    lon = forwardOnRoute.second,
-                    bearingDeg = forwardOnRoute.third
-                )
-            }
-
-            val fallbackBearing = cursor?.bearingDegrees ?: gps?.bearing ?: 0f
-            val (projLat, projLon) = RouteGeometry.projectPointMeters(anchorLat, anchorLon, fallbackBearing, 30.0)
-            return WrongWayBlockTarget(
-                streetName = currentRoadName ?: "Vía bloqueada",
-                lat = projLat,
-                lon = projLon,
-                bearingDeg = fallbackBearing
-            )
         }
 
         @Volatile

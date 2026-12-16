@@ -17,16 +17,12 @@ import java.util.Locale
 data class AppBackupSnapshot(
     val savedPlaces: List<SavedPlaceEntity> = emptyList(),
     val routeHistory: List<RouteHistoryEntity> = emptyList(),
-    val searchedLocations: List<SearchedLocationEntity> = emptyList(),
-    val blockedTurns: List<BlockedTurnEntity> = emptyList(),
-    val potholes: List<PotholeEntity> = emptyList()
+    val searchedLocations: List<SearchedLocationEntity> = emptyList()
 ) {
     val totalRecords: Int
         get() = savedPlaces.size +
             routeHistory.size +
-            searchedLocations.size +
-            blockedTurns.size +
-            potholes.size
+            searchedLocations.size
 }
 
 object OfflineBackupCodec {
@@ -37,7 +33,7 @@ object OfflineBackupCodec {
         val timestampText = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(nowMillis))
         val sb = StringBuilder()
         sb.appendLine(HEADER_LINE)
-        sb.appendLine("# Respaldo con tus rutas, lugares guardados, búsquedas, bloqueos y túmulos.")
+        sb.appendLine("# Respaldo con tus rutas, lugares guardados y búsquedas.")
         sb.appendLine("# Actualizado: $timestampText")
         sb.appendLine()
 
@@ -88,33 +84,6 @@ object OfflineBackupCodec {
             )
         }
 
-        for (block in snapshot.blockedTurns) {
-            sb.appendLine(
-                "[BLOQUEO] " + listOf(
-                    "calle=${escapeField(block.streetName)}",
-                    "lat=${block.latitude}",
-                    "lon=${block.longitude}",
-                    "radio=${block.radiusMeters}",
-                    "rumbo=${block.directionBearingDeg}",
-                    "conteo=${block.missedCount}",
-                    "confirmado=${if (block.isConfirmedBlocked) 1 else 0}",
-                    "fecha=${block.lastUpdatedAt}"
-                ).joinToString(" | ")
-            )
-        }
-
-        for (pothole in snapshot.potholes) {
-            sb.appendLine(
-                "[TUMULO] " + listOf(
-                    "calle=${escapeField(pothole.streetName)}",
-                    "nota=${escapeField(pothole.notes)}",
-                    "lat=${pothole.latitude}",
-                    "lon=${pothole.longitude}",
-                    "fecha=${pothole.createdAt}"
-                ).joinToString(" | ")
-            )
-        }
-
         return sb.toString()
     }
 
@@ -122,8 +91,6 @@ object OfflineBackupCodec {
         val savedPlaces = mutableListOf<SavedPlaceEntity>()
         val routeHistory = mutableListOf<RouteHistoryEntity>()
         val searchedLocations = mutableListOf<SearchedLocationEntity>()
-        val blockedTurns = mutableListOf<BlockedTurnEntity>()
-        val potholes = mutableListOf<PotholeEntity>()
 
         rawText.lineSequence().forEach { rawLine ->
             val line = rawLine.trim()
@@ -209,55 +176,13 @@ object OfflineBackupCodec {
                         )
                     )
                 }
-
-                "[BLOQUEO]" -> {
-                    val lat = fields["lat"]?.toDoubleOrNull() ?: return@forEach
-                    val lon = fields["lon"]?.toDoubleOrNull() ?: return@forEach
-                    val street = unescapeField(fields["calle"].orEmpty())
-                    val radius = fields["radio"]?.toDoubleOrNull() ?: 14.0
-                    val bearing = fields["rumbo"]?.toFloatOrNull() ?: -1f
-                    val count = fields["conteo"]?.toIntOrNull() ?: 2
-                    val confirmed = (fields["confirmado"] ?: "1") == "1"
-                    val updated = fields["fecha"]?.toLongOrNull() ?: System.currentTimeMillis()
-                    blockedTurns.add(
-                        BlockedTurnEntity(
-                            streetName = street,
-                            latitude = lat,
-                            longitude = lon,
-                            radiusMeters = radius,
-                            directionBearingDeg = bearing,
-                            missedCount = count,
-                            isConfirmedBlocked = confirmed,
-                            lastUpdatedAt = updated
-                        )
-                    )
-                }
-
-                "[TUMULO]", "[BACHE]" -> {
-                    val lat = fields["lat"]?.toDoubleOrNull() ?: return@forEach
-                    val lon = fields["lon"]?.toDoubleOrNull() ?: return@forEach
-                    val street = unescapeField(fields["calle"].orEmpty())
-                    val notes = unescapeField(fields["nota"].orEmpty())
-                    val created = fields["fecha"]?.toLongOrNull() ?: System.currentTimeMillis()
-                    potholes.add(
-                        PotholeEntity(
-                            streetName = street,
-                            notes = notes,
-                            latitude = lat,
-                            longitude = lon,
-                            createdAt = created
-                        )
-                    )
-                }
             }
         }
 
         return AppBackupSnapshot(
             savedPlaces = savedPlaces,
             routeHistory = routeHistory,
-            searchedLocations = searchedLocations,
-            blockedTurns = blockedTurns,
-            potholes = potholes
+            searchedLocations = searchedLocations
         )
     }
 
@@ -393,32 +318,6 @@ object OfflineBackupManager {
                 searchDao.insert(search.copy(id = 0))
                 importedCount++
             }
-        }
-
-        val blockedDao = db.blockedTurnDao()
-        val existingBlocked = blockedDao.getAll()
-        for (turn in snapshot.blockedTurns) {
-            val alreadyExists = existingBlocked.any {
-                com.example.location.OfflineLocationTracker.haversineMeters(
-                    it.latitude, it.longitude, turn.latitude, turn.longitude
-                ) <= 18.0
-            }
-            if (!alreadyExists) {
-                blockedDao.insert(turn.copy(id = 0))
-                importedCount++
-            }
-        }
-
-        val potholeRepo = PotholeRepository(db.potholeDao())
-        for (pothole in snapshot.potholes) {
-            val inserted = potholeRepo.addPotholeIfNotDuplicate(
-                latitude = pothole.latitude,
-                longitude = pothole.longitude,
-                streetName = pothole.streetName,
-                notes = pothole.notes,
-                createdAt = pothole.createdAt
-            )
-            if (inserted) importedCount++
         }
 
         return importedCount

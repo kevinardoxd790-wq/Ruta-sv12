@@ -117,8 +117,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val savedPlaces by viewModel.savedPlaces.collectAsStateWithLifecycle()
-            val blockedTurns by viewModel.blockedTurns.collectAsStateWithLifecycle()
-            val potholes by viewModel.potholes.collectAsStateWithLifecycle()
             val routeHistory by viewModel.routeHistory.collectAsStateWithLifecycle()
             val searchedLocations by viewModel.searchedLocations.collectAsStateWithLifecycle()
             val navController = rememberNavController()
@@ -148,8 +146,6 @@ class MainActivity : ComponentActivity() {
                             MapScreen(
                                 uiState = uiState,
                                 savedPlaces = savedPlaces,
-                                blockedTurns = blockedTurns,
-                                potholes = potholes,
                                 routeHistory = routeHistory,
                                 searchedLocations = searchedLocations,
                                 onPermissionResult = viewModel::onLocationPermissionChanged,
@@ -159,8 +155,6 @@ class MainActivity : ComponentActivity() {
                                 onShowRouteOptionsSheet = viewModel::setRouteOptionsSheetVisible,
                                 onShowStepsSheet = viewModel::setStepsSheetVisible,
                                 onShowSaveDialog = viewModel::setSaveDialogVisible,
-                                onShowBlockedTurnsSheet = viewModel::setBlockedTurnsSheetVisible,
-                                onShowPotholesSheet = viewModel::setPotholesSheetVisible,
                                 onShowHistorySheet = viewModel::setHistorySheetVisible,
                                 onToggleNightMode = viewModel::toggleNightMode,
                                 onToggleVoice = viewModel::toggleVoiceGuidance,
@@ -169,12 +163,6 @@ class MainActivity : ComponentActivity() {
                                 onStartSelectHomeOrWork = viewModel::startSelectHomeOrWork,
                                 onSaveCrosshairHomeOrWork = viewModel::saveCrosshairAsHomeOrWork,
                                 onSaveCurrentGpsHomeOrWork = viewModel::saveCurrentGpsAsHomeOrWork,
-                                onStartReportPotholeCrosshair = viewModel::startReportPotholeWithCrosshair,
-                                onReportPotholeAtGps = viewModel::reportPotholeAtGpsOrCrosshair,
-                                onSaveCrosshairPothole = viewModel::saveCrosshairAsPothole,
-                                onDeletePothole = viewModel::deletePothole,
-                                onClearPotholes = viewModel::clearPotholes,
-                                onFocusPothole = viewModel::focusOnPothole,
                                 onExportBackupClick = {
                                     exportBackupLauncher.launch(OfflineBackupManager.BACKUP_FILE_NAME)
                                 },
@@ -194,9 +182,6 @@ class MainActivity : ComponentActivity() {
                                 onToggleProfile = viewModel::toggleRouteProfile,
                                 onCalculateRoute = viewModel::calculateCurrentRoute,
                                 onStartNavigation = viewModel::startNavigation,
-                                onReportWrongWay = viewModel::reportWrongWayAndReroute,
-                                onDeleteBlockedTurn = viewModel::deleteBlockedTurn,
-                                onClearBlockedTurns = viewModel::clearBlockedTurns,
                                 onOpenHistoryItem = viewModel::openRouteHistoryItem,
                                 onDeleteHistoryItem = viewModel::deleteRouteHistoryItem,
                                 onClearRouteHistory = viewModel::clearRouteHistory,
@@ -232,7 +217,6 @@ class MainActivity : ComponentActivity() {
                                 places = savedPlaces,
                                 routeHistory = routeHistory,
                                 searchedLocations = searchedLocations,
-                                potholes = potholes,
                                 onBack = { navController.popBackStack() },
                                 onNavigateToPlace = { place ->
                                     viewModel.openSavedPlace(place)
@@ -258,16 +242,6 @@ class MainActivity : ComponentActivity() {
                                 onClearHistory = viewModel::clearRouteHistory,
                                 onDeleteSearchedLocation = viewModel::deleteSearchedLocation,
                                 onAddManualPlace = viewModel::saveCustomPlace,
-                                onFocusPothole = { bump ->
-                                    viewModel.focusOnPothole(bump)
-                                    navController.popBackStack()
-                                },
-                                onDeletePothole = viewModel::deletePothole,
-                                onClearPotholes = viewModel::clearPotholes,
-                                onAddPotholeWithCrosshair = {
-                                    viewModel.startReportPotholeWithCrosshair()
-                                    navController.popBackStack()
-                                },
                                 onImportBackupClick = {
                                     importBackupLauncher.launch(arrayOf("text/plain"))
                                 }

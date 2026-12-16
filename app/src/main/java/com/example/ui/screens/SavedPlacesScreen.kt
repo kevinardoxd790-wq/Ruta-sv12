@@ -54,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.local.PotholeEntity
 import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SearchedLocationEntity
@@ -74,7 +73,6 @@ fun SavedPlacesScreen(
     places: List<SavedPlaceEntity>,
     routeHistory: List<RouteHistoryEntity>,
     searchedLocations: List<SearchedLocationEntity>,
-    potholes: List<PotholeEntity> = emptyList(),
     onBack: () -> Unit,
     onNavigateToPlace: (SavedPlaceEntity) -> Unit,
     onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
@@ -84,10 +82,6 @@ fun SavedPlacesScreen(
     onClearHistory: () -> Unit,
     onDeleteSearchedLocation: (Int) -> Unit,
     onAddManualPlace: (name: String, notes: String, category: String, lat: Double, lon: Double) -> Unit,
-    onFocusPothole: (PotholeEntity) -> Unit = {},
-    onDeletePothole: (Int) -> Unit = {},
-    onClearPotholes: () -> Unit = {},
-    onAddPotholeWithCrosshair: () -> Unit = {},
     onImportBackupClick: () -> Unit = {}
 ) {
     KeepScreenOnEffect()
@@ -133,12 +127,6 @@ fun SavedPlacesScreen(
                         onClick = { selectedTab = 1 },
                         text = { Text("Historial (${routeHistory.size})") },
                         modifier = Modifier.testTag("tab_route_history")
-                    )
-                    Tab(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        text = { Text("Túmulos (${potholes.size})") },
-                        modifier = Modifier.testTag("tab_speed_bumps")
                     )
                 }
             }
@@ -268,7 +256,7 @@ fun SavedPlacesScreen(
                     }
                 }
                 }
-                1 -> {
+                else -> {
                     if (routeHistory.isEmpty() && searchedLocations.isEmpty()) {
                     Column(
                         modifier = Modifier
@@ -445,123 +433,6 @@ fun SavedPlacesScreen(
                         }
                     }
                 }
-                }
-                else -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 600.dp)
-                            .padding(16.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Túmulos marcados (${potholes.size})",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (potholes.isNotEmpty()) {
-                                    OutlinedButton(onClick = onClearPotholes) {
-                                        Text("Limpiar")
-                                    }
-                                }
-                                Button(onClick = onAddPotholeWithCrosshair) {
-                                    Text("Marcar en mapa")
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        if (potholes.isEmpty()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(24.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    AppIcons.Warning,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                    modifier = Modifier.size(58.dp)
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                Text(
-                                    text = "Sin túmulos marcados",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    textAlign = TextAlign.Center
-                                )
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Toca el botón Túmulo en el mapa cuando pases por uno; los íconos aparecen al usar zoom normal.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                items(potholes, key = { "tb_${it.id}" }) { bump ->
-                                    Card(
-                                        shape = RoundedCornerShape(16.dp),
-                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onFocusPothole(bump) }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                AppIcons.Warning,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.tertiary,
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = bump.streetName.ifBlank { "Túmulo en vía" },
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = "${CoordinateParser.formatCoordinates(bump.latitude, bump.longitude)} • ${dateFormat.format(Date(bump.createdAt))}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            IconButton(
-                                                onClick = { onDeletePothole(bump.id) },
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            ) {
-                                                Icon(
-                                                    AppIcons.DeleteOutline,
-                                                    contentDescription = "Quitar túmulo",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
