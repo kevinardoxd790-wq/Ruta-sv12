@@ -708,7 +708,7 @@ fun MapsforgeMapView(
                 var suppressRemainingAfterRotate = false
 
                 val rotationDetector = RotationGestureDetector { delta ->
-                    userRotationOffset = normalizeDegrees(userRotationOffset + delta)
+                    userRotationOffset = applyTwoFingerRotationDelta(userRotationOffset, delta)
                 }
 
                 fun cancelMapsforgeGesture(mv: MapView, source: MotionEvent) {
@@ -1337,6 +1337,15 @@ private fun shortestAngleDelta(fromDeg: Float, toDeg: Float): Float {
     var diff = ((toDeg - fromDeg + 540f) % 360f) - 180f
     if (diff < -180f) diff += 360f
     return diff
+}
+
+internal fun applyTwoFingerRotationDelta(currentOffsetDeg: Float, deltaDeg: Float): Float {
+    return normalizeDegrees(currentOffsetDeg - deltaDeg)
+}
+
+internal fun computeMapCanvasRotationDegrees(autoBearingDeg: Float, userOffsetDeg: Float): Float {
+    val totalRotation = normalizeDegrees(autoBearingDeg + userOffsetDeg)
+    return -totalRotation
 }
 
 private fun normalizeDegrees(deg: Float): Float {

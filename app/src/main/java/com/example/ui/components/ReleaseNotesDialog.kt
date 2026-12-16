@@ -78,16 +78,22 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
+            icon = AppIcons.AltRoute,
+            circleColor = Color(0xFF10B981),
+            title = "Mapa y menú más limpios",
+            description = "Se quitaron los reportes de túmulos y sentido contrario para mantener una navegación rápida y sin distracciones."
+        ),
+        ReleaseFeatureItem(
+            icon = AppIcons.Explore,
+            circleColor = Color(0xFF6366F1),
+            title = "Giro manual con dos dedos",
+            description = "Se invirtió el giro manual del mapa con los dedos manteniendo intactos los giros automáticos siguiendo la flecha."
+        ),
+        ReleaseFeatureItem(
             icon = AppIcons.OfflinePin,
             circleColor = Color(0xFF0EA5E9),
             title = "Respaldo automático de datos",
-            description = "Tus rutas, lugares guardados y búsquedas se guardan automáticamente para no perder nada al actualizar, y puedes restaurarlos desde Cargar datos."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.AltRoute,
-            circleColor = Color(0xFF10B981),
-            title = "Menú vertical más limpio",
-            description = "Acceso rápido a tus lugares guardados, historial y restauración de respaldo sin saturar el mapa."
+            description = "Tus rutas, lugares guardados y búsquedas siguen respaldándose automáticamente y puedes restaurarlos desde Cargar datos."
         )
     )
 

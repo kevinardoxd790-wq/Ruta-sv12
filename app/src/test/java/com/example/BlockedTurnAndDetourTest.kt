@@ -20,7 +20,9 @@ import com.example.map.RouteStep
 import com.example.navigation.OfflineNavigationController
 import com.example.ui.ArrivalSharePrompt
 import com.example.ui.components.TwoFingerGestureMode
+import com.example.ui.components.applyTwoFingerRotationDelta
 import com.example.ui.components.classifyTwoFingerGesture
+import com.example.ui.components.computeMapCanvasRotationDegrees
 import com.example.ui.components.computeZoomForRouteBounds
 import com.example.update.GitHubAppUpdater
 import com.example.util.LocationShareFormatter
@@ -286,14 +288,14 @@ class BlockedTurnAndDetourTest {
     }
 
     @Test
-    fun releaseNotesVersionIs107AndPersistsDismissal() {
+    fun releaseNotesVersionIs108AndPersistsDismissal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.0.7", OfflineNavigationController.APP_RELEASE_VERSION)
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.7"))
-
-        OfflineNavigationController.markReleaseNotesSeen(app, "1.0.7")
-        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.7"))
+        assertEquals("1.0.8", OfflineNavigationController.APP_RELEASE_VERSION)
         assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.8"))
+
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.0.8")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.8"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.9"))
     }
 
     @Test
@@ -359,46 +361,53 @@ class BlockedTurnAndDetourTest {
                 density = density
             )
         )
+
+        // Two-finger twist is inverted while auto arrow-following rotation stays un-inverted
+        val afterCwFingerTwist = applyTwoFingerRotationDelta(0f, 30f)
+        assertEquals(330f, afterCwFingerTwist, 1e-3f)
+        assertEquals(-330f, computeMapCanvasRotationDegrees(0f, afterCwFingerTwist), 1e-3f)
+        // Driving East (90 deg) with no manual offset still rotates map -90 deg to follow the arrow
+        assertEquals(-90f, computeMapCanvasRotationDegrees(90f, 0f), 1e-3f)
     }
 
     @Test
     fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.0.7", GitHubAppUpdater.getInstalledVersionName(app))
+        assertEquals("1.0.8", GitHubAppUpdater.getInstalledVersionName(app))
 
-        assertEquals("1.0.8", GitHubAppUpdater.normalizeVersionTag("v1.0.8"))
+        assertEquals("1.0.9", GitHubAppUpdater.normalizeVersionTag("v1.0.9"))
         assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
 
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.0.8", "1.0.7"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.0.9", "1.0.8"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.1.0", "1.0.9"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.9.9"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.7", "1.0.7"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.6", "1.0.7"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.8", "1.0.8"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.7", "1.0.8"))
 
         val validJson = """
             {
-              "tag_name": "v1.0.8",
+              "tag_name": "v1.0.9",
               "draft": false,
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.8/checksums.txt"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.9/checksums.txt"
                 },
                 {
                   "name": "RutaSV-Offline-release.apk",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.8/RutaSV-Offline-release.apk"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.9/RutaSV-Offline-release.apk"
                 }
               ]
             }
         """.trimIndent()
         val parsed = GitHubAppUpdater.parseLatestReleaseJson(validJson)
         assertNotNull(parsed)
-        assertEquals("1.0.8", parsed!!.remoteVersion)
+        assertEquals("1.0.9", parsed!!.remoteVersion)
         assertEquals(
-            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.8/RutaSV-Offline-release.apk",
+            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.9/RutaSV-Offline-release.apk",
             parsed.apkDownloadUrl
         )
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.0.7"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.0.8"))
 
         // Untrusted non-GitHub or HTTP URL must be rejected
         val untrustedJson = """
