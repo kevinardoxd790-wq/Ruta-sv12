@@ -8,10 +8,13 @@ import com.graphhopper.config.CHProfile
 import com.graphhopper.config.Profile
 import com.graphhopper.routing.DefaultWeightingFactory
 import com.graphhopper.routing.WeightingFactory
+import com.graphhopper.routing.ev.BooleanEncodedValue
+import com.graphhopper.routing.ev.DecimalEncodedValue
 import com.graphhopper.routing.ev.EnumEncodedValue
 import com.graphhopper.routing.ev.RoadClass
 import com.graphhopper.routing.ev.RoadEnvironment
 import com.graphhopper.routing.util.EdgeFilter
+import com.graphhopper.routing.util.EncodingManager
 import com.graphhopper.routing.util.FlagEncoder
 import com.graphhopper.routing.weighting.Weighting
 import com.graphhopper.util.EdgeIteratorState
@@ -22,6 +25,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.mapsforge.core.model.LatLong
+import org.mapsforge.core.model.Tile
+import org.mapsforge.core.util.MercatorProjection
+import org.mapsforge.map.reader.MapFile
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -71,8 +77,14 @@ sealed class OfflineInitState {
 class OfflineMapDataManager(private val context: Context) {
 
     private val mutex = Mutex()
+    private val hazardTileMutex = Mutex()
     private var hopper: GraphHopper? = null
     private var readyMapFile: File? = null
+    private var hazardMapReader: MapFile? = null
+    private val hazardTileCache = object : LinkedHashMap<String, List<OsmHazardPoint>>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<OsmHazardPoint>>?): Boolean =
+            size > 24
+    }
 
     suspend fun initialize(onProgress: (OfflineInitState.Preparing) -> Unit): OfflineInitState =
         withContext(Dispatchers.IO) {
@@ -210,6 +222,12 @@ class OfflineMapDataManager(private val context: Context) {
                         override fun createWeightingFactory(): WeightingFactory {
                             val baseFactory = DefaultWeightingFactory(graphHopperStorage, encodingManager)
                             val em = encodingManager
+                            val carAccessKey = EncodingManager.getKey("car", "access")
+                            val carAccessEnc = if (em.hasEncodedValue(carAccessKey)) {
+                                em.getBooleanEncodedValue(carAccessKey)
+                            } else {
+                                null
+                            }
                             val roadClassEnc = if (em.hasEncodedValue(RoadClass.KEY)) {
                                 em.getEnumEncodedValue(RoadClass.KEY, RoadClass::class.java)
                             } else {
@@ -223,7 +241,7 @@ class OfflineMapDataManager(private val context: Context) {
                             return WeightingFactory { profile, hints, disableTurnCosts ->
                                 val base = baseFactory.createWeighting(profile, hints, disableTurnCosts)
                                 if (profile.name == "car") {
-                                    MainRoadCarWeighting(base, roadClassEnc, roadEnvEnc)
+                                    MainRoadCarWeighting(base, carAccessEnc, roadClassEnc, roadEnvEnc)
                                 } else {
                                     base
                                 }
@@ -263,17 +281,125 @@ class OfflineMapDataManager(private val context: Context) {
         }
 
     suspend fun findNearestRoadName(lat: Double, lon: Double): String? =
-        withContext(Dispatchers.IO) {
-            val gh = hopper ?: return@withContext null
-            runCatching {
-                val snap = gh.locationIndex.findClosest(lat, lon, EdgeFilter.ALL_EDGES)
-                if (snap.isValid) {
-                    snap.closestEdge.name?.takeIf { it.isNotBlank() }
+        findNearestRoadInfo(lat, lon, isCarProfile = true)?.name
+
+    suspend fun findNearestRoadInfo(
+        lat: Double,
+        lon: Double,
+        isCarProfile: Boolean = true
+    ): NearestRoadInfo? = withContext(Dispatchers.IO) {
+        val gh = hopper ?: return@withContext null
+        runCatching {
+            val em = gh.encodingManager
+            val carAccessKey = EncodingManager.getKey("car", "access")
+            val carAccessEnc: BooleanEncodedValue? = if (em.hasEncodedValue(carAccessKey)) {
+                em.getBooleanEncodedValue(carAccessKey)
+            } else {
+                null
+            }
+            val filter = if (isCarProfile && carAccessEnc != null) {
+                EdgeFilter { edge -> edge.get(carAccessEnc) || edge.getReverse(carAccessEnc) }
+            } else {
+                EdgeFilter.ALL_EDGES
+            }
+            var snap = gh.locationIndex.findClosest(lat, lon, filter)
+            if (!snap.isValid && filter !== EdgeFilter.ALL_EDGES) {
+                snap = gh.locationIndex.findClosest(lat, lon, EdgeFilter.ALL_EDGES)
+            }
+            if (!snap.isValid) return@runCatching null
+
+            val edge = snap.closestEdge
+            val name = edge.name?.takeIf { it.isNotBlank() }
+            val speedLimitKmh = if (isCarProfile) {
+                val avgSpeedKey = EncodingManager.getKey("car", "average_speed")
+                val avgSpeedEnc: DecimalEncodedValue? = if (em.hasEncodedValue(avgSpeedKey)) {
+                    em.getDecimalEncodedValue(avgSpeedKey)
                 } else {
                     null
                 }
-            }.getOrNull()
+                val roadClassEnc: EnumEncodedValue<RoadClass>? = if (em.hasEncodedValue(RoadClass.KEY)) {
+                    em.getEnumEncodedValue(RoadClass.KEY, RoadClass::class.java)
+                } else {
+                    null
+                }
+                val rawSpeed = if (avgSpeedEnc != null) {
+                    val forwardSpeed = edge.get(avgSpeedEnc)
+                    if (forwardSpeed > 0.0) forwardSpeed else edge.getReverse(avgSpeedEnc)
+                } else {
+                    0.0
+                }
+                val roadClass = roadClassEnc?.let { edge.get(it) }
+                OsmRoadAlerts.normalizeOsmSpeedLimitKmh(rawSpeed, roadClass)
+            } else {
+                null
+            }
+            NearestRoadInfo(name = name, speedLimitKmh = speedLimitKmh)
+        }.getOrNull()
+    }
+
+    suspend fun findOsmTileHazards(lat: Double, lon: Double): List<OsmHazardPoint> =
+        withContext(Dispatchers.IO) {
+            val mapFile = readyMapFile ?: return@withContext emptyList()
+            if (!mapFile.exists() || mapFile.length() < 150_000L) return@withContext emptyList()
+
+            val zoom: Byte = 15
+            val tileX = MercatorProjection.longitudeToTileX(lon, zoom)
+            val tileY = MercatorProjection.latitudeToTileY(lat, zoom)
+            val cacheKey = "$zoom/$tileX/$tileY"
+
+            hazardTileMutex.withLock {
+                hazardTileCache[cacheKey]?.let { return@withLock it }
+
+                val hazards = runCatching {
+                    val reader = hazardMapReader ?: MapFile(mapFile).also { hazardMapReader = it }
+                    val minX = (tileX - 1).coerceAtLeast(0)
+                    val maxX = (tileX + 1).coerceAtMost(Tile.getMaxTileNumber(zoom))
+                    val minY = (tileY - 1).coerceAtLeast(0)
+                    val maxY = (tileY + 1).coerceAtMost(Tile.getMaxTileNumber(zoom))
+                    val ul = Tile(minX, minY, zoom, 256)
+                    val lr = Tile(maxX, maxY, zoom, 256)
+                    val data = reader.readPoiData(ul, lr)
+                    val out = ArrayList<OsmHazardPoint>(data.pois.size / 4 + 8)
+                    for (poi in data.pois) {
+                        var isCrossing = false
+                        var stopLabel: String? = null
+                        var isSpeedBump = false
+                        for (tag in poi.tags) {
+                            when (tag.key) {
+                                "highway" -> when (tag.value) {
+                                    "crossing" -> isCrossing = true
+                                    "stop" -> stopLabel = "Alto adelante"
+                                    "give_way" -> stopLabel = "Ceda el paso adelante"
+                                }
+                                "crossing" -> if (tag.value != "no") {
+                                    isCrossing = true
+                                }
+                                "traffic_calming" -> if (tag.value != "no" && tag.value != "none") {
+                                    isSpeedBump = true
+                                }
+                            }
+                        }
+                        when {
+                            isSpeedBump -> out.add(
+                                OsmHazardPoint(OsmAlertType.SPEED_BUMP, poi.position.latitude, poi.position.longitude)
+                            )
+                            stopLabel != null -> out.add(
+                                OsmHazardPoint(OsmAlertType.STOP_SIGN, poi.position.latitude, poi.position.longitude, stopLabel)
+                            )
+                            isCrossing -> out.add(
+                                OsmHazardPoint(OsmAlertType.PEDESTRIAN_CROSSING, poi.position.latitude, poi.position.longitude)
+                            )
+                        }
+                    }
+                    out.toList()
+                }.getOrDefault(emptyList())
+
+                hazardTileCache[cacheKey] = hazards
+                hazards
+            }
         }
+
+    internal fun getHopperForTesting(): GraphHopper? = hopper
 
     suspend fun calculateRoute(
         startLat: Double,
@@ -401,6 +527,9 @@ class OfflineMapDataManager(private val context: Context) {
     fun close() {
         runCatching { hopper?.close() }
         hopper = null
+        runCatching { hazardMapReader?.close() }
+        hazardMapReader = null
+        hazardTileCache.clear()
     }
 
     private fun formatSpanishInstruction(instr: Instruction): String {
@@ -467,7 +596,9 @@ class OfflineMapDataManager(private val context: Context) {
             .setLocale(Locale.forLanguageTag("es"))
             .setSnapPreventions(listOf("motorway", "trunk", "tunnel", "bridge", "ferry", "ford"))
 
-        if (bearingDeg != null || blocks.isNotEmpty()) {
+        // Always use flexible ASTAR_BI for CAR so runtime fastest weighting + turn restrictions +
+        // strict one-way/access rules are always applied (avoiding stale CH shortcuts).
+        if (profile == RouteProfile.CAR || bearingDeg != null || blocks.isNotEmpty()) {
             req.putHint(Parameters.CH.DISABLE, true)
             req.algorithm = Parameters.Algorithms.ASTAR_BI
             if (bearingDeg != null) {
@@ -523,28 +654,41 @@ class OfflineMapDataManager(private val context: Context) {
 
 private class MainRoadCarWeighting(
     private val delegate: Weighting,
+    private val carAccessEnc: BooleanEncodedValue?,
     private val roadClassEnc: EnumEncodedValue<RoadClass>?,
     private val roadEnvEnc: EnumEncodedValue<RoadEnvironment>?
 ) : Weighting {
     override fun getMinWeight(distance: Double): Double = delegate.getMinWeight(distance)
 
     override fun calcEdgeWeight(edgeState: EdgeIteratorState, reverse: Boolean): Double {
+        if (carAccessEnc != null) {
+            val allowed = if (reverse) edgeState.getReverse(carAccessEnc) else edgeState.get(carAccessEnc)
+            if (!allowed) return Double.POSITIVE_INFINITY
+        }
         val base = delegate.calcEdgeWeight(edgeState, reverse)
         if (base.isInfinite() || base.isNaN()) return base
         var penaltyFactor = 1.0
         if (roadClassEnc != null) {
             penaltyFactor = when (edgeState.get(roadClassEnc)) {
-                RoadClass.TERTIARY -> 1.25
-                RoadClass.UNCLASSIFIED -> 2.85
-                RoadClass.RESIDENTIAL -> 4.0
-                RoadClass.LIVING_STREET -> 6.5
-                RoadClass.SERVICE -> 10.0
-                RoadClass.TRACK -> 12.5
+                RoadClass.MOTORWAY,
+                RoadClass.TRUNK,
+                RoadClass.PRIMARY,
+                RoadClass.SECONDARY,
+                RoadClass.TERTIARY -> 1.0
+                RoadClass.UNCLASSIFIED,
+                RoadClass.RESIDENTIAL -> 1.05
+                RoadClass.LIVING_STREET -> 1.8
+                RoadClass.SERVICE -> 5.0
+                RoadClass.TRACK -> 12.0
                 else -> 1.0
             }
         }
-        if (roadEnvEnc != null && edgeState.get(roadEnvEnc) == RoadEnvironment.FERRY) {
-            penaltyFactor = maxOf(penaltyFactor, 20.0)
+        if (roadEnvEnc != null) {
+            when (edgeState.get(roadEnvEnc)) {
+                RoadEnvironment.FERRY -> penaltyFactor = maxOf(penaltyFactor, 25.0)
+                RoadEnvironment.FORD -> penaltyFactor = maxOf(penaltyFactor, 6.0)
+                else -> Unit
+            }
         }
         return base * penaltyFactor
     }

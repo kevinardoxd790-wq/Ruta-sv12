@@ -903,15 +903,15 @@ public class GhGraphBuilder {
                 double penaltyFactor = 1.0;
                 if (roadClassEnc != null) {
                     RoadClass rc = edgeState.get(roadClassEnc);
-                    if (rc == RoadClass.TERTIARY) penaltyFactor = 1.25;
-                    else if (rc == RoadClass.UNCLASSIFIED) penaltyFactor = 2.85;
-                    else if (rc == RoadClass.RESIDENTIAL) penaltyFactor = 4.0;
-                    else if (rc == RoadClass.LIVING_STREET) penaltyFactor = 6.5;
-                    else if (rc == RoadClass.SERVICE) penaltyFactor = 10.0;
-                    else if (rc == RoadClass.TRACK) penaltyFactor = 12.5;
+                    if (rc == RoadClass.UNCLASSIFIED || rc == RoadClass.RESIDENTIAL) penaltyFactor = 1.05;
+                    else if (rc == RoadClass.LIVING_STREET) penaltyFactor = 1.8;
+                    else if (rc == RoadClass.SERVICE) penaltyFactor = 5.0;
+                    else if (rc == RoadClass.TRACK) penaltyFactor = 12.0;
                 }
-                if (roadEnvEnc != null && edgeState.get(roadEnvEnc) == RoadEnvironment.FERRY) {
-                    penaltyFactor = Math.max(penaltyFactor, 20.0);
+                if (roadEnvEnc != null) {
+                    RoadEnvironment env = edgeState.get(roadEnvEnc);
+                    if (env == RoadEnvironment.FERRY) penaltyFactor = Math.max(penaltyFactor, 25.0);
+                    else if (env == RoadEnvironment.FORD) penaltyFactor = Math.max(penaltyFactor, 6.0);
                 }
                 return base * penaltyFactor;
             }

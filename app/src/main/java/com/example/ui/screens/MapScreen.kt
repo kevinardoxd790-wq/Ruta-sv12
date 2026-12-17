@@ -42,6 +42,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
@@ -95,7 +96,9 @@ import com.example.data.local.OfflineBackupManager
 import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SearchedLocationEntity
+import com.example.map.ActiveRoadAlert
 import com.example.map.OfflineInitState
+import com.example.map.OsmAlertType
 import com.example.map.RouteProfile
 import com.example.map.RouteStep
 import com.example.navigation.OfflineNavigationController
@@ -103,6 +106,7 @@ import com.example.ui.ArrivalSharePrompt
 import com.example.ui.CrosshairTarget
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
+import com.example.ui.components.AppInfoDialog
 import com.example.ui.components.KeepScreenOnEffect
 import com.example.ui.components.LocationInputSheet
 import com.example.ui.components.MapsforgeMapView
@@ -185,6 +189,7 @@ fun MapScreen(
     var mapCenterLon by remember { mutableStateOf(ElSalvadorPlaces.DEFAULT_CENTER_LON) }
     var zoomCommandNonce by remember { mutableIntStateOf(0) }
     var zoomDelta by remember { mutableIntStateOf(0) }
+    var showAppInfoDialog by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -357,6 +362,22 @@ fun MapScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // AUTOMATIC OSM ROAD ALERT BANNER (speed limit excess, traffic signal, crossing, stop, speed bump)
+            AnimatedVisibility(
+                visible = isDrivingNavigation && uiState.activeRoadAlert != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 10.dp, start = 14.dp, end = 74.dp)
+            ) {
+                val roadAlert = uiState.activeRoadAlert
+                if (roadAlert != null) {
+                    AutomaticOsmAlertBanner(alert = roadAlert)
                 }
             }
 
@@ -577,8 +598,14 @@ fun MapScreen(
                     }
 
                     isDrivingNavigation -> {
-                        // Waze Drive HUD row above compact bottom bar: Speedometer (left) + Street pill (center) + Exit (right)
+                        // Waze Drive HUD row above compact bottom bar: Speedometer + Speed Limit (left) + Street pill (center) + Exit (right)
                         val speedKmh = ((uiState.gpsPosition?.speedMps ?: 0f) * 3.6f).roundToInt().coerceAtLeast(0)
+                        val speedLimitKmh = if (uiState.selectedProfile == RouteProfile.CAR) {
+                            uiState.currentSpeedLimitKmh
+                        } else {
+                            null
+                        }
+                        val isOverspeeding = speedLimitKmh != null && speedKmh > speedLimitKmh + 5
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -587,32 +614,76 @@ fun MapScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            // Speedometer circle (bottom-left like Waze screenshot)
-                            Surface(
-                                shape = CircleShape,
-                                color = Color(0xFF2B313B),
-                                border = BorderStroke(2.5.dp, Color(0xFF475569)),
-                                shadowElevation = 6.dp,
-                                modifier = Modifier.size(60.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.fillMaxSize(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
+                                // Speedometer circle (bottom-left like Waze screenshot)
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isOverspeeding) Color(0xFF7F1D1D) else Color(0xFF2B313B),
+                                    border = BorderStroke(
+                                        2.5.dp,
+                                        if (isOverspeeding) Color(0xFFEF4444) else Color(0xFF475569)
+                                    ),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier.size(60.dp)
                                 ) {
-                                    Text(
-                                        text = speedKmh.toString(),
-                                        color = Color.White,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        lineHeight = 18.sp
-                                    )
-                                    Text(
-                                        text = "km/h",
-                                        color = Color(0xFFCBD5E1),
-                                        fontSize = 10.sp,
-                                        lineHeight = 11.sp
-                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = speedKmh.toString(),
+                                            color = Color.White,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = 18.sp
+                                        )
+                                        Text(
+                                            text = "km/h",
+                                            color = if (isOverspeeding) Color(0xFFFECACA) else Color(0xFFCBD5E1),
+                                            fontSize = 10.sp,
+                                            lineHeight = 11.sp
+                                        )
+                                    }
+                                }
+
+                                if (speedLimitKmh != null) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isOverspeeding) Color(0xFFDC2626) else Color.White,
+                                        border = BorderStroke(
+                                            4.dp,
+                                            if (isOverspeeding) Color.White else Color(0xFFDC2626)
+                                        ),
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .testTag("speed_limit_badge")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.Center
+                                        ) {
+                                            Text(
+                                                text = speedLimitKmh.toString(),
+                                                color = if (isOverspeeding) Color.White else Color(0xFF0F172A),
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                lineHeight = 16.sp
+                                            )
+                                            Text(
+                                                text = "MÁX",
+                                                color = if (isOverspeeding) Color(0xFFFEE2E2) else Color(0xFF475569),
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                lineHeight = 8.sp
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -795,34 +866,12 @@ fun MapScreen(
 
             WazeVerticalMenuDrawer(
                 visible = uiState.showMenuSheet,
-                isNightMode = uiState.isNightMode,
-                isAutoNightMode = uiState.isAutoNightMode,
-                savedCount = savedPlaces.size,
-                historyCount = routeHistory.size,
-                hasHome = homePlace != null,
-                hasWork = workPlace != null,
                 onDismiss = { onShowMenuSheet(false) },
-                onOpenSaved = {
+                onOpenAppInfo = {
                     onShowMenuSheet(false)
-                    onOpenSavedPlaces()
-                },
-                onOpenHistory = { onShowHistorySheet(true) },
-                onSelectHome = { onStartSelectHomeOrWork(false) },
-                onSelectWork = { onStartSelectHomeOrWork(true) },
-                onEnableCrosshair = {
-                    onShowMenuSheet(false)
-                    onToggleCrosshairMode()
-                },
-                onToggleNightMode = onToggleNightMode,
-                onCenterGps = {
-                    onShowMenuSheet(false)
-                    onCenterMyLocation()
+                    showAppInfoDialog = true
                 },
                 onOpenReleaseNotes = onOpenReleaseNotes,
-                onExportBackupClick = {
-                    onShowMenuSheet(false)
-                    onExportBackupClick()
-                },
                 onImportBackupClick = {
                     onShowMenuSheet(false)
                     onImportBackupClick()
@@ -866,6 +915,13 @@ fun MapScreen(
             versionName = OfflineNavigationController.APP_RELEASE_VERSION,
             isNightMode = uiState.isNightMode,
             onDismiss = onDismissReleaseNotes
+        )
+    }
+
+    if (showAppInfoDialog) {
+        AppInfoDialog(
+            versionName = OfflineNavigationController.APP_RELEASE_VERSION,
+            onDismiss = { showAppInfoDialog = false }
         )
     }
 
@@ -1006,6 +1062,88 @@ fun MapScreen(
             onDeleteSearchedLocation = onDeleteSearchedLocation,
             onClearSearchedLocations = onClearSearchedLocations
         )
+    }
+}
+
+@Composable
+private fun AutomaticOsmAlertBanner(alert: ActiveRoadAlert) {
+    val containerColor: Color
+    val accentColor: Color
+    val icon: ImageVector
+    when (alert.type) {
+        OsmAlertType.SPEED_LIMIT -> {
+            containerColor = Color(0xFF991B1B)
+            accentColor = Color(0xFFFCA5A5)
+            icon = AppIcons.Warning
+        }
+        OsmAlertType.TRAFFIC_SIGNAL -> {
+            containerColor = Color(0xFF1E293B)
+            accentColor = Color(0xFFFACC15)
+            icon = AppIcons.Traffic
+        }
+        OsmAlertType.PEDESTRIAN_CROSSING -> {
+            containerColor = Color(0xFF0F3D5E)
+            accentColor = Color(0xFF38BDF8)
+            icon = AppIcons.DirectionsWalk
+        }
+        OsmAlertType.STOP_SIGN -> {
+            containerColor = Color(0xFF7C2D12)
+            accentColor = Color(0xFFFB923C)
+            icon = AppIcons.Warning
+        }
+        OsmAlertType.SPEED_BUMP -> {
+            containerColor = Color(0xFF713F12)
+            accentColor = Color(0xFFFDE047)
+            icon = AppIcons.Warning
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = containerColor.copy(alpha = 0.96f),
+        border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.85f)),
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .widthIn(max = 360.dp)
+            .testTag("automatic_osm_alert_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = alert.title,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column {
+                Text(
+                    text = alert.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = alert.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFE2E8F0),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -1779,22 +1917,9 @@ private fun WazeShortcutCard(
 @Composable
 private fun WazeVerticalMenuDrawer(
     visible: Boolean,
-    isNightMode: Boolean,
-    isAutoNightMode: Boolean,
-    savedCount: Int,
-    historyCount: Int,
-    hasHome: Boolean,
-    hasWork: Boolean,
     onDismiss: () -> Unit,
-    onOpenSaved: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onSelectHome: () -> Unit,
-    onSelectWork: () -> Unit,
-    onEnableCrosshair: () -> Unit,
-    onToggleNightMode: () -> Unit,
-    onCenterGps: () -> Unit,
+    onOpenAppInfo: () -> Unit,
     onOpenReleaseNotes: () -> Unit,
-    onExportBackupClick: () -> Unit,
     onImportBackupClick: () -> Unit,
     updateUiState: AppUpdateUiState,
     isCheckingUpdate: Boolean,
@@ -1838,8 +1963,8 @@ private fun WazeVerticalMenuDrawer(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
                 modifier = Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(0.84f)
-                    .widthIn(max = 330.dp)
+                    .fillMaxWidth(0.78f)
+                    .widthIn(max = 290.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -1906,62 +2031,23 @@ private fun WazeVerticalMenuDrawer(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         MenuActionRow(
-                            icon = Icons.Default.Home,
-                            title = if (hasHome) "Cambiar punto de Casa" else "Seleccionar Casa",
-                            subtitle = "Fija tu casa en el mapa o con tu GPS actual",
-                            onClick = onSelectHome
-                        )
-                        MenuActionRow(
-                            icon = AppIcons.Work,
-                            title = if (hasWork) "Cambiar punto de Trabajo" else "Seleccionar Trabajo",
-                            subtitle = "Fija tu trabajo en el mapa o con tu GPS actual",
-                            onClick = onSelectWork
-                        )
-                        MenuActionRow(
-                            icon = AppIcons.Bookmark,
-                            title = "Lugares guardados ($savedCount)",
-                            subtitle = "Casa, trabajo, fincas y destinos offline",
-                            onClick = onOpenSaved
-                        )
-                        MenuActionRow(
                             icon = AppIcons.History,
-                            title = "Historial de rutas ($historyCount)",
-                            subtitle = "Destinos anteriores y nombres guardados localmente",
-                            onClick = onOpenHistory
+                            title = "Cargar datos",
+                            subtitle = "Restaura tus lugares y rutas guardadas",
+                            onClick = onImportBackupClick
                         )
                         MenuActionRow(
-                            icon = AppIcons.AddLocationAlt,
-                            title = "Elegir punto en el mapa",
-                            subtitle = "Marca cualquier terreno o camino rural con la mira",
-                            onClick = onEnableCrosshair
-                        )
-                        MenuActionRow(
-                            icon = AppIcons.MyLocation,
-                            title = "Centrar en mi GPS",
-                            subtitle = "Seguir mi posición automáticamente en la ruta",
-                            onClick = onCenterGps
-                        )
-                        MenuActionRow(
-                            icon = if (isNightMode) AppIcons.LightMode else AppIcons.DarkMode,
-                            title = if (isNightMode) "Cambiar a mapa de día" else "Cambiar a mapa nocturno",
-                            subtitle = if (isAutoNightMode) {
-                                "Automático por horario (6:00 a. m. - 6:00 p. m.)"
-                            } else {
-                                "Modo manual hasta el próximo cambio de horario"
-                            },
-                            onClick = onToggleNightMode
+                            icon = Icons.Default.Info,
+                            title = "¿Qué hace la app?",
+                            subtitle = "Explicación de funciones y guía rápida",
+                            onClick = onOpenAppInfo,
+                            testTagName = "menu_app_info_button"
                         )
                         MenuActionRow(
                             icon = AppIcons.OfflinePin,
                             title = "Novedades (Versión ${OfflineNavigationController.APP_RELEASE_VERSION})",
                             subtitle = "Ver el resumen de lo que se cambió hoy",
                             onClick = onOpenReleaseNotes
-                        )
-                        MenuActionRow(
-                            icon = AppIcons.History,
-                            title = "Cargar datos",
-                            subtitle = "Restaura tus lugares y rutas guardadas",
-                            onClick = onImportBackupClick
                         )
 
                         Surface(
@@ -2268,11 +2354,13 @@ private fun MenuActionRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    testTagName: String? = null,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (testTagName != null) Modifier.testTag(testTagName) else Modifier)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()

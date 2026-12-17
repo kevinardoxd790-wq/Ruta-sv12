@@ -26,6 +26,8 @@ import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineInitState
 import com.example.map.OfflineMapDataManager
 import com.example.map.OfflineRouteResult
+import com.example.map.OsmHazardPoint
+import com.example.map.OsmRoadAlerts
 import com.example.map.RouteProfile
 import com.example.ui.ArrivalSharePrompt
 import com.example.ui.CrosshairTarget
@@ -116,12 +118,27 @@ class OfflineNavigationController private constructor(context: Context) {
     private var lastReliableHeadingDeg: Float? = null
     private var lastReliableHeadingElapsedMs: Long = 0L
     private var allowEmptyBackupOverwrite: Boolean = false
+    @Volatile
+    private var trafficSignalsLat: DoubleArray = DoubleArray(0)
+    @Volatile
+    private var trafficSignalsLon: DoubleArray = DoubleArray(0)
+    @Volatile
+    private var latestTileHazards: List<OsmHazardPoint> = emptyList()
 
     init {
         startBackupSync()
         startAutoThemeScheduleObserver()
+        preloadTrafficSignals()
         refreshLocationPermission()
         initializeOfflineData()
+    }
+
+    private fun preloadTrafficSignals() {
+        scope.launch {
+            val (lats, lons) = OsmRoadAlerts.loadOfflineTrafficSignals(appContext)
+            trafficSignalsLat = lats
+            trafficSignalsLon = lons
+        }
     }
 
     fun refreshLocationPermission(): Boolean {
@@ -321,7 +338,26 @@ class OfflineNavigationController private constructor(context: Context) {
                         arrivalDestLabel = arrivalDest.label
                     }
 
-                    updatedNav
+                    val speedKmh = kotlin.math.round(pos.speedMps * 3.6f).toInt().coerceAtLeast(0)
+                    val computedAlert = if (updatedNav.isNavigating && updatedNav.destination != null) {
+                        OsmRoadAlerts.evaluateAutomaticRoadAlert(
+                            currentLat = cursor.latitude,
+                            currentLon = cursor.longitude,
+                            headingDeg = cursor.bearingDegrees,
+                            speedKmh = speedKmh,
+                            speedLimitKmh = updatedNav.currentSpeedLimitKmh,
+                            routePoints = route?.routePoints,
+                            nearestRouteSegmentIndex = cursor.nearestSegmentIndex,
+                            trafficSignalsLat = trafficSignalsLat,
+                            trafficSignalsLon = trafficSignalsLon,
+                            tileHazards = latestTileHazards,
+                            isCarProfile = updatedNav.selectedProfile == RouteProfile.CAR
+                        )
+                    } else {
+                        null
+                    }
+
+                    updatedNav.copy(activeRoadAlert = computedAlert)
                 }
 
                 voiceNavigator.onNavigationProgress(
@@ -331,6 +367,15 @@ class OfflineNavigationController private constructor(context: Context) {
                     isNavigating = updatedState.isNavigating,
                     isVoiceEnabled = updatedState.isVoiceEnabled
                 )
+
+                val activeAlert = updatedState.activeRoadAlert
+                if (activeAlert != null && updatedState.isNavigating) {
+                    voiceNavigator.speakAutomaticAlert(
+                        alertKey = activeAlert.alertKey,
+                        phrase = activeAlert.voiceText,
+                        isVoiceEnabled = updatedState.isVoiceEnabled
+                    )
+                }
 
                 if (shouldTriggerArrivalPrompt) {
                     triggerArrivalSharePrompt(
@@ -345,12 +390,35 @@ class OfflineNavigationController private constructor(context: Context) {
                 }
 
                 val nowRoad = SystemClock.elapsedRealtime()
-                if (nowRoad - lastRoadLookupElapsedMs > 7000L) {
+                if (nowRoad - lastRoadLookupElapsedMs > ROAD_INFO_REFRESH_INTERVAL_MS) {
                     lastRoadLookupElapsedMs = nowRoad
+                    val isCar = updatedState.selectedProfile == RouteProfile.CAR
+                    val isNav = updatedState.isNavigating
                     scope.launch {
-                        val name = mapDataManager.findNearestRoadName(pos.latitude, pos.longitude)
-                        if (!name.isNullOrBlank()) {
-                            _uiState.update { it.copy(currentRoadName = name) }
+                        val info = mapDataManager.findNearestRoadInfo(
+                            lat = pos.latitude,
+                            lon = pos.longitude,
+                            isCarProfile = isCar
+                        )
+                        val hazards = if (isNav && isCar) {
+                            mapDataManager.findOsmTileHazards(pos.latitude, pos.longitude)
+                        } else {
+                            emptyList()
+                        }
+                        if (isNav && isCar) {
+                            latestTileHazards = hazards
+                        }
+                        if (info != null) {
+                            _uiState.update { state ->
+                                state.copy(
+                                    currentRoadName = info.name ?: state.currentRoadName,
+                                    currentSpeedLimitKmh = if (state.selectedProfile == RouteProfile.CAR) {
+                                        info.speedLimitKmh
+                                    } else {
+                                        null
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -747,7 +815,14 @@ class OfflineNavigationController private constructor(context: Context) {
     }
 
     fun selectProfile(profile: RouteProfile) {
-        _uiState.update { it.copy(selectedProfile = profile, isNavigating = false) }
+        _uiState.update {
+            it.copy(
+                selectedProfile = profile,
+                isNavigating = false,
+                activeRoadAlert = null,
+                currentSpeedLimitKmh = if (profile == RouteProfile.CAR) it.currentSpeedLimitKmh else null
+            )
+        }
         if (_uiState.value.destination != null) {
             calculateCurrentRoute()
         }
@@ -919,11 +994,29 @@ class OfflineNavigationController private constructor(context: Context) {
             isNavigating = latest.isNavigating,
             isVoiceEnabled = latest.isVoiceEnabled
         )
+        if (latest.selectedProfile == RouteProfile.CAR) {
+            scope.launch {
+                val info = mapDataManager.findNearestRoadInfo(focusLat, focusLon, isCarProfile = true)
+                val hazards = mapDataManager.findOsmTileHazards(focusLat, focusLon)
+                latestTileHazards = hazards
+                if (info != null) {
+                    _uiState.update { state ->
+                        if (state.isNavigating && state.selectedProfile == RouteProfile.CAR) {
+                            state.copy(
+                                currentRoadName = info.name ?: state.currentRoadName,
+                                currentSpeedLimitKmh = info.speedLimitKmh
+                            )
+                        } else state
+                    }
+                }
+            }
+        }
     }
 
     fun stopNavigation() {
         voiceNavigator.resetRouteState()
-        _uiState.update { it.copy(isNavigating = false) }
+        latestTileHazards = emptyList()
+        _uiState.update { it.copy(isNavigating = false, activeRoadAlert = null) }
     }
 
     fun clearRoute() {
@@ -932,6 +1025,7 @@ class OfflineNavigationController private constructor(context: Context) {
         arrivalPromptTimerJob = null
         hasShownArrivalShareForCurrentTrip = false
         isAutoRerouting = false
+        latestTileHazards = emptyList()
         voiceNavigator.resetRouteState()
         _uiState.update {
             it.copy(
@@ -942,6 +1036,7 @@ class OfflineNavigationController private constructor(context: Context) {
                 showStepsSheet = false,
                 showRouteOptionsSheet = false,
                 arrivalSharePrompt = null,
+                activeRoadAlert = null,
                 remainingDistanceMeters = 0.0,
                 remainingTimeMillis = 0L
             )
@@ -1466,7 +1561,7 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val KEY_POI_INDEX_VERSION = "offline_poi_index_version"
         private const val CURRENT_POI_INDEX_VERSION = 3
         private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version"
-        const val APP_RELEASE_VERSION = "1.0.8"
+        const val APP_RELEASE_VERSION = "1.0.9"
 
         internal fun shouldShowReleaseNotesOnLaunch(
             context: Context,
@@ -1493,6 +1588,7 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val RECENT_HEADING_MEMORY_MS = 180_000L
         private const val ARRIVAL_SHARE_TRIGGER_METERS = 40.0
         private const val MAX_ACCURACY_FOR_ARRIVAL_METERS = 65f
+        private const val ROAD_INFO_REFRESH_INTERVAL_MS = 2_500L
         private const val DAY_START_HOUR = 6
         private const val NIGHT_START_HOUR = 18
 

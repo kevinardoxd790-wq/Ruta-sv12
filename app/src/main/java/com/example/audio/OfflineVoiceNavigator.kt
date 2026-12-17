@@ -238,6 +238,8 @@ class OfflineVoiceNavigator internal constructor(
     private val lock = Any()
     private var lastRouteRef: OfflineRouteResult? = null
     private val announcedByTargetStep = HashMap<Int, MutableSet<VoiceThreshold>>()
+    private val lastAlertSpokenAtMs = HashMap<String, Long>()
+    private var lastAnyAlertSpokenAtMs: Long = 0L
     private var pendingNewRouteAnnouncement: Boolean = false
     private var latestSnapshot: NavProgressSnapshot? = null
 
@@ -291,10 +293,39 @@ class OfflineVoiceNavigator internal constructor(
         }
     }
 
+    fun speakAutomaticAlert(
+        alertKey: String,
+        phrase: String,
+        isVoiceEnabled: Boolean
+    ) {
+        if (!isVoiceEnabled || phrase.isBlank()) return
+        val dispatch: PendingSpeechDispatch? = synchronized(lock) {
+            if (isSpeechActiveLocked()) {
+                return@synchronized null
+            }
+            val now = elapsedMsProvider()
+            val prevForKey = lastAlertSpokenAtMs[alertKey]
+            if (prevForKey != null && (now - prevForKey) < AUTOMATIC_ALERT_COOLDOWN_MS) {
+                return@synchronized null
+            }
+            if (lastAnyAlertSpokenAtMs > 0L && (now - lastAnyAlertSpokenAtMs) < GLOBAL_ALERT_GAP_MS) {
+                return@synchronized null
+            }
+            lastAlertSpokenAtMs[alertKey] = now
+            lastAnyAlertSpokenAtMs = now
+            reserveUtteranceLocked(phrase)
+        }
+        if (dispatch != null) {
+            dispatchSpeech(dispatch)
+        }
+    }
+
     fun resetRouteState() {
         synchronized(lock) {
             lastRouteRef = null
             announcedByTargetStep.clear()
+            lastAlertSpokenAtMs.clear()
+            lastAnyAlertSpokenAtMs = 0L
             pendingNewRouteAnnouncement = false
             latestSnapshot = null
             activeUtteranceId = null
@@ -318,6 +349,8 @@ class OfflineVoiceNavigator internal constructor(
         synchronized(lock) {
             lastRouteRef = null
             announcedByTargetStep.clear()
+            lastAlertSpokenAtMs.clear()
+            lastAnyAlertSpokenAtMs = 0L
             pendingNewRouteAnnouncement = false
             latestSnapshot = null
             activeUtteranceId = null
@@ -504,6 +537,8 @@ class OfflineVoiceNavigator internal constructor(
 
     companion object {
         private const val STALE_SPEECH_GRACE_MS = 2_000L
+        private const val AUTOMATIC_ALERT_COOLDOWN_MS = 18_000L
+        private const val GLOBAL_ALERT_GAP_MS = 6_000L
         private const val IMMEDIATE_CUE_MAX_METERS = 45.0
         private const val NEAR_CUE_MIN_METERS = 75.0
         private const val NEAR_CUE_MAX_METERS = 160.0

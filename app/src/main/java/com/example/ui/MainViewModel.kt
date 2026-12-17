@@ -8,6 +8,7 @@ import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SearchedLocationEntity
 import com.example.location.GpsPosition
+import com.example.map.ActiveRoadAlert
 import com.example.map.OfflineInitState
 import com.example.map.OfflineRouteResult
 import com.example.map.RouteProfile
@@ -70,6 +71,8 @@ data class MainUiState(
     val remainingDistanceMeters: Double = 0.0,
     val remainingTimeMillis: Long = 0L,
     val currentRoadName: String? = null,
+    val currentSpeedLimitKmh: Int? = null,
+    val activeRoadAlert: ActiveRoadAlert? = null,
     val isNightMode: Boolean = false,
     val isAutoNightMode: Boolean = true,
     val isVoiceEnabled: Boolean = true,

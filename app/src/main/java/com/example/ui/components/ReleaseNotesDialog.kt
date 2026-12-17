@@ -78,22 +78,22 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
+            icon = AppIcons.Traffic,
+            circleColor = Color(0xFFF59E0B),
+            title = "Alertas automáticas en ruta",
+            description = "Límite de velocidad en vivo junto al velocímetro y avisos por voz y pantalla de semáforos, cruces peatonales, altos y reductores."
+        ),
+        ReleaseFeatureItem(
             icon = AppIcons.AltRoute,
             circleColor = Color(0xFF10B981),
-            title = "Mapa y menú más limpios",
-            description = "Se quitaron los reportes de túmulos y sentido contrario para mantener una navegación rápida y sin distracciones."
+            title = "Ruta más rápida y legal",
+            description = "Calcula siempre el recorrido más rápido disponible respetando sentidos viales, restricciones de giro y calles prohibidas."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.Explore,
             circleColor = Color(0xFF6366F1),
             title = "Giro manual con dos dedos",
             description = "Se invirtió el giro manual del mapa con los dedos manteniendo intactos los giros automáticos siguiendo la flecha."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.OfflinePin,
-            circleColor = Color(0xFF0EA5E9),
-            title = "Respaldo automático de datos",
-            description = "Tus rutas, lugares guardados y búsquedas siguen respaldándose automáticamente y puedes restaurarlos desde Cargar datos."
         )
     )
 

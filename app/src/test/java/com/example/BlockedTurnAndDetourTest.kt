@@ -14,9 +14,16 @@ import com.example.data.local.SearchedLocationEntity
 import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineMapDataManager
 import com.example.map.OfflineRouteResult
+import com.example.map.OsmAlertType
+import com.example.map.OsmHazardPoint
+import com.example.map.OsmRoadAlerts
 import com.example.map.RouteBlockZone
 import com.example.map.RouteProfile
 import com.example.map.RouteStep
+import com.graphhopper.GHRequest
+import com.graphhopper.routing.ev.RoadClass
+import com.graphhopper.routing.util.EncodingManager
+import com.graphhopper.util.Parameters
 import com.example.navigation.OfflineNavigationController
 import com.example.ui.ArrivalSharePrompt
 import com.example.ui.components.TwoFingerGestureMode
@@ -176,7 +183,145 @@ class BlockedTurnAndDetourTest {
         val route = routeRes.getOrThrow()
         assertTrue(route.totalDistanceMeters > 500.0)
         assertTrue(route.steps.isNotEmpty())
+
+        // Verify live speed limit lookup on Salvador del Mundo
+        val roadInfo = manager.findNearestRoadInfo(13.7015, -89.2245, isCarProfile = true)
+        assertNotNull(roadInfo)
+        assertNotNull(roadInfo!!.speedLimitKmh)
+        assertTrue(roadInfo.speedLimitKmh!! in 20..100)
+
+        // Verify GraphHopper car weighting strictly forbids wrong-way and prohibited edges (returns Infinity)
+        val gh = manager.getHopperForTesting()!!
+        val carAccessEnc = gh.encodingManager.getBooleanEncodedValue(EncodingManager.getKey("car", "access"))
+        val carProfile = gh.profiles.first { it.name == "car" }
+        val carWeighting = gh.createWeighting(carProfile, com.graphhopper.util.PMap())
+        val baseGraph = gh.graphHopperStorage.baseGraph
+        val edgeIter = baseGraph.allEdges
+        var checkedOneWay = false
+        var checkedProhibited = false
+        while (edgeIter.next() && (!checkedOneWay || !checkedProhibited)) {
+            val fwd = edgeIter.get(carAccessEnc)
+            val bwd = edgeIter.getReverse(carAccessEnc)
+            if (fwd && !bwd && !checkedOneWay) {
+                assertTrue(carWeighting.calcEdgeWeight(edgeIter, false).isFinite())
+                assertTrue(carWeighting.calcEdgeWeight(edgeIter, true).isInfinite())
+                checkedOneWay = true
+            } else if (!fwd && !bwd && !checkedProhibited) {
+                assertTrue(carWeighting.calcEdgeWeight(edgeIter, false).isInfinite())
+                assertTrue(carWeighting.calcEdgeWeight(edgeIter, true).isInfinite())
+                checkedProhibited = true
+            }
+        }
+        assertTrue("Expected at least one one-way edge in El Salvador graph", checkedOneWay)
+        assertTrue("Expected at least one car-prohibited edge in El Salvador graph", checkedProhibited)
+
         manager.close()
+    }
+
+    @Test
+    fun speedLimitNormalizationAndAutomaticOsmAlertsWorkAccurately() {
+        // CarFlagEncoder stores 0.9 * maxspeed
+        assertEquals(60, OsmRoadAlerts.normalizeOsmSpeedLimitKmh(54.0, RoadClass.PRIMARY))
+        assertEquals(80, OsmRoadAlerts.normalizeOsmSpeedLimitKmh(72.0, RoadClass.TRUNK))
+        assertEquals(40, OsmRoadAlerts.normalizeOsmSpeedLimitKmh(36.0, RoadClass.RESIDENTIAL))
+        assertEquals(30, OsmRoadAlerts.normalizeOsmSpeedLimitKmh(0.0, RoadClass.LIVING_STREET))
+
+        val curLat = 13.70000
+        val curLon = -89.22000
+        // ~75m North of driver (heading 0 deg North)
+        val aheadLat = 13.70067
+        val aheadLon = -89.22000
+        // ~75m South of driver (behind)
+        val behindLat = 13.69933
+        val behindLon = -89.22000
+
+        // 1. Overspeeding (> limit + 5) triggers SPEED_LIMIT
+        val overspeedAlert = OsmRoadAlerts.evaluateAutomaticRoadAlert(
+            currentLat = curLat,
+            currentLon = curLon,
+            headingDeg = 0f,
+            speedKmh = 68,
+            speedLimitKmh = 60,
+            routePoints = null,
+            nearestRouteSegmentIndex = 0,
+            trafficSignalsLat = doubleArrayOf(aheadLat),
+            trafficSignalsLon = doubleArrayOf(aheadLon),
+            tileHazards = emptyList(),
+            isCarProfile = true
+        )
+        assertNotNull(overspeedAlert)
+        assertEquals(OsmAlertType.SPEED_LIMIT, overspeedAlert!!.type)
+        assertEquals(60, overspeedAlert.speedLimitKmh)
+
+        // 2. Legal speed ignores signal behind, alerts for signal ahead
+        val signalAlert = OsmRoadAlerts.evaluateAutomaticRoadAlert(
+            currentLat = curLat,
+            currentLon = curLon,
+            headingDeg = 0f,
+            speedKmh = 45,
+            speedLimitKmh = 60,
+            routePoints = null,
+            nearestRouteSegmentIndex = 0,
+            trafficSignalsLat = doubleArrayOf(behindLat, aheadLat),
+            trafficSignalsLon = doubleArrayOf(behindLon, aheadLon),
+            tileHazards = emptyList(),
+            isCarProfile = true
+        )
+        assertNotNull(signalAlert)
+        assertEquals(OsmAlertType.TRAFFIC_SIGNAL, signalAlert!!.type)
+        assertTrue(signalAlert.distanceMeters!! in 60..90)
+
+        // 3. Signal behind only -> no alert
+        val behindOnly = OsmRoadAlerts.evaluateAutomaticRoadAlert(
+            currentLat = curLat,
+            currentLon = curLon,
+            headingDeg = 0f,
+            speedKmh = 45,
+            speedLimitKmh = 60,
+            routePoints = null,
+            nearestRouteSegmentIndex = 0,
+            trafficSignalsLat = doubleArrayOf(behindLat),
+            trafficSignalsLon = doubleArrayOf(behindLon),
+            tileHazards = emptyList(),
+            isCarProfile = true
+        )
+        assertNull(behindOnly)
+
+        // 4. Crossing / stop / speed bump hazards trigger when ahead on route corridor
+        val route = listOf(LatLong(curLat, curLon), LatLong(13.70200, curLon))
+        val crossingAlert = OsmRoadAlerts.evaluateAutomaticRoadAlert(
+            currentLat = curLat,
+            currentLon = curLon,
+            headingDeg = 0f,
+            speedKmh = 40,
+            speedLimitKmh = 50,
+            routePoints = route,
+            nearestRouteSegmentIndex = 0,
+            trafficSignalsLat = DoubleArray(0),
+            trafficSignalsLon = DoubleArray(0),
+            tileHazards = listOf(
+                OsmHazardPoint(OsmAlertType.PEDESTRIAN_CROSSING, aheadLat, aheadLon)
+            ),
+            isCarProfile = true
+        )
+        assertNotNull(crossingAlert)
+        assertEquals(OsmAlertType.PEDESTRIAN_CROSSING, crossingAlert!!.type)
+
+        // 5. Foot profile suppresses driving alerts
+        val footAlert = OsmRoadAlerts.evaluateAutomaticRoadAlert(
+            currentLat = curLat,
+            currentLon = curLon,
+            headingDeg = 0f,
+            speedKmh = 10,
+            speedLimitKmh = 40,
+            routePoints = route,
+            nearestRouteSegmentIndex = 0,
+            trafficSignalsLat = doubleArrayOf(aheadLat),
+            trafficSignalsLon = doubleArrayOf(aheadLon),
+            tileHazards = emptyList(),
+            isCarProfile = false
+        )
+        assertNull(footAlert)
     }
 
     @Test
@@ -288,14 +433,14 @@ class BlockedTurnAndDetourTest {
     }
 
     @Test
-    fun releaseNotesVersionIs108AndPersistsDismissal() {
+    fun releaseNotesVersionIs109AndPersistsDismissal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.0.8", OfflineNavigationController.APP_RELEASE_VERSION)
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.8"))
-
-        OfflineNavigationController.markReleaseNotesSeen(app, "1.0.8")
-        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.8"))
+        assertEquals("1.0.9", OfflineNavigationController.APP_RELEASE_VERSION)
         assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.9"))
+
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.0.9")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.9"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.10"))
     }
 
     @Test
@@ -373,41 +518,41 @@ class BlockedTurnAndDetourTest {
     @Test
     fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.0.8", GitHubAppUpdater.getInstalledVersionName(app))
+        assertEquals("1.0.9", GitHubAppUpdater.getInstalledVersionName(app))
 
-        assertEquals("1.0.9", GitHubAppUpdater.normalizeVersionTag("v1.0.9"))
+        assertEquals("1.0.10", GitHubAppUpdater.normalizeVersionTag("v1.0.10"))
         assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
 
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.0.9", "1.0.8"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.0.10", "1.0.9"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.1.0", "1.0.9"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.9.9"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.8", "1.0.8"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.7", "1.0.8"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.9", "1.0.9"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.8", "1.0.9"))
 
         val validJson = """
             {
-              "tag_name": "v1.0.9",
+              "tag_name": "v1.0.10",
               "draft": false,
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.9/checksums.txt"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.10/checksums.txt"
                 },
                 {
                   "name": "RutaSV-Offline-release.apk",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.9/RutaSV-Offline-release.apk"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.10/RutaSV-Offline-release.apk"
                 }
               ]
             }
         """.trimIndent()
         val parsed = GitHubAppUpdater.parseLatestReleaseJson(validJson)
         assertNotNull(parsed)
-        assertEquals("1.0.9", parsed!!.remoteVersion)
+        assertEquals("1.0.10", parsed!!.remoteVersion)
         assertEquals(
-            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.9/RutaSV-Offline-release.apk",
+            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.10/RutaSV-Offline-release.apk",
             parsed.apkDownloadUrl
         )
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.0.8"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.0.9"))
 
         // Untrusted non-GitHub or HTTP URL must be rejected
         val untrustedJson = """

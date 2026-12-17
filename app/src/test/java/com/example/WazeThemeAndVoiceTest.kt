@@ -211,4 +211,32 @@ class WazeThemeAndVoiceTest {
         assertFalse(leftLanes[1].isActive)
         assertFalse(leftLanes[2].isActive)
     }
+
+    @Test
+    fun voiceNavigatorSpeaksAutomaticAlertWithCooldownAndDoesNotInterruptTurn() {
+        val backend = FakeSpeechBackend()
+        var nowMs = 1_000L
+        val navigator = OfflineVoiceNavigator(backend) { nowMs }
+
+        // Idle -> speaks automatic alert immediately
+        navigator.speakAutomaticAlert("signal_1", "Semáforo adelante en 70 metros.", isVoiceEnabled = true)
+        assertEquals(1, backend.spokenTexts.size)
+        assertEquals("Semáforo adelante en 70 metros.", backend.spokenTexts[0])
+
+        // While still speaking -> does not interrupt
+        nowMs += 500L
+        navigator.speakAutomaticAlert("speed_60", "Límite 60.", isVoiceEnabled = true)
+        assertEquals(1, backend.spokenTexts.size)
+
+        // Finish first alert; same key within 18s cooldown stays silent
+        backend.finishCurrentUtterance()
+        nowMs += 7_000L
+        navigator.speakAutomaticAlert("signal_1", "Semáforo adelante en 40 metros.", isVoiceEnabled = true)
+        assertEquals(1, backend.spokenTexts.size)
+
+        // Different key after global 6s gap speaks cleanly
+        navigator.speakAutomaticAlert("crossing_2", "Cruce peatonal adelante.", isVoiceEnabled = true)
+        assertEquals(2, backend.spokenTexts.size)
+        assertEquals("Cruce peatonal adelante.", backend.spokenTexts[1])
+    }
 }

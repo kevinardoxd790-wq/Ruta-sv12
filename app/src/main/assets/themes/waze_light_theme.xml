@@ -25,6 +25,14 @@
         <area fill="#FFFFFF" stroke="#E8EDF3" stroke-width="0.45" />
     </rule>
 
+    <!-- Subtle bridge & tunnel casings from OSM -->
+    <rule e="way" k="bridge" v="yes|viaduct" zoom-min="14">
+        <line stroke="#475569" stroke-width="4.8" stroke-linecap="butt" />
+    </rule>
+    <rule e="way" k="tunnel" v="yes|building_passage" zoom-min="13">
+        <line stroke="#64748B" stroke-width="3.6" stroke-dasharray="6,4" stroke-linecap="butt" />
+    </rule>
+
     <!-- Roundabouts & road casings (subtle slate borders on pure white canvas) -->
     <rule e="way" k="highway" v="service|track|pedestrian|footway|path" zoom-min="15">
         <line stroke="#DCE3EC" stroke-width="1.2" stroke-linecap="round" />

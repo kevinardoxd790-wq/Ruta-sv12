@@ -21,6 +21,14 @@
         <area fill="#0F172A" stroke="#1E293B" stroke-width="0.45" />
     </rule>
 
+    <!-- Subtle bridge & tunnel casings from OSM -->
+    <rule e="way" k="bridge" v="yes|viaduct" zoom-min="14">
+        <line stroke="#94A3B8" stroke-width="4.8" stroke-linecap="butt" />
+    </rule>
+    <rule e="way" k="tunnel" v="yes|building_passage" zoom-min="13">
+        <line stroke="#64748B" stroke-width="3.6" stroke-dasharray="6,4" stroke-linecap="butt" />
+    </rule>
+
     <rule e="way" k="highway" v="service|track|pedestrian|footway|path" zoom-min="15">
         <line stroke="#263449" stroke-width="1.2" stroke-linecap="round" />
         <line stroke="#162033" stroke-width="0.8" stroke-linecap="round" />
