@@ -193,13 +193,18 @@ class BlockedTurnAndDetourTest {
         // Verify GraphHopper car weighting strictly forbids wrong-way and prohibited edges (returns Infinity)
         val gh = manager.getHopperForTesting()!!
         val carAccessEnc = gh.encodingManager.getBooleanEncodedValue(EncodingManager.getKey("car", "access"))
+        val roadClassEnc = gh.encodingManager.getEnumEncodedValue(
+            com.graphhopper.routing.ev.RoadClass.KEY,
+            com.graphhopper.routing.ev.RoadClass::class.java
+        )
         val carProfile = gh.profiles.first { it.name == "car" }
         val carWeighting = gh.createWeighting(carProfile, com.graphhopper.util.PMap())
         val baseGraph = gh.graphHopperStorage.baseGraph
         val edgeIter = baseGraph.allEdges
         var checkedOneWay = false
         var checkedProhibited = false
-        while (edgeIter.next() && (!checkedOneWay || !checkedProhibited)) {
+        var checkedAdmissibilityAndHierarchy = 0
+        while (edgeIter.next() && (!checkedOneWay || !checkedProhibited || checkedAdmissibilityAndHierarchy < 50)) {
             val fwd = edgeIter.get(carAccessEnc)
             val bwd = edgeIter.getReverse(carAccessEnc)
             if (fwd && !bwd && !checkedOneWay) {
@@ -211,11 +216,110 @@ class BlockedTurnAndDetourTest {
                 assertTrue(carWeighting.calcEdgeWeight(edgeIter, true).isInfinite())
                 checkedProhibited = true
             }
+            if (fwd && checkedAdmissibilityAndHierarchy < 50) {
+                val w = carWeighting.calcEdgeWeight(edgeIter, false)
+                val minW = carWeighting.getMinWeight(edgeIter.distance)
+                assertTrue("A* admissibility violated on edge ${edgeIter.edge}: w=$w < minW=$minW", w + 1e-9 >= minW)
+                val rc = edgeIter.get(roadClassEnc)
+                if (rc == RoadClass.UNCLASSIFIED || rc == RoadClass.RESIDENTIAL) {
+                    val millisSec = carWeighting.calcEdgeMillis(edgeIter, false) / 1000.0
+                    assertTrue("Expected lonely/residential edge penalty >= 1.65x time, got w=$w millisSec=$millisSec", w >= millisSec * 1.65)
+                }
+                checkedAdmissibilityAndHierarchy++
+            }
         }
         assertTrue("Expected at least one one-way edge in El Salvador graph", checkedOneWay)
         assertTrue("Expected at least one car-prohibited edge in El Salvador graph", checkedProhibited)
 
+        // Verify snapping onto trunk highway (Bulevar Monseñor Romero -> Santa Tecla) succeeds without snap prevention failure
+        val trunkRouteRes = manager.calculateRoute(
+            startLat = 13.6860,
+            startLon = -89.2615,
+            endLat = 13.6768,
+            endLon = -89.2797,
+            profile = RouteProfile.CAR,
+            originBearingDegrees = null
+        )
+        assertTrue("Trunk highway route failed: ${trunkRouteRes.exceptionOrNull()}", trunkRouteRes.isSuccess)
+        assertTrue(trunkRouteRes.getOrThrow().steps.isNotEmpty())
+
         manager.close()
+    }
+
+    @Test
+    fun departureHeadingSuppressesStaleMemoryOnInitialRouteAndUsesLiveSpeedBearing() {
+        val parkedGps = com.example.location.GpsPosition(
+            latitude = 13.6985,
+            longitude = -89.1914,
+            accuracyMeters = 6f,
+            bearing = 180f,
+            speedMps = 0.8f,
+            provider = LocationManager.GPS_PROVIDER,
+            timestamp = 1_000L
+        )
+        val movingGps = parkedGps.copy(speedMps = 10.0f, bearing = 270f)
+
+        // Initial route preview while parked must NOT use stale 2-minute-old heading
+        assertNull(
+            OfflineNavigationController.resolveEffectiveDepartureBearing(
+                gps = parkedGps,
+                lastReliableHeadingDeg = 90f,
+                lastReliableHeadingElapsedMs = 10_000L,
+                nowElapsedMs = 40_000L,
+                profile = RouteProfile.CAR,
+                isReroute = false
+            )
+        )
+
+        // Moving car uses live GPS bearing
+        assertEquals(
+            270f,
+            OfflineNavigationController.resolveEffectiveDepartureBearing(
+                gps = movingGps,
+                lastReliableHeadingDeg = 90f,
+                lastReliableHeadingElapsedMs = 10_000L,
+                nowElapsedMs = 40_000L,
+                profile = RouteProfile.CAR,
+                isReroute = false
+            )!!,
+            1e-3f
+        )
+
+        // Reroute uses short 8s momentum fallback when paused at an intersection, but discards >12s old memory
+        assertEquals(
+            90f,
+            OfflineNavigationController.resolveEffectiveDepartureBearing(
+                gps = parkedGps,
+                lastReliableHeadingDeg = 90f,
+                lastReliableHeadingElapsedMs = 32_000L,
+                nowElapsedMs = 40_000L,
+                profile = RouteProfile.CAR,
+                isReroute = true
+            )!!,
+            1e-3f
+        )
+        assertNull(
+            OfflineNavigationController.resolveEffectiveDepartureBearing(
+                gps = parkedGps,
+                lastReliableHeadingDeg = 90f,
+                lastReliableHeadingElapsedMs = 10_000L,
+                nowElapsedMs = 40_000L,
+                profile = RouteProfile.CAR,
+                isReroute = true
+            )
+        )
+
+        // Foot profile never locks car heading
+        assertNull(
+            OfflineNavigationController.resolveEffectiveDepartureBearing(
+                gps = movingGps,
+                lastReliableHeadingDeg = 90f,
+                lastReliableHeadingElapsedMs = 38_000L,
+                nowElapsedMs = 40_000L,
+                profile = RouteProfile.FOOT,
+                isReroute = true
+            )
+        )
     }
 
     @Test
@@ -433,14 +537,14 @@ class BlockedTurnAndDetourTest {
     }
 
     @Test
-    fun releaseNotesVersionIs109AndPersistsDismissal() {
+    fun releaseNotesVersionIs110AndPersistsDismissal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.0.9", OfflineNavigationController.APP_RELEASE_VERSION)
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.9"))
+        assertEquals("1.10", OfflineNavigationController.APP_RELEASE_VERSION)
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.10"))
 
-        OfflineNavigationController.markReleaseNotesSeen(app, "1.0.9")
-        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.9"))
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.0.10"))
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.10")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.10"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.11"))
     }
 
     @Test
@@ -518,41 +622,43 @@ class BlockedTurnAndDetourTest {
     @Test
     fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.0.9", GitHubAppUpdater.getInstalledVersionName(app))
+        assertEquals("1.10", GitHubAppUpdater.getInstalledVersionName(app))
 
-        assertEquals("1.0.10", GitHubAppUpdater.normalizeVersionTag("v1.0.10"))
+        assertEquals("1.10", GitHubAppUpdater.normalizeVersionTag("v1.10"))
         assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
 
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.0.10", "1.0.9"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.1.0", "1.0.9"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.9.9"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.9", "1.0.9"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.8", "1.0.9"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.10", "1.0.8"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.10", "1.0.9"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.11", "1.10"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.10.1", "1.10"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.10"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.10", "1.10"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.9", "1.10"))
 
         val validJson = """
             {
-              "tag_name": "v1.0.10",
+              "tag_name": "v1.11",
               "draft": false,
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.10/checksums.txt"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.11/checksums.txt"
                 },
                 {
                   "name": "RutaSV-Offline-release.apk",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.10/RutaSV-Offline-release.apk"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.11/RutaSV-Offline-release.apk"
                 }
               ]
             }
         """.trimIndent()
         val parsed = GitHubAppUpdater.parseLatestReleaseJson(validJson)
         assertNotNull(parsed)
-        assertEquals("1.0.10", parsed!!.remoteVersion)
+        assertEquals("1.11", parsed!!.remoteVersion)
         assertEquals(
-            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.0.10/RutaSV-Offline-release.apk",
+            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.11/RutaSV-Offline-release.apk",
             parsed.apkDownloadUrl
         )
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.0.9"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.10"))
 
         // Untrusted non-GitHub or HTTP URL must be rejected
         val untrustedJson = """

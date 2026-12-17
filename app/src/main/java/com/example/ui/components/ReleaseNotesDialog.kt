@@ -86,8 +86,8 @@ fun ReleaseNotesDialog(
         ReleaseFeatureItem(
             icon = AppIcons.AltRoute,
             circleColor = Color(0xFF10B981),
-            title = "Ruta más rápida y legal",
-            description = "Calcula siempre el recorrido más rápido disponible respetando sentidos viales, restricciones de giro y calles prohibidas."
+            title = "Ruta más rápida y común",
+            description = "Prioriza bulevares y vías principales rápidas evitando calles desoladas, sentidos contrarios y giros prohibidos."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.Explore,

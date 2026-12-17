@@ -594,7 +594,7 @@ class OfflineMapDataManager(private val context: Context) {
         val req = GHRequest(startLat, startLon, endLat, endLon)
             .setProfile(profile.ghName)
             .setLocale(Locale.forLanguageTag("es"))
-            .setSnapPreventions(listOf("motorway", "trunk", "tunnel", "bridge", "ferry", "ford"))
+            .setSnapPreventions(listOf("ferry", "ford"))
 
         // Always use flexible ASTAR_BI for CAR so runtime fastest weighting + turn restrictions +
         // strict one-way/access rules are always applied (avoiding stale CH shortcuts).
@@ -603,7 +603,7 @@ class OfflineMapDataManager(private val context: Context) {
             req.algorithm = Parameters.Algorithms.ASTAR_BI
             if (bearingDeg != null) {
                 req.setHeadings(listOf(bearingDeg.toDouble(), Double.NaN))
-                req.putHint(Parameters.Routing.HEADING_PENALTY, 700.0)
+                req.putHint(Parameters.Routing.HEADING_PENALTY, 60.0)
             }
             if (blocks.isNotEmpty()) {
                 req.putHint(Parameters.Routing.BLOCK_AREA, formatBlockAreaHint(blocks))
@@ -671,16 +671,16 @@ private class MainRoadCarWeighting(
         if (roadClassEnc != null) {
             penaltyFactor = when (edgeState.get(roadClassEnc)) {
                 RoadClass.MOTORWAY,
-                RoadClass.TRUNK,
-                RoadClass.PRIMARY,
-                RoadClass.SECONDARY,
-                RoadClass.TERTIARY -> 1.0
-                RoadClass.UNCLASSIFIED,
-                RoadClass.RESIDENTIAL -> 1.05
-                RoadClass.LIVING_STREET -> 1.8
-                RoadClass.SERVICE -> 5.0
-                RoadClass.TRACK -> 12.0
-                else -> 1.0
+                RoadClass.TRUNK -> 1.0
+                RoadClass.PRIMARY -> 1.05
+                RoadClass.SECONDARY -> 1.12
+                RoadClass.TERTIARY -> 1.25
+                RoadClass.UNCLASSIFIED -> 1.70
+                RoadClass.RESIDENTIAL -> 1.85
+                RoadClass.LIVING_STREET -> 3.2
+                RoadClass.SERVICE -> 6.0
+                RoadClass.TRACK -> 18.0
+                else -> 1.15
             }
         }
         if (roadEnvEnc != null) {

@@ -433,12 +433,18 @@ class OfflineNavigationController private constructor(context: Context) {
         endLon: Double,
         profile: RouteProfile,
         gps: GpsPosition?,
-        allowForwardOriginRetry: Boolean,
+        isReroute: Boolean,
         destinationLabel: String = "Ruta offline"
     ): Result<OfflineRouteResult> {
         val nowElapsed = SystemClock.elapsedRealtime()
-        val liveBearing = gps?.takeIf { it.speedMps >= MIN_SPEED_FOR_HEADING_MPS }?.bearing
-            ?: lastReliableHeadingDeg?.takeIf { nowElapsed - lastReliableHeadingElapsedMs <= RECENT_HEADING_MEMORY_MS }
+        val liveBearing = resolveEffectiveDepartureBearing(
+            gps = gps,
+            lastReliableHeadingDeg = lastReliableHeadingDeg,
+            lastReliableHeadingElapsedMs = lastReliableHeadingElapsedMs,
+            nowElapsedMs = nowElapsed,
+            profile = profile,
+            isReroute = isReroute
+        )
         val initial = mapDataManager.calculateRoute(
             startLat = startLat,
             startLon = startLon,
@@ -447,40 +453,6 @@ class OfflineNavigationController private constructor(context: Context) {
             profile = profile,
             originBearingDegrees = liveBearing
         )
-
-        if (allowForwardOriginRetry && liveBearing != null && initial.isSuccess) {
-            val route = initial.getOrThrow()
-            val departureBearing = computeDepartureBearing(route)
-            if (departureBearing != null &&
-                RouteGeometry.shortestAngleDiffDegrees(liveBearing, departureBearing) > OPPOSITE_DEPARTURE_ANGLE_DEG
-            ) {
-                val (fwdLat, fwdLon) = RouteGeometry.projectPointMeters(
-                    lat = startLat,
-                    lon = startLon,
-                    bearingDegrees = liveBearing,
-                    distanceMeters = 25.0
-                )
-                val retry = mapDataManager.calculateRoute(
-                    startLat = fwdLat,
-                    startLon = fwdLon,
-                    endLat = endLat,
-                    endLon = endLon,
-                    profile = profile,
-                    originBearingDegrees = liveBearing
-                )
-                if (retry.isSuccess) {
-                    val retryRoute = retry.getOrThrow()
-                    val retryBearing = computeDepartureBearing(retryRoute)
-                    if (retryBearing == null ||
-                        RouteGeometry.shortestAngleDiffDegrees(liveBearing, retryBearing) <
-                        RouteGeometry.shortestAngleDiffDegrees(liveBearing, departureBearing)
-                    ) {
-                        silentlyPersistCachedRoute(retryRoute, destinationLabel)
-                        return retry
-                    }
-                }
-            }
-        }
 
         if (initial.isSuccess) {
             silentlyPersistCachedRoute(initial.getOrThrow(), destinationLabel)
@@ -504,17 +476,6 @@ class OfflineNavigationController private constructor(context: Context) {
         }
     }
 
-    private fun computeDepartureBearing(route: OfflineRouteResult): Float? {
-        val points = route.routePoints
-        if (points.size < 2) return null
-        val cumulative = RouteGeometry.computeCumulativeDistances(points)
-        val total = cumulative.lastOrNull() ?: return null
-        if (total < 3.0) return null
-        val sampleDist = 18.0.coerceAtMost(total * 0.5)
-        val sample = RouteGeometry.samplePointAtDistance(points, cumulative, sampleDist, lookAheadMetersForBearing = 8.0)
-        return sample.bearingDegrees
-    }
-
     private fun triggerSilentAutoReroute(
         gps: GpsPosition,
         dest: SelectedPoint,
@@ -533,7 +494,7 @@ class OfflineNavigationController private constructor(context: Context) {
                     endLon = dest.longitude,
                     profile = profile,
                     gps = gps,
-                    allowForwardOriginRetry = true,
+                    isReroute = true,
                     destinationLabel = dest.label
                 )
                 result.onSuccess { newRoute ->
@@ -866,7 +827,7 @@ class OfflineNavigationController private constructor(context: Context) {
                 endLon = dest.longitude,
                 profile = state.selectedProfile,
                 gps = if (state.manualOrigin == null) state.gpsPosition else null,
-                allowForwardOriginRetry = state.manualOrigin == null,
+                isReroute = false,
                 destinationLabel = dest.label
             )
             result.fold(
@@ -1556,12 +1517,12 @@ class OfflineNavigationController private constructor(context: Context) {
     }
 
     companion object {
-        private const val SNAP_TO_ROUTE_MAX_METERS = 35.0
+        private const val SNAP_TO_ROUTE_MAX_METERS = 42.0
         private const val PREFS_NAME = "rutasv_offline_prefs"
         private const val KEY_POI_INDEX_VERSION = "offline_poi_index_version"
         private const val CURRENT_POI_INDEX_VERSION = 3
         private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version"
-        const val APP_RELEASE_VERSION = "1.0.9"
+        const val APP_RELEASE_VERSION = "1.10"
 
         internal fun shouldShowReleaseNotesOnLaunch(
             context: Context,
@@ -1580,17 +1541,34 @@ class OfflineNavigationController private constructor(context: Context) {
                 .putString(KEY_SEEN_RELEASE_NOTES_VERSION, version)
                 .apply()
         }
-        private const val OFF_ROUTE_REROUTE_THRESHOLD_METERS = 45.0
+        private const val OFF_ROUTE_REROUTE_THRESHOLD_METERS = 65.0
         private const val MAX_ACCURACY_FOR_REROUTE_METERS = 55f
-        private const val SILENT_REROUTE_COOLDOWN_MS = 4500L
-        private const val MIN_SPEED_FOR_HEADING_MPS = 2.5f
-        private const val OPPOSITE_DEPARTURE_ANGLE_DEG = 115f
-        private const val RECENT_HEADING_MEMORY_MS = 180_000L
+        private const val SILENT_REROUTE_COOLDOWN_MS = 7000L
+        private const val MIN_SPEED_FOR_HEADING_MPS = 3.5f
+        private const val RECENT_HEADING_MEMORY_MS = 12_000L
         private const val ARRIVAL_SHARE_TRIGGER_METERS = 40.0
         private const val MAX_ACCURACY_FOR_ARRIVAL_METERS = 65f
         private const val ROAD_INFO_REFRESH_INTERVAL_MS = 2_500L
         private const val DAY_START_HOUR = 6
         private const val NIGHT_START_HOUR = 18
+
+        internal fun resolveEffectiveDepartureBearing(
+            gps: GpsPosition?,
+            lastReliableHeadingDeg: Float?,
+            lastReliableHeadingElapsedMs: Long,
+            nowElapsedMs: Long,
+            profile: RouteProfile,
+            isReroute: Boolean
+        ): Float? {
+            if (profile != RouteProfile.CAR) return null
+            val live = gps?.takeIf {
+                it.speedMps >= MIN_SPEED_FOR_HEADING_MPS && it.bearing.isFinite()
+            }?.bearing
+            if (live != null) return live
+            if (!isReroute) return null
+            val ageMs = nowElapsedMs - lastReliableHeadingElapsedMs
+            return if (ageMs in 0L..RECENT_HEADING_MEMORY_MS) lastReliableHeadingDeg?.takeIf { it.isFinite() } else null
+        }
 
         internal fun buildRouteOverviewFocusTarget(route: OfflineRouteResult): MapFocusTarget {
             var minLat = minOf(route.origin.latitude, route.destination.latitude)
