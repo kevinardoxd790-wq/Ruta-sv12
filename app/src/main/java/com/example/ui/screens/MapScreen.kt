@@ -157,6 +157,7 @@ fun MapScreen(
     onSelectProfile: (RouteProfile) -> Unit,
     onToggleProfile: () -> Unit,
     onCalculateRoute: () -> Unit,
+    onSelectAlternativeRoute: (Int) -> Unit = {},
     onStartNavigation: () -> Unit,
     onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
     onDeleteHistoryItem: (Int) -> Unit,
@@ -239,6 +240,8 @@ fun MapScreen(
                         manualOrigin = uiState.manualOrigin,
                         destination = uiState.destination,
                         routeResult = uiState.routeResult,
+                        alternativeRoutes = uiState.alternativeRoutes,
+                        selectedRouteIndex = uiState.selectedRouteIndex,
                         activeStepIndex = uiState.activeStepIndex,
                         savedPlaces = savedPlaces,
                         focusTarget = uiState.mapFocusRequest,
@@ -587,6 +590,7 @@ fun MapScreen(
                             uiState = uiState,
                             onStartTrip = onStartNavigation,
                             onRetryRoute = onCalculateRoute,
+                            onSelectAlternativeRoute = onSelectAlternativeRoute,
                             onChangeDestination = { onShowSearchSheet(true) },
                             onOpenMenu = { onShowMenuSheet(true) },
                             onToggleProfile = onToggleProfile,
@@ -1303,6 +1307,7 @@ private fun WazeRoutePreviewSheet(
     uiState: MainUiState,
     onStartTrip: () -> Unit,
     onRetryRoute: () -> Unit,
+    onSelectAlternativeRoute: (Int) -> Unit,
     onChangeDestination: () -> Unit,
     onOpenMenu: () -> Unit,
     onToggleProfile: () -> Unit,
@@ -1472,6 +1477,15 @@ private fun WazeRoutePreviewSheet(
                                     fontWeight = FontWeight.Medium,
                                     color = scheme.onSurface
                                 )
+                                if (route.corridorSummary.isNotBlank()) {
+                                    Text(
+                                        text = "Por ${route.corridorSummary}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Surface(
@@ -1532,6 +1546,75 @@ private fun WazeRoutePreviewSheet(
                                             fontWeight = FontWeight.Bold,
                                             color = scheme.onSurface
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (uiState.alternativeRoutes.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            uiState.alternativeRoutes.forEachIndexed { index, option ->
+                                val isSelected = index == uiState.selectedRouteIndex
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) {
+                                        scheme.primaryContainer.copy(alpha = 0.72f)
+                                    } else {
+                                        scheme.surfaceVariant.copy(alpha = 0.5f)
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) scheme.primary else scheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .widthIn(min = 136.dp, max = 210.dp)
+                                        .heightIn(min = 52.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onSelectAlternativeRoute(index) }
+                                        .testTag("route_option_$index")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (index == 0) "Principal" else "Alterna ${index + 1}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) scheme.primary else scheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = MainViewModel.formatDuration(option.totalTimeMillis),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = scheme.onSurface
+                                            )
+                                        }
+                                        Text(
+                                            text = MainViewModel.formatDistance(option.totalDistanceMeters),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant
+                                        )
+                                        if (option.corridorSummary.isNotBlank()) {
+                                            Text(
+                                                text = option.corridorSummary,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = scheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }

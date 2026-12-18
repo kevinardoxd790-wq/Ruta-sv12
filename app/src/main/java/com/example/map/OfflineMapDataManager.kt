@@ -4,15 +4,22 @@ import android.content.Context
 import com.example.location.OfflineLocationTracker
 import com.graphhopper.GHRequest
 import com.graphhopper.GraphHopper
+import com.graphhopper.ResponsePath
 import com.graphhopper.config.CHProfile
 import com.graphhopper.config.Profile
 import com.graphhopper.routing.DefaultWeightingFactory
 import com.graphhopper.routing.WeightingFactory
 import com.graphhopper.routing.ev.BooleanEncodedValue
 import com.graphhopper.routing.ev.DecimalEncodedValue
+import com.graphhopper.routing.ev.DefaultEncodedValueFactory
 import com.graphhopper.routing.ev.EnumEncodedValue
+import com.graphhopper.routing.ev.IntEncodedValue
+import com.graphhopper.routing.ev.Lanes
 import com.graphhopper.routing.ev.RoadClass
 import com.graphhopper.routing.ev.RoadEnvironment
+import com.graphhopper.routing.ev.Smoothness
+import com.graphhopper.routing.ev.Surface
+import com.graphhopper.routing.ev.TrackType
 import com.graphhopper.routing.util.EdgeFilter
 import com.graphhopper.routing.util.EncodingManager
 import com.graphhopper.routing.util.FlagEncoder
@@ -20,6 +27,7 @@ import com.graphhopper.routing.weighting.Weighting
 import com.graphhopper.util.EdgeIteratorState
 import com.graphhopper.util.Instruction
 import com.graphhopper.util.Parameters
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -65,7 +73,8 @@ data class OfflineRouteResult(
     val offRoadTailMeters: Double,
     val totalDistanceMeters: Double,
     val totalTimeMillis: Long,
-    val steps: List<RouteStep>
+    val steps: List<RouteStep>,
+    val corridorSummary: String = ""
 )
 
 sealed class OfflineInitState {
@@ -139,7 +148,7 @@ class OfflineMapDataManager(private val context: Context) {
 
                     // 2. Copy bundled GraphHopper routing graph for El Salvador (or download fallback)
                     val ghDir = File(offlineDir, "el-salvador-gh")
-                    val markerFile = File(ghDir, ".sv_graph_ready_gh53_tc4")
+                    val markerFile = File(ghDir, ".sv_graph_ready_gh53_tc5")
                     val ghZipFile = File(offlineDir, "el-salvador-gh53.zip")
                     if (!markerFile.exists()) {
                         onProgress(
@@ -228,6 +237,12 @@ class OfflineMapDataManager(private val context: Context) {
                             } else {
                                 null
                             }
+                            val avgSpeedKey = EncodingManager.getKey("car", "average_speed")
+                            val avgSpeedEnc = if (em.hasEncodedValue(avgSpeedKey)) {
+                                em.getDecimalEncodedValue(avgSpeedKey)
+                            } else {
+                                null
+                            }
                             val roadClassEnc = if (em.hasEncodedValue(RoadClass.KEY)) {
                                 em.getEnumEncodedValue(RoadClass.KEY, RoadClass::class.java)
                             } else {
@@ -238,16 +253,54 @@ class OfflineMapDataManager(private val context: Context) {
                             } else {
                                 null
                             }
+                            val surfaceEnc = if (em.hasEncodedValue(Surface.KEY)) {
+                                em.getEnumEncodedValue(Surface.KEY, Surface::class.java)
+                            } else {
+                                null
+                            }
+                            val smoothnessEnc = if (em.hasEncodedValue(Smoothness.KEY)) {
+                                em.getEnumEncodedValue(Smoothness.KEY, Smoothness::class.java)
+                            } else {
+                                null
+                            }
+                            val trackTypeEnc = if (em.hasEncodedValue(TrackType.KEY)) {
+                                em.getEnumEncodedValue(TrackType.KEY, TrackType::class.java)
+                            } else {
+                                null
+                            }
+                            val lanesEnc = if (em.hasEncodedValue(Lanes.KEY)) {
+                                em.getIntEncodedValue(Lanes.KEY)
+                            } else {
+                                null
+                            }
                             return WeightingFactory { profile, hints, disableTurnCosts ->
                                 val base = baseFactory.createWeighting(profile, hints, disableTurnCosts)
                                 if (profile.name == "car") {
-                                    MainRoadCarWeighting(base, carAccessEnc, roadClassEnc, roadEnvEnc)
+                                    MainRoadCarWeighting(
+                                        delegate = base,
+                                        carAccessEnc = carAccessEnc,
+                                        avgSpeedEnc = avgSpeedEnc,
+                                        roadClassEnc = roadClassEnc,
+                                        roadEnvEnc = roadEnvEnc,
+                                        surfaceEnc = surfaceEnc,
+                                        smoothnessEnc = smoothnessEnc,
+                                        trackTypeEnc = trackTypeEnc,
+                                        lanesEnc = lanesEnc
+                                    )
                                 } else {
                                     base
                                 }
                             }
                         }
                     }.apply {
+                        val defaultEvFactory = DefaultEncodedValueFactory()
+                        setEncodedValueFactory { name ->
+                            if (name.substringBefore('|').trim() == Lanes.KEY) {
+                                Lanes.create()
+                            } else {
+                                defaultEvFactory.create(name)
+                            }
+                        }
                         graphHopperLocation = ghDir.absolutePath
                         setProfiles(
                             Profile("car")
@@ -401,6 +454,87 @@ class OfflineMapDataManager(private val context: Context) {
 
     internal fun getHopperForTesting(): GraphHopper? = hopper
 
+    suspend fun calculateAlternativeRoutes(
+        startLat: Double,
+        startLon: Double,
+        endLat: Double,
+        endLon: Double,
+        profile: RouteProfile,
+        originBearingDegrees: Float? = null,
+        blockedZones: List<RouteBlockZone> = emptyList()
+    ): Result<List<OfflineRouteResult>> = withContext(Dispatchers.IO) {
+        val gh = hopper ?: return@withContext Result.failure(
+            IllegalStateException("El motor de rutas todavía se está cargando.")
+        )
+
+        runCatching {
+            val normalizedBearing = originBearingDegrees
+                ?.takeIf { it.isFinite() && it >= 0f }
+                ?.let { ((it % 360f) + 360f) % 360f }
+            val safeBlocks = filterSafeBlockZones(startLat, startLon, endLat, endLon, blockedZones)
+
+            var altPaths: List<ResponsePath> = emptyList()
+            if (profile == RouteProfile.CAR && normalizedBearing == null) {
+                val altRsp = runCatching {
+                    val req = GHRequest(startLat, startLon, endLat, endLon)
+                        .setProfile(profile.ghName)
+                        .setLocale(Locale.forLanguageTag("es"))
+                        .setSnapPreventions(listOf("ferry", "ford"))
+                        .putHint(Parameters.CH.DISABLE, true)
+                        .setAlgorithm(Parameters.Algorithms.ALT_ROUTE)
+                        .putHint(Parameters.Algorithms.AltRoute.MAX_PATHS, 3)
+                        .putHint(Parameters.Algorithms.AltRoute.MAX_WEIGHT, 1.65)
+                        .putHint(Parameters.Algorithms.AltRoute.MAX_SHARE, 0.72)
+                    if (safeBlocks.isNotEmpty()) {
+                        req.putHint(Parameters.Routing.BLOCK_AREA, formatBlockAreaHint(safeBlocks))
+                    }
+                    gh.route(req)
+                }.getOrNull()
+                if (altRsp != null && !altRsp.hasErrors() && altRsp.all.isNotEmpty()) {
+                    altPaths = altRsp.all
+                }
+            }
+
+            if (altPaths.isEmpty()) {
+                val bestRsp = querySingleBestResponse(
+                    gh = gh,
+                    startLat = startLat,
+                    startLon = startLon,
+                    endLat = endLat,
+                    endLon = endLon,
+                    profile = profile,
+                    normalizedBearing = normalizedBearing,
+                    safeBlocks = safeBlocks
+                )
+                altPaths = listOf(bestRsp.best)
+            }
+
+            val converted = altPaths.map { path ->
+                convertResponsePathToRoute(
+                    best = path,
+                    startLat = startLat,
+                    startLon = startLon,
+                    endLat = endLat,
+                    endLon = endLon,
+                    profile = profile
+                )
+            }
+
+            val distinct = ArrayList<OfflineRouteResult>(3)
+            for (candidate in converted) {
+                val isDuplicate = distinct.any { kept ->
+                    abs(kept.totalDistanceMeters - candidate.totalDistanceMeters) < 150.0 &&
+                        abs(kept.totalTimeMillis - candidate.totalTimeMillis) < 20_000L
+                }
+                if (!isDuplicate) {
+                    distinct.add(candidate)
+                }
+                if (distinct.size >= 3) break
+            }
+            if (distinct.isEmpty()) converted.take(1) else distinct
+        }
+    }
+
     suspend fun calculateRoute(
         startLat: Double,
         startLon: Double,
@@ -420,7 +554,49 @@ class OfflineMapDataManager(private val context: Context) {
                 ?.let { ((it % 360f) + 360f) % 360f }
             val safeBlocks = filterSafeBlockZones(startLat, startLon, endLat, endLon, blockedZones)
 
-            var rsp = executeRouteQuery(
+            val rsp = querySingleBestResponse(
+                gh = gh,
+                startLat = startLat,
+                startLon = startLon,
+                endLat = endLat,
+                endLon = endLon,
+                profile = profile,
+                normalizedBearing = normalizedBearing,
+                safeBlocks = safeBlocks
+            )
+            convertResponsePathToRoute(
+                best = rsp.best,
+                startLat = startLat,
+                startLon = startLon,
+                endLat = endLat,
+                endLon = endLon,
+                profile = profile
+            )
+        }
+    }
+
+    private fun querySingleBestResponse(
+        gh: GraphHopper,
+        startLat: Double,
+        startLon: Double,
+        endLat: Double,
+        endLon: Double,
+        profile: RouteProfile,
+        normalizedBearing: Float?,
+        safeBlocks: List<RouteBlockZone>
+    ): com.graphhopper.GHResponse {
+        var rsp = executeRouteQuery(
+            gh = gh,
+            startLat = startLat,
+            startLon = startLon,
+            endLat = endLat,
+            endLon = endLon,
+            profile = profile,
+            bearingDeg = normalizedBearing,
+            blocks = safeBlocks
+        )
+        if (rsp.hasErrors() && safeBlocks.isNotEmpty()) {
+            rsp = executeRouteQuery(
                 gh = gh,
                 startLat = startLat,
                 startLon = startLon,
@@ -428,87 +604,99 @@ class OfflineMapDataManager(private val context: Context) {
                 endLon = endLon,
                 profile = profile,
                 bearingDeg = normalizedBearing,
-                blocks = safeBlocks
-            )
-            if (rsp.hasErrors() && safeBlocks.isNotEmpty()) {
-                rsp = executeRouteQuery(
-                    gh = gh,
-                    startLat = startLat,
-                    startLon = startLon,
-                    endLat = endLat,
-                    endLon = endLon,
-                    profile = profile,
-                    bearingDeg = normalizedBearing,
-                    blocks = emptyList()
-                )
-            }
-            if (rsp.hasErrors() && normalizedBearing != null) {
-                rsp = executeRouteQuery(
-                    gh = gh,
-                    startLat = startLat,
-                    startLon = startLon,
-                    endLat = endLat,
-                    endLon = endLon,
-                    profile = profile,
-                    bearingDeg = null,
-                    blocks = emptyList()
-                )
-            }
-            if (rsp.hasErrors()) {
-                val errMsg = rsp.errors.firstOrNull()?.message ?: "No se encontró ruta entre estos puntos."
-                throw IllegalStateException(
-                    "No se encontró ruta transitable cerca de alguno de los puntos ($errMsg)."
-                )
-            }
-
-            val best = rsp.best
-            val pointList = best.points
-            val routePoints = ArrayList<LatLong>(pointList.size())
-            for (i in 0 until pointList.size()) {
-                routePoints.add(LatLong(pointList.getLat(i), pointList.getLon(i)))
-            }
-
-            // Check if destination pin is off-road (e.g. inside a farm/rural terrain)
-            val lastRouted = routePoints.lastOrNull() ?: LatLong(endLat, endLon)
-            val tailMeters = OfflineLocationTracker.haversineMeters(
-                lastRouted.latitude,
-                lastRouted.longitude,
-                endLat,
-                endLon
-            )
-            val offRoadTail = if (tailMeters > 25.0) {
-                listOf(lastRouted, LatLong(endLat, endLon))
-            } else {
-                emptyList()
-            }
-
-            val steps = best.instructions.mapIndexed { idx, instr ->
-                val pLat = if (instr.points.size() > 0) instr.points.getLat(0) else endLat
-                val pLon = if (instr.points.size() > 0) instr.points.getLon(0) else endLon
-                RouteStep(
-                    index = idx,
-                    sign = instr.sign,
-                    instructionText = formatSpanishInstruction(instr),
-                    streetName = instr.name.orEmpty(),
-                    distanceMeters = instr.distance,
-                    timeMillis = instr.time,
-                    lat = pLat,
-                    lon = pLon
-                )
-            }
-
-            OfflineRouteResult(
-                profile = profile,
-                origin = LatLong(startLat, startLon),
-                destination = LatLong(endLat, endLon),
-                routePoints = routePoints,
-                offRoadTailPoints = offRoadTail,
-                offRoadTailMeters = if (tailMeters > 25.0) tailMeters else 0.0,
-                totalDistanceMeters = best.distance + if (tailMeters > 25.0) tailMeters else 0.0,
-                totalTimeMillis = best.time,
-                steps = steps
+                blocks = emptyList()
             )
         }
+        if (rsp.hasErrors() && normalizedBearing != null) {
+            rsp = executeRouteQuery(
+                gh = gh,
+                startLat = startLat,
+                startLon = startLon,
+                endLat = endLat,
+                endLon = endLon,
+                profile = profile,
+                bearingDeg = null,
+                blocks = emptyList()
+            )
+        }
+        if (rsp.hasErrors()) {
+            val errMsg = rsp.errors.firstOrNull()?.message ?: "No se encontró ruta entre estos puntos."
+            throw IllegalStateException(
+                "No se encontró ruta transitable cerca de alguno de los puntos ($errMsg)."
+            )
+        }
+        return rsp
+    }
+
+    private fun convertResponsePathToRoute(
+        best: ResponsePath,
+        startLat: Double,
+        startLon: Double,
+        endLat: Double,
+        endLon: Double,
+        profile: RouteProfile
+    ): OfflineRouteResult {
+        val pointList = best.points
+        val routePoints = ArrayList<LatLong>(pointList.size())
+        for (i in 0 until pointList.size()) {
+            routePoints.add(LatLong(pointList.getLat(i), pointList.getLon(i)))
+        }
+
+        // Check if destination pin is off-road (e.g. inside a farm/rural terrain)
+        val lastRouted = routePoints.lastOrNull() ?: LatLong(endLat, endLon)
+        val tailMeters = OfflineLocationTracker.haversineMeters(
+            lastRouted.latitude,
+            lastRouted.longitude,
+            endLat,
+            endLon
+        )
+        val offRoadTail = if (tailMeters > 25.0) {
+            listOf(lastRouted, LatLong(endLat, endLon))
+        } else {
+            emptyList()
+        }
+
+        val steps = best.instructions.mapIndexed { idx, instr ->
+            val pLat = if (instr.points.size() > 0) instr.points.getLat(0) else endLat
+            val pLon = if (instr.points.size() > 0) instr.points.getLon(0) else endLon
+            RouteStep(
+                index = idx,
+                sign = instr.sign,
+                instructionText = formatSpanishInstruction(instr),
+                streetName = instr.name.orEmpty(),
+                distanceMeters = instr.distance,
+                timeMillis = instr.time,
+                lat = pLat,
+                lon = pLon
+            )
+        }
+
+        return OfflineRouteResult(
+            profile = profile,
+            origin = LatLong(startLat, startLon),
+            destination = LatLong(endLat, endLon),
+            routePoints = routePoints,
+            offRoadTailPoints = offRoadTail,
+            offRoadTailMeters = if (tailMeters > 25.0) tailMeters else 0.0,
+            totalDistanceMeters = best.distance + if (tailMeters > 25.0) tailMeters else 0.0,
+            totalTimeMillis = best.time,
+            steps = steps,
+            corridorSummary = buildCorridorSummary(steps)
+        )
+    }
+
+    private fun buildCorridorSummary(steps: List<RouteStep>): String {
+        val distanceByStreet = LinkedHashMap<String, Double>()
+        for (step in steps) {
+            val clean = step.streetName.trim()
+            if (clean.length < 3) continue
+            distanceByStreet[clean] = (distanceByStreet[clean] ?: 0.0) + step.distanceMeters
+        }
+        val top = distanceByStreet.entries
+            .sortedByDescending { it.value }
+            .take(2)
+            .map { it.key }
+        return if (top.isEmpty()) "" else top.joinToString(" • ")
     }
 
     suspend fun buildOfflineSearchIndex(
@@ -655,8 +843,13 @@ class OfflineMapDataManager(private val context: Context) {
 private class MainRoadCarWeighting(
     private val delegate: Weighting,
     private val carAccessEnc: BooleanEncodedValue?,
+    private val avgSpeedEnc: DecimalEncodedValue?,
     private val roadClassEnc: EnumEncodedValue<RoadClass>?,
-    private val roadEnvEnc: EnumEncodedValue<RoadEnvironment>?
+    private val roadEnvEnc: EnumEncodedValue<RoadEnvironment>?,
+    private val surfaceEnc: EnumEncodedValue<Surface>?,
+    private val smoothnessEnc: EnumEncodedValue<Smoothness>?,
+    private val trackTypeEnc: EnumEncodedValue<TrackType>?,
+    private val lanesEnc: IntEncodedValue?
 ) : Weighting {
     override fun getMinWeight(distance: Double): Double = delegate.getMinWeight(distance)
 
@@ -667,26 +860,73 @@ private class MainRoadCarWeighting(
         }
         val base = delegate.calcEdgeWeight(edgeState, reverse)
         if (base.isInfinite() || base.isNaN()) return base
-        var penaltyFactor = 1.0
-        if (roadClassEnc != null) {
-            penaltyFactor = when (edgeState.get(roadClassEnc)) {
-                RoadClass.MOTORWAY,
-                RoadClass.TRUNK -> 1.0
-                RoadClass.PRIMARY -> 1.05
-                RoadClass.SECONDARY -> 1.12
-                RoadClass.TERTIARY -> 1.25
-                RoadClass.UNCLASSIFIED -> 1.70
-                RoadClass.RESIDENTIAL -> 1.85
-                RoadClass.LIVING_STREET -> 3.2
-                RoadClass.SERVICE -> 6.0
-                RoadClass.TRACK -> 18.0
-                else -> 1.15
+        val rc = roadClassEnc?.let { edgeState.get(it) } ?: RoadClass.OTHER
+        var penaltyFactor = when (rc) {
+            RoadClass.MOTORWAY,
+            RoadClass.TRUNK -> 1.0
+            RoadClass.PRIMARY -> 1.10
+            RoadClass.SECONDARY -> 1.45
+            RoadClass.TERTIARY -> 2.00
+            RoadClass.UNCLASSIFIED -> 3.20
+            RoadClass.RESIDENTIAL -> 3.50
+            RoadClass.LIVING_STREET -> 5.0
+            RoadClass.SERVICE -> 9.0
+            RoadClass.TRACK -> 25.0
+            else -> 1.45
+        }
+        if (surfaceEnc != null) {
+            when (edgeState.get(surfaceEnc)) {
+                Surface.COBBLESTONE -> penaltyFactor *= 2.2
+                Surface.COMPACTED,
+                Surface.FINE_GRAVEL -> penaltyFactor *= 3.0
+                Surface.UNPAVED,
+                Surface.GRAVEL -> penaltyFactor *= 4.0
+                Surface.GROUND,
+                Surface.DIRT,
+                Surface.GRASS,
+                Surface.SAND,
+                Surface.OTHER -> penaltyFactor *= 6.0
+                else -> Unit
+            }
+        }
+        if (smoothnessEnc != null) {
+            when (edgeState.get(smoothnessEnc)) {
+                Smoothness.BAD -> penaltyFactor *= 2.0
+                Smoothness.VERY_BAD -> penaltyFactor *= 3.5
+                Smoothness.HORRIBLE,
+                Smoothness.VERY_HORRIBLE,
+                Smoothness.IMPASSABLE -> penaltyFactor *= 7.0
+                else -> Unit
+            }
+        }
+        if (trackTypeEnc != null) {
+            when (edgeState.get(trackTypeEnc)) {
+                TrackType.GRADE1 -> penaltyFactor *= 1.5
+                TrackType.GRADE2 -> penaltyFactor *= 3.0
+                TrackType.GRADE3 -> penaltyFactor *= 5.0
+                TrackType.GRADE4,
+                TrackType.GRADE5 -> penaltyFactor *= 10.0
+                else -> Unit
+            }
+        }
+        if (lanesEnc != null) {
+            val lanes = edgeState.get(lanesEnc)
+            if (lanes == 1 && rc != RoadClass.MOTORWAY && rc != RoadClass.TRUNK) {
+                penaltyFactor *= 1.45
+            } else if (lanes == 0 && (rc == RoadClass.SECONDARY || rc == RoadClass.TERTIARY || rc == RoadClass.UNCLASSIFIED)) {
+                penaltyFactor *= 1.15
+            }
+        }
+        if (avgSpeedEnc != null && (rc == RoadClass.SECONDARY || rc == RoadClass.TERTIARY || rc == RoadClass.UNCLASSIFIED)) {
+            val spd = if (reverse) edgeState.getReverse(avgSpeedEnc) else edgeState.get(avgSpeedEnc)
+            if (spd > 0.0 && spd <= 30.0) {
+                penaltyFactor *= 1.25
             }
         }
         if (roadEnvEnc != null) {
             when (edgeState.get(roadEnvEnc)) {
-                RoadEnvironment.FERRY -> penaltyFactor = maxOf(penaltyFactor, 25.0)
-                RoadEnvironment.FORD -> penaltyFactor = maxOf(penaltyFactor, 6.0)
+                RoadEnvironment.FERRY -> penaltyFactor = maxOf(penaltyFactor, 30.0)
+                RoadEnvironment.FORD -> penaltyFactor = maxOf(penaltyFactor, 8.0)
                 else -> Unit
             }
         }

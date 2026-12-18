@@ -22,6 +22,8 @@ import com.example.map.RouteProfile
 import com.example.map.RouteStep
 import com.graphhopper.GHRequest
 import com.graphhopper.routing.ev.RoadClass
+import com.graphhopper.routing.ev.Surface
+import com.graphhopper.routing.ev.TrackType
 import com.graphhopper.routing.util.EncodingManager
 import com.graphhopper.util.Parameters
 import com.example.navigation.OfflineNavigationController
@@ -242,6 +244,59 @@ class BlockedTurnAndDetourTest {
         )
         assertTrue("Trunk highway route failed: ${trunkRouteRes.exceptionOrNull()}", trunkRouteRes.isSuccess)
         assertTrue(trunkRouteRes.getOrThrow().steps.isNotEmpty())
+
+        val avgSpeedEnc = gh.encodingManager.getDecimalEncodedValue(EncodingManager.getKey("car", "average_speed"))
+        val diagPMap = com.graphhopper.util.PMap()
+        listOf(
+            "SS->Puerto" to listOf(13.6929, -89.2182, 13.488835, -89.319140),
+            "Puerto->Teotepeque" to listOf(13.488835, -89.319140, 13.593533, -89.518876),
+            "SS->Teotepeque" to listOf(13.6929, -89.2182, 13.593533, -89.518876)
+        ).forEach { (label, coords) ->
+            val r = manager.calculateRoute(coords[0], coords[1], coords[2], coords[3], RouteProfile.CAR).getOrThrow()
+            println("ROUTE_DIAG $label dist=${r.totalDistanceMeters.toInt()}m time=${r.totalTimeMillis / 60000}min")
+            r.steps.forEach { s ->
+                val snap = gh.locationIndex.findClosest(s.lat, s.lon, com.graphhopper.routing.util.EdgeFilter.ALL_EDGES)
+                val rc = if (snap.isValid) snap.closestEdge.get(roadClassEnc) else null
+                val spd = if (snap.isValid) snap.closestEdge.get(avgSpeedEnc) else 0.0
+                println("  step: ${s.streetName} [rc=$rc spd=$spd] (${s.distanceMeters.toInt()}m, ${(s.timeMillis/1000)}s)")
+            }
+        }
+
+        val teotepequeAltRes = manager.calculateAlternativeRoutes(
+            startLat = 13.6929,
+            startLon = -89.2182,
+            endLat = 13.593533,
+            endLon = -89.518876,
+            profile = RouteProfile.CAR,
+            originBearingDegrees = null
+        )
+        assertTrue("Teotepeque alternatives failed: ${teotepequeAltRes.exceptionOrNull()}", teotepequeAltRes.isSuccess)
+        val teotepequeOptions = teotepequeAltRes.getOrThrow()
+        assertTrue("Expected at least 1 route to Teotepeque", teotepequeOptions.isNotEmpty())
+        val mainTeotepeque = teotepequeOptions.first()
+        assertTrue(
+            "Expected paved Puerto/Litoral highway corridor (>=60km) instead of mountain shortcut, got ${mainTeotepeque.totalDistanceMeters}",
+            mainTeotepeque.totalDistanceMeters >= 60_000.0
+        )
+        assertTrue("Expected non-empty corridorSummary", mainTeotepeque.corridorSummary.isNotBlank())
+
+        val surfaceEnc = gh.encodingManager.getEnumEncodedValue(Surface.KEY, Surface::class.java)
+        val trackTypeEnc = gh.encodingManager.getEnumEncodedValue(TrackType.KEY, TrackType::class.java)
+        val penaltyIter = baseGraph.allEdges
+        var checkedUnpavedPenalty = false
+        while (penaltyIter.next() && !checkedUnpavedPenalty) {
+            if (penaltyIter.get(carAccessEnc)) {
+                val surf = penaltyIter.get(surfaceEnc)
+                val track = penaltyIter.get(trackTypeEnc)
+                if (surf == Surface.DIRT || surf == Surface.GRAVEL || surf == Surface.UNPAVED || track == TrackType.GRADE4 || track == TrackType.GRADE5) {
+                    val w = carWeighting.calcEdgeWeight(penaltyIter, false)
+                    val millisSec = carWeighting.calcEdgeMillis(penaltyIter, false) / 1000.0
+                    assertTrue("Expected unpaved/track penalty >= 2.0x time, got w=$w millisSec=$millisSec", w >= millisSec * 2.0)
+                    checkedUnpavedPenalty = true
+                }
+            }
+        }
+        assertTrue("Expected at least one unpaved/track edge in El Salvador graph", checkedUnpavedPenalty)
 
         manager.close()
     }
@@ -537,14 +592,14 @@ class BlockedTurnAndDetourTest {
     }
 
     @Test
-    fun releaseNotesVersionIs110AndPersistsDismissal() {
+    fun releaseNotesVersionIs111AndPersistsDismissal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.10", OfflineNavigationController.APP_RELEASE_VERSION)
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.10"))
-
-        OfflineNavigationController.markReleaseNotesSeen(app, "1.10")
-        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.10"))
+        assertEquals("1.11", OfflineNavigationController.APP_RELEASE_VERSION)
         assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.11"))
+
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.11")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.11"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.12"))
     }
 
     @Test
@@ -622,43 +677,43 @@ class BlockedTurnAndDetourTest {
     @Test
     fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.10", GitHubAppUpdater.getInstalledVersionName(app))
+        assertEquals("1.11", GitHubAppUpdater.getInstalledVersionName(app))
 
-        assertEquals("1.10", GitHubAppUpdater.normalizeVersionTag("v1.10"))
+        assertEquals("1.11", GitHubAppUpdater.normalizeVersionTag("v1.11"))
         assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
 
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.10", "1.0.8"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.10", "1.0.9"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.11", "1.0.9"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.11", "1.10"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.10.1", "1.10"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.10"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.10", "1.10"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.0.9", "1.10"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.12", "1.11"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.11.1", "1.11"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.11"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.11", "1.11"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.10", "1.11"))
 
         val validJson = """
             {
-              "tag_name": "v1.11",
+              "tag_name": "v1.12",
               "draft": false,
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.11/checksums.txt"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.12/checksums.txt"
                 },
                 {
                   "name": "RutaSV-Offline-release.apk",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.11/RutaSV-Offline-release.apk"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.12/RutaSV-Offline-release.apk"
                 }
               ]
             }
         """.trimIndent()
         val parsed = GitHubAppUpdater.parseLatestReleaseJson(validJson)
         assertNotNull(parsed)
-        assertEquals("1.11", parsed!!.remoteVersion)
+        assertEquals("1.12", parsed!!.remoteVersion)
         assertEquals(
-            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.11/RutaSV-Offline-release.apk",
+            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.12/RutaSV-Offline-release.apk",
             parsed.apkDownloadUrl
         )
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.10"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.11"))
 
         // Untrusted non-GitHub or HTTP URL must be rejected
         val untrustedJson = """

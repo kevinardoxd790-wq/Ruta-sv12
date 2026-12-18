@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
                                 onSelectProfile = viewModel::selectProfile,
                                 onToggleProfile = viewModel::toggleRouteProfile,
                                 onCalculateRoute = viewModel::calculateCurrentRoute,
+                                onSelectAlternativeRoute = viewModel::selectAlternativeRoute,
                                 onStartNavigation = viewModel::startNavigation,
                                 onOpenHistoryItem = viewModel::openRouteHistoryItem,
                                 onDeleteHistoryItem = viewModel::deleteRouteHistoryItem,

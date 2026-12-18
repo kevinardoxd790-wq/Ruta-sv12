@@ -86,8 +86,8 @@ fun ReleaseNotesDialog(
         ReleaseFeatureItem(
             icon = AppIcons.AltRoute,
             circleColor = Color(0xFF10B981),
-            title = "Ruta más rápida y común",
-            description = "Prioriza bulevares y vías principales rápidas evitando calles desoladas, sentidos contrarios y giros prohibidos."
+            title = "Carreteras principales y rutas alternas",
+            description = "Prioriza autopistas y vías asfaltadas evitando cantones o callejones desolados, y te permite elegir entre hasta 3 rutas alternas."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.Explore,

@@ -96,6 +96,8 @@ fun MapsforgeMapView(
     manualOrigin: SelectedPoint?,
     destination: SelectedPoint?,
     routeResult: OfflineRouteResult?,
+    alternativeRoutes: List<OfflineRouteResult> = emptyList(),
+    selectedRouteIndex: Int = 0,
     activeStepIndex: Int = 0,
     savedPlaces: List<SavedPlaceEntity>,
     focusTarget: MapFocusTarget?,
@@ -212,6 +214,8 @@ fun MapsforgeMapView(
         if (holder != null) {
             holder.outlinePaint.color = if (isNightMode) 0xFF0C4A6E.toInt() else 0xFF3B0764.toInt()
             holder.routePaint.color = if (isNightMode) 0xFF38BDF8.toInt() else 0xFF7C2AE8.toInt()
+            holder.altRouteOutlinePaint.color = if (isNightMode) 0xAA1E293B.toInt() else 0xAA475569.toInt()
+            holder.altRoutePaint.color = if (isNightMode) 0xBB64748B.toInt() else 0xCC94A3B8.toInt()
         }
         mv.layerManager.redrawLayers()
     }
@@ -323,8 +327,18 @@ fun MapsforgeMapView(
         mv.layerManager.redrawLayers()
     }
 
-    // Update static pins (origin, destination), off-road dashed tail, and turn arrows when route or active step changes
-    LaunchedEffect(mapViewRef, overlayHolderRef, manualOrigin, destination, routeResult, activeStepIndex) {
+    // Update static pins (origin, destination), alternative routes, off-road dashed tail, and active route when state changes
+    LaunchedEffect(
+        mapViewRef,
+        overlayHolderRef,
+        manualOrigin,
+        destination,
+        routeResult,
+        alternativeRoutes,
+        selectedRouteIndex,
+        isNavigating,
+        activeStepIndex
+    ) {
         val mv = mapViewRef ?: return@LaunchedEffect
         val holder = overlayHolderRef ?: return@LaunchedEffect
 
@@ -340,6 +354,37 @@ fun MapsforgeMapView(
             holder.destinationMarker.isVisible = true
         } else {
             holder.destinationMarker.isVisible = false
+        }
+
+        val unselectedRoutes = if (!isNavigating && alternativeRoutes.size > 1) {
+            alternativeRoutes.filterIndexed { index, _ -> index != selectedRouteIndex }.take(2)
+        } else {
+            emptyList()
+        }
+        val alt1 = unselectedRoutes.getOrNull(0)
+        if (alt1 != null && alt1.routePoints.size >= 2) {
+            holder.altRoute1OutlinePolyline.setPoints(alt1.routePoints)
+            holder.altRoute1Polyline.setPoints(alt1.routePoints)
+            holder.altRoute1OutlinePolyline.isVisible = true
+            holder.altRoute1Polyline.isVisible = true
+        } else {
+            holder.altRoute1OutlinePolyline.setPoints(emptyList())
+            holder.altRoute1Polyline.setPoints(emptyList())
+            holder.altRoute1OutlinePolyline.isVisible = false
+            holder.altRoute1Polyline.isVisible = false
+        }
+
+        val alt2 = unselectedRoutes.getOrNull(1)
+        if (alt2 != null && alt2.routePoints.size >= 2) {
+            holder.altRoute2OutlinePolyline.setPoints(alt2.routePoints)
+            holder.altRoute2Polyline.setPoints(alt2.routePoints)
+            holder.altRoute2OutlinePolyline.isVisible = true
+            holder.altRoute2Polyline.isVisible = true
+        } else {
+            holder.altRoute2OutlinePolyline.setPoints(emptyList())
+            holder.altRoute2Polyline.setPoints(emptyList())
+            holder.altRoute2OutlinePolyline.isVisible = false
+            holder.altRoute2Polyline.isVisible = false
         }
 
         val tailPts = routeResult?.offRoadTailPoints
@@ -955,6 +1000,16 @@ fun MapsforgeMapView(
                 }
 
                 // Persistent reusable overlay layers in fixed Z-order
+                val altRouteOutlinePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+                    color = if (isNightMode) 0xAA1E293B.toInt() else 0xAA475569.toInt()
+                    strokeWidth = (9.0f * density.density).coerceAtLeast(16f)
+                    setStyle(Style.STROKE)
+                }
+                val altRoutePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+                    color = if (isNightMode) 0xBB64748B.toInt() else 0xCC94A3B8.toInt()
+                    strokeWidth = (5.8f * density.density).coerceAtLeast(10f)
+                    setStyle(Style.STROKE)
+                }
                 val outlinePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
                     color = if (isNightMode) 0xFF0C4A6E.toInt() else 0xFF3B0764.toInt()
                     strokeWidth = (11.5f * density.density).coerceAtLeast(22f)
@@ -981,6 +1036,18 @@ fun MapsforgeMapView(
                     setStyle(Style.STROKE)
                 }
 
+                val altRoute1OutlinePolyline = Polyline(altRouteOutlinePaint, AndroidGraphicFactory.INSTANCE).apply {
+                    isVisible = false
+                }
+                val altRoute1Polyline = Polyline(altRoutePaint, AndroidGraphicFactory.INSTANCE).apply {
+                    isVisible = false
+                }
+                val altRoute2OutlinePolyline = Polyline(altRouteOutlinePaint, AndroidGraphicFactory.INSTANCE).apply {
+                    isVisible = false
+                }
+                val altRoute2Polyline = Polyline(altRoutePaint, AndroidGraphicFactory.INSTANCE).apply {
+                    isVisible = false
+                }
                 val outlinePolyline = Polyline(outlinePaint, AndroidGraphicFactory.INSTANCE).apply {
                     isVisible = false
                 }
@@ -1026,9 +1093,15 @@ fun MapsforgeMapView(
                 val trafficSignalsLayer = TrafficSignalsLayer(markerBitmaps.trafficSignal)
 
                 val holder = MapOverlayHolder(
+                    altRouteOutlinePaint = altRouteOutlinePaint,
+                    altRoutePaint = altRoutePaint,
                     outlinePaint = outlinePaint,
                     routePaint = routePaint,
                     trafficSignalsLayer = trafficSignalsLayer,
+                    altRoute1OutlinePolyline = altRoute1OutlinePolyline,
+                    altRoute1Polyline = altRoute1Polyline,
+                    altRoute2OutlinePolyline = altRoute2OutlinePolyline,
+                    altRoute2Polyline = altRoute2Polyline,
                     outlinePolyline = outlinePolyline,
                     routePolyline = routePolyline,
                     offRoadTailPolyline = offRoadTailPolyline,
@@ -1041,6 +1114,10 @@ fun MapsforgeMapView(
                 val layers = mapView.layerManager.layers
                 layers.add(tileRenderer)
                 layers.add(trafficSignalsLayer)
+                layers.add(altRoute1OutlinePolyline)
+                layers.add(altRoute1Polyline)
+                layers.add(altRoute2OutlinePolyline)
+                layers.add(altRoute2Polyline)
                 layers.add(outlinePolyline)
                 layers.add(routePolyline)
                 layers.add(offRoadTailPolyline)
@@ -1087,9 +1164,15 @@ private class AnimDriveState {
 }
 
 private class MapOverlayHolder(
+    val altRouteOutlinePaint: org.mapsforge.core.graphics.Paint,
+    val altRoutePaint: org.mapsforge.core.graphics.Paint,
     val outlinePaint: org.mapsforge.core.graphics.Paint,
     val routePaint: org.mapsforge.core.graphics.Paint,
     val trafficSignalsLayer: TrafficSignalsLayer,
+    val altRoute1OutlinePolyline: Polyline,
+    val altRoute1Polyline: Polyline,
+    val altRoute2OutlinePolyline: Polyline,
+    val altRoute2Polyline: Polyline,
     val outlinePolyline: Polyline,
     val routePolyline: Polyline,
     val offRoadTailPolyline: Polyline,

@@ -465,6 +465,45 @@ class OfflineNavigationController private constructor(context: Context) {
         return if (cachedFallback != null) Result.success(cachedFallback) else initial
     }
 
+    private suspend fun calculateRouteOptionsSmart(
+        startLat: Double,
+        startLon: Double,
+        endLat: Double,
+        endLon: Double,
+        profile: RouteProfile,
+        gps: GpsPosition?,
+        destinationLabel: String = "Ruta offline"
+    ): Result<List<OfflineRouteResult>> {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val liveBearing = resolveEffectiveDepartureBearing(
+            gps = gps,
+            lastReliableHeadingDeg = lastReliableHeadingDeg,
+            lastReliableHeadingElapsedMs = lastReliableHeadingElapsedMs,
+            nowElapsedMs = nowElapsed,
+            profile = profile,
+            isReroute = false
+        )
+        val initial = mapDataManager.calculateAlternativeRoutes(
+            startLat = startLat,
+            startLon = startLon,
+            endLat = endLat,
+            endLon = endLon,
+            profile = profile,
+            originBearingDegrees = liveBearing
+        )
+
+        if (initial.isSuccess) {
+            val routes = initial.getOrThrow()
+            routes.firstOrNull()?.let { silentlyPersistCachedRoute(it, destinationLabel) }
+            return initial
+        }
+
+        val cachedFallback = runCatching {
+            cachedRouteRepository.findMatchingRoute(startLat, startLon, endLat, endLon, profile, emptyList())
+        }.getOrNull()
+        return if (cachedFallback != null) Result.success(listOf(cachedFallback)) else initial
+    }
+
     private fun silentlyPersistCachedRoute(
         route: OfflineRouteResult,
         destinationLabel: String
@@ -517,6 +556,8 @@ class OfflineNavigationController private constructor(context: Context) {
                         )
                         state.copy(
                             routeResult = newRoute,
+                            alternativeRoutes = emptyList(),
+                            selectedRouteIndex = 0,
                             routeError = null,
                             cursorPosition = cursor,
                             activeStepIndex = 0,
@@ -780,6 +821,8 @@ class OfflineNavigationController private constructor(context: Context) {
             it.copy(
                 selectedProfile = profile,
                 isNavigating = false,
+                alternativeRoutes = emptyList(),
+                selectedRouteIndex = 0,
                 activeRoadAlert = null,
                 currentSpeedLimitKmh = if (profile == RouteProfile.CAR) it.currentSpeedLimitKmh else null
             )
@@ -820,18 +863,18 @@ class OfflineNavigationController private constructor(context: Context) {
 
         scope.launch {
             _uiState.update { it.copy(isRouting = true, routeError = null) }
-            val result = calculateRouteSmart(
+            val result = calculateRouteOptionsSmart(
                 startLat = originLatLon.first,
                 startLon = originLatLon.second,
                 endLat = dest.latitude,
                 endLon = dest.longitude,
                 profile = state.selectedProfile,
                 gps = if (state.manualOrigin == null) state.gpsPosition else null,
-                isReroute = false,
                 destinationLabel = dest.label
             )
             result.fold(
-                onSuccess = { route ->
+                onSuccess = { routes ->
+                    val route = routes.first()
                     val latest = _uiState.updateAndGet { current ->
                         val gps = current.gpsPosition
                         val snap = if (gps != null) {
@@ -860,12 +903,14 @@ class OfflineNavigationController private constructor(context: Context) {
                             val focusLon = updatedCursor?.longitude ?: route.origin.longitude
                             MapFocusTarget(focusLat, focusLon, zoom = 17.toByte())
                         } else {
-                            buildRouteOverviewFocusTarget(route)
+                            buildRoutesOverviewFocusTarget(routes)
                         }
 
                         current.copy(
                             isRouting = false,
                             routeResult = route,
+                            alternativeRoutes = if (continueActiveNavigation) emptyList() else routes,
+                            selectedRouteIndex = 0,
                             routeError = null,
                             isNavigating = continueActiveNavigation,
                             isFollowingGps = continueActiveNavigation && current.manualOrigin == null,
@@ -915,12 +960,65 @@ class OfflineNavigationController private constructor(context: Context) {
                         it.copy(
                             isRouting = false,
                             routeResult = null,
+                            alternativeRoutes = emptyList(),
+                            selectedRouteIndex = 0,
                             routeError = err.localizedMessage ?: "No se pudo calcular la ruta."
                         )
                     }
                 }
             )
         }
+    }
+
+    fun selectAlternativeRoute(index: Int) {
+        val updated = _uiState.updateAndGet { current ->
+            val chosen = current.alternativeRoutes.getOrNull(index) ?: return@updateAndGet current
+            if (index == current.selectedRouteIndex && current.routeResult === chosen) {
+                return@updateAndGet current
+            }
+            val gps = current.gpsPosition
+            val snap = if (gps != null) {
+                RouteGeometry.analyzePositionOnRoute(gps.latitude, gps.longitude, chosen)
+            } else null
+            val snapped = snap != null && snap.distanceToRouteMeters <= SNAP_TO_ROUTE_MAX_METERS
+            val updatedCursor = if (gps != null) {
+                CursorDisplayPosition(
+                    latitude = if (snapped) snap!!.snappedLat else gps.latitude,
+                    longitude = if (snapped) snap!!.snappedLon else gps.longitude,
+                    bearingDegrees = when {
+                        snapped -> snap!!.segmentBearingDegrees
+                        gps.speedMps >= MIN_SPEED_FOR_HEADING_MPS && gps.bearing.isFinite() -> gps.bearing
+                        else -> current.cursorPosition?.bearingDegrees ?: lastReliableHeadingDeg ?: 0f
+                    },
+                    accuracyMeters = gps.accuracyMeters,
+                    isSnappedToRoute = snapped,
+                    nearestSegmentIndex = snap?.nearestSegmentIndex ?: 0,
+                    distanceAlongRouteMeters = snap?.distanceAlongRouteMeters ?: 0.0
+                )
+            } else current.cursorPosition
+
+            current.copy(
+                routeResult = chosen,
+                selectedRouteIndex = index,
+                cursorPosition = updatedCursor,
+                activeStepIndex = 0,
+                distanceToNextTurnMeters = chosen.steps.firstOrNull()?.distanceMeters ?: 0.0,
+                remainingDistanceMeters = chosen.totalDistanceMeters,
+                remainingTimeMillis = chosen.totalTimeMillis,
+                currentRoadName = chosen.steps.firstOrNull()?.streetName?.takeIf { it.isNotBlank() }
+                    ?: current.currentRoadName,
+                mapFocusRequest = if (current.isNavigating) {
+                    current.mapFocusRequest
+                } else {
+                    buildRoutesOverviewFocusTarget(current.alternativeRoutes)
+                }
+            )
+        }
+        updated.routeResult?.let { chosen ->
+            val destLabel = updated.destination?.label ?: "Ruta offline"
+            silentlyPersistCachedRoute(chosen, destLabel)
+        }
+        voiceNavigator.resetRouteState()
     }
 
     fun startSanSalvadorFallbackOriginAndRoute() {
@@ -940,6 +1038,8 @@ class OfflineNavigationController private constructor(context: Context) {
             it.copy(
                 isNavigating = true,
                 isFollowingGps = true,
+                alternativeRoutes = emptyList(),
+                selectedRouteIndex = 0,
                 activeStepIndex = 0,
                 distanceToNextTurnMeters = route.steps.firstOrNull()?.distanceMeters ?: 0.0,
                 remainingDistanceMeters = route.totalDistanceMeters,
@@ -992,6 +1092,8 @@ class OfflineNavigationController private constructor(context: Context) {
             it.copy(
                 destination = null,
                 routeResult = null,
+                alternativeRoutes = emptyList(),
+                selectedRouteIndex = 0,
                 routeError = null,
                 isNavigating = false,
                 showStepsSheet = false,
@@ -1522,7 +1624,7 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val KEY_POI_INDEX_VERSION = "offline_poi_index_version"
         private const val CURRENT_POI_INDEX_VERSION = 3
         private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version"
-        const val APP_RELEASE_VERSION = "1.10"
+        const val APP_RELEASE_VERSION = "1.11"
 
         internal fun shouldShowReleaseNotesOnLaunch(
             context: Context,
@@ -1570,23 +1672,29 @@ class OfflineNavigationController private constructor(context: Context) {
             return if (ageMs in 0L..RECENT_HEADING_MEMORY_MS) lastReliableHeadingDeg?.takeIf { it.isFinite() } else null
         }
 
-        internal fun buildRouteOverviewFocusTarget(route: OfflineRouteResult): MapFocusTarget {
-            var minLat = minOf(route.origin.latitude, route.destination.latitude)
-            var maxLat = maxOf(route.origin.latitude, route.destination.latitude)
-            var minLon = minOf(route.origin.longitude, route.destination.longitude)
-            var maxLon = maxOf(route.origin.longitude, route.destination.longitude)
+        internal fun buildRouteOverviewFocusTarget(route: OfflineRouteResult): MapFocusTarget =
+            buildRoutesOverviewFocusTarget(listOf(route))
 
-            for (pt in route.routePoints) {
-                if (pt.latitude < minLat) minLat = pt.latitude
-                if (pt.latitude > maxLat) maxLat = pt.latitude
-                if (pt.longitude < minLon) minLon = pt.longitude
-                if (pt.longitude > maxLon) maxLon = pt.longitude
-            }
-            for (pt in route.offRoadTailPoints) {
-                if (pt.latitude < minLat) minLat = pt.latitude
-                if (pt.latitude > maxLat) maxLat = pt.latitude
-                if (pt.longitude < minLon) minLon = pt.longitude
-                if (pt.longitude > maxLon) maxLon = pt.longitude
+        internal fun buildRoutesOverviewFocusTarget(routes: List<OfflineRouteResult>): MapFocusTarget {
+            val first = routes.first()
+            var minLat = minOf(first.origin.latitude, first.destination.latitude)
+            var maxLat = maxOf(first.origin.latitude, first.destination.latitude)
+            var minLon = minOf(first.origin.longitude, first.destination.longitude)
+            var maxLon = maxOf(first.origin.longitude, first.destination.longitude)
+
+            for (route in routes) {
+                for (pt in route.routePoints) {
+                    if (pt.latitude < minLat) minLat = pt.latitude
+                    if (pt.latitude > maxLat) maxLat = pt.latitude
+                    if (pt.longitude < minLon) minLon = pt.longitude
+                    if (pt.longitude > maxLon) maxLon = pt.longitude
+                }
+                for (pt in route.offRoadTailPoints) {
+                    if (pt.latitude < minLat) minLat = pt.latitude
+                    if (pt.latitude > maxLat) maxLat = pt.latitude
+                    if (pt.longitude < minLon) minLon = pt.longitude
+                    if (pt.longitude > maxLon) maxLon = pt.longitude
+                }
             }
             return MapFocusTarget(
                 latitude = (minLat + maxLat) / 2.0,

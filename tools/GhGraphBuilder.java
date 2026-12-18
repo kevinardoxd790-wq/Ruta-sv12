@@ -10,9 +10,16 @@ import com.graphhopper.reader.ReaderWay;
 import com.graphhopper.reader.osm.OSMInputFile;
 import com.graphhopper.routing.DefaultWeightingFactory;
 import com.graphhopper.routing.WeightingFactory;
+import com.graphhopper.routing.ev.BooleanEncodedValue;
+import com.graphhopper.routing.ev.DecimalEncodedValue;
 import com.graphhopper.routing.ev.EnumEncodedValue;
+import com.graphhopper.routing.ev.IntEncodedValue;
+import com.graphhopper.routing.ev.Lanes;
 import com.graphhopper.routing.ev.RoadClass;
 import com.graphhopper.routing.ev.RoadEnvironment;
+import com.graphhopper.routing.ev.Smoothness;
+import com.graphhopper.routing.ev.Surface;
+import com.graphhopper.routing.ev.TrackType;
 import com.graphhopper.routing.util.EncodingManager;
 import com.graphhopper.routing.util.FlagEncoder;
 import com.graphhopper.routing.weighting.Weighting;
@@ -109,10 +116,46 @@ public class GhGraphBuilder {
                         em.hasEncodedValue(RoadEnvironment.KEY)
                             ? em.getEnumEncodedValue(RoadEnvironment.KEY, RoadEnvironment.class)
                             : null;
+                    final EnumEncodedValue<Surface> surfaceEnc =
+                        em.hasEncodedValue(Surface.KEY)
+                            ? em.getEnumEncodedValue(Surface.KEY, Surface.class)
+                            : null;
+                    final EnumEncodedValue<Smoothness> smoothnessEnc =
+                        em.hasEncodedValue(Smoothness.KEY)
+                            ? em.getEnumEncodedValue(Smoothness.KEY, Smoothness.class)
+                            : null;
+                    final EnumEncodedValue<TrackType> trackTypeEnc =
+                        em.hasEncodedValue(TrackType.KEY)
+                            ? em.getEnumEncodedValue(TrackType.KEY, TrackType.class)
+                            : null;
+                    final IntEncodedValue lanesEnc =
+                        em.hasEncodedValue(Lanes.KEY)
+                            ? em.getIntEncodedValue(Lanes.KEY)
+                            : null;
+                    final String carAccessKey = EncodingManager.getKey("car", "access");
+                    final BooleanEncodedValue carAccessEnc =
+                        em.hasEncodedValue(carAccessKey)
+                            ? em.getBooleanEncodedValue(carAccessKey)
+                            : null;
+                    final String carAvgSpeedKey = EncodingManager.getKey("car", "average_speed");
+                    final DecimalEncodedValue avgSpeedEnc =
+                        em.hasEncodedValue(carAvgSpeedKey)
+                            ? em.getDecimalEncodedValue(carAvgSpeedKey)
+                            : null;
                     return (profile, hints, disableTurnCosts) -> {
                         Weighting base = baseFactory.createWeighting(profile, hints, disableTurnCosts);
                         if ("car".equals(profile.getName())) {
-                            return wrapMainRoadCarWeighting(base, roadClassEnc, roadEnvEnc);
+                            return wrapMainRoadCarWeighting(
+                                base,
+                                carAccessEnc,
+                                avgSpeedEnc,
+                                roadClassEnc,
+                                roadEnvEnc,
+                                surfaceEnc,
+                                smoothnessEnc,
+                                trackTypeEnc,
+                                lanesEnc
+                            );
                         }
                         return base;
                     };
@@ -121,7 +164,12 @@ public class GhGraphBuilder {
             hopper.setOSMFile(pbfFile.getAbsolutePath());
             hopper.setGraphHopperLocation(graphDir.getAbsolutePath());
             hopper.getEncodingManagerBuilder().addIfAbsent(hopper.getTagParserFactory(), "road_class");
+            hopper.getEncodingManagerBuilder().addIfAbsent(hopper.getTagParserFactory(), "road_class_link");
             hopper.getEncodingManagerBuilder().addIfAbsent(hopper.getTagParserFactory(), "road_environment");
+            hopper.getEncodingManagerBuilder().addIfAbsent(hopper.getTagParserFactory(), "surface");
+            hopper.getEncodingManagerBuilder().addIfAbsent(hopper.getTagParserFactory(), "smoothness");
+            hopper.getEncodingManagerBuilder().addIfAbsent(hopper.getTagParserFactory(), "track_type");
+            hopper.getEncodingManagerBuilder().addIfAbsent(hopper.getTagParserFactory(), "lanes");
 
             hopper.setProfiles(
                 new Profile("car")
@@ -147,13 +195,28 @@ public class GhGraphBuilder {
                 throw new RuntimeException("Car smoke test failed: " + carTest.getErrors());
             }
             System.out.println(
-                "El Salvador GraphHopper (main-road + turn_costs=true) smoke test OK! San Salvador -> Santa Ana: "
+                "El Salvador GraphHopper (main-road + paved + turn_costs=true) smoke test OK! San Salvador -> Santa Ana: "
                     + Math.round(carTest.getBest().getDistance() / 1000.0)
                     + " km"
             );
+
+            // Smoke test 2: San Salvador -> Teotepeque (should favor paved main highways over lonely Las Cumbres/cantones)
+            GHResponse teoTest = hopper.route(
+                new GHRequest(13.6929, -89.2182, 13.5880, -89.5170)
+                    .setProfile("car")
+                    .setAlgorithm("astarbi")
+                    .putHint("ch.disable", true)
+            );
+            if (!teoTest.hasErrors()) {
+                System.out.println(
+                    "Teotepeque route check: "
+                        + Math.round(teoTest.getBest().getDistance() / 1000.0) + " km, "
+                        + Math.round(teoTest.getBest().getTime() / 60000.0) + " min"
+                );
+            }
             hopper.close();
 
-            new File(graphDir, ".sv_graph_tc4").createNewFile();
+            new File(graphDir, ".sv_graph_tc5").createNewFile();
             zipDirectory(graphDir, ghZipFile);
             System.out.println("Created " + ghZipFile.getName() + " (" + (ghZipFile.length() / 1024) + " KB)");
         } else {
@@ -885,8 +948,14 @@ public class GhGraphBuilder {
 
     private static Weighting wrapMainRoadCarWeighting(
         final Weighting delegate,
+        final BooleanEncodedValue carAccessEnc,
+        final DecimalEncodedValue avgSpeedEnc,
         final EnumEncodedValue<RoadClass> roadClassEnc,
-        final EnumEncodedValue<RoadEnvironment> roadEnvEnc
+        final EnumEncodedValue<RoadEnvironment> roadEnvEnc,
+        final EnumEncodedValue<Surface> surfaceEnc,
+        final EnumEncodedValue<Smoothness> smoothnessEnc,
+        final EnumEncodedValue<TrackType> trackTypeEnc,
+        final IntEncodedValue lanesEnc
     ) {
         return new Weighting() {
             @Override
@@ -896,28 +965,69 @@ public class GhGraphBuilder {
 
             @Override
             public double calcEdgeWeight(EdgeIteratorState edgeState, boolean reverse) {
+                if (carAccessEnc != null) {
+                    boolean allowed = reverse ? edgeState.getReverse(carAccessEnc) : edgeState.get(carAccessEnc);
+                    if (!allowed) return Double.POSITIVE_INFINITY;
+                }
                 double base = delegate.calcEdgeWeight(edgeState, reverse);
                 if (Double.isInfinite(base) || Double.isNaN(base)) {
                     return base;
                 }
                 double penaltyFactor = 1.0;
-                if (roadClassEnc != null) {
-                    RoadClass rc = edgeState.get(roadClassEnc);
-                    if (rc == RoadClass.MOTORWAY || rc == RoadClass.TRUNK) penaltyFactor = 1.0;
-                    else if (rc == RoadClass.PRIMARY) penaltyFactor = 1.05;
-                    else if (rc == RoadClass.SECONDARY) penaltyFactor = 1.12;
-                    else if (rc == RoadClass.TERTIARY) penaltyFactor = 1.25;
-                    else if (rc == RoadClass.UNCLASSIFIED) penaltyFactor = 1.70;
-                    else if (rc == RoadClass.RESIDENTIAL) penaltyFactor = 1.85;
-                    else if (rc == RoadClass.LIVING_STREET) penaltyFactor = 3.2;
-                    else if (rc == RoadClass.SERVICE) penaltyFactor = 6.0;
-                    else if (rc == RoadClass.TRACK) penaltyFactor = 18.0;
-                    else penaltyFactor = 1.15;
+                RoadClass rc = roadClassEnc != null ? edgeState.get(roadClassEnc) : RoadClass.OTHER;
+                if (rc == RoadClass.MOTORWAY || rc == RoadClass.TRUNK) penaltyFactor = 1.0;
+                else if (rc == RoadClass.PRIMARY) penaltyFactor = 1.10;
+                else if (rc == RoadClass.SECONDARY) penaltyFactor = 1.45;
+                else if (rc == RoadClass.TERTIARY) penaltyFactor = 2.00;
+                else if (rc == RoadClass.UNCLASSIFIED) penaltyFactor = 3.20;
+                else if (rc == RoadClass.RESIDENTIAL) penaltyFactor = 3.50;
+                else if (rc == RoadClass.LIVING_STREET) penaltyFactor = 5.0;
+                else if (rc == RoadClass.SERVICE) penaltyFactor = 9.0;
+                else if (rc == RoadClass.TRACK) penaltyFactor = 25.0;
+                else penaltyFactor = 1.45;
+
+                if (surfaceEnc != null) {
+                    Surface s = edgeState.get(surfaceEnc);
+                    if (s == Surface.COBBLESTONE) penaltyFactor *= 2.2;
+                    else if (s == Surface.COMPACTED || s == Surface.FINE_GRAVEL) penaltyFactor *= 3.0;
+                    else if (s == Surface.UNPAVED || s == Surface.GRAVEL) penaltyFactor *= 4.0;
+                    else if (s == Surface.GROUND || s == Surface.DIRT || s == Surface.GRASS || s == Surface.SAND || s == Surface.OTHER) {
+                        penaltyFactor *= 6.0;
+                    }
+                }
+                if (smoothnessEnc != null) {
+                    Smoothness sm = edgeState.get(smoothnessEnc);
+                    if (sm == Smoothness.BAD) penaltyFactor *= 2.0;
+                    else if (sm == Smoothness.VERY_BAD) penaltyFactor *= 3.5;
+                    else if (sm == Smoothness.HORRIBLE || sm == Smoothness.VERY_HORRIBLE || sm == Smoothness.IMPASSABLE) {
+                        penaltyFactor *= 7.0;
+                    }
+                }
+                if (trackTypeEnc != null) {
+                    TrackType tt = edgeState.get(trackTypeEnc);
+                    if (tt == TrackType.GRADE1) penaltyFactor *= 1.5;
+                    else if (tt == TrackType.GRADE2) penaltyFactor *= 3.0;
+                    else if (tt == TrackType.GRADE3) penaltyFactor *= 5.0;
+                    else if (tt == TrackType.GRADE4 || tt == TrackType.GRADE5) penaltyFactor *= 10.0;
+                }
+                if (lanesEnc != null) {
+                    int lanes = edgeState.get(lanesEnc);
+                    if (lanes == 1 && rc != RoadClass.MOTORWAY && rc != RoadClass.TRUNK) {
+                        penaltyFactor *= 1.45;
+                    } else if (lanes == 0 && (rc == RoadClass.SECONDARY || rc == RoadClass.TERTIARY || rc == RoadClass.UNCLASSIFIED)) {
+                        penaltyFactor *= 1.15;
+                    }
+                }
+                if (avgSpeedEnc != null && (rc == RoadClass.SECONDARY || rc == RoadClass.TERTIARY || rc == RoadClass.UNCLASSIFIED)) {
+                    double spd = reverse ? edgeState.getReverse(avgSpeedEnc) : edgeState.get(avgSpeedEnc);
+                    if (spd > 0.0 && spd <= 30.0) {
+                        penaltyFactor *= 1.25;
+                    }
                 }
                 if (roadEnvEnc != null) {
                     RoadEnvironment env = edgeState.get(roadEnvEnc);
-                    if (env == RoadEnvironment.FERRY) penaltyFactor = Math.max(penaltyFactor, 25.0);
-                    else if (env == RoadEnvironment.FORD) penaltyFactor = Math.max(penaltyFactor, 6.0);
+                    if (env == RoadEnvironment.FERRY) penaltyFactor = Math.max(penaltyFactor, 30.0);
+                    else if (env == RoadEnvironment.FORD) penaltyFactor = Math.max(penaltyFactor, 8.0);
                 }
                 return base * penaltyFactor;
             }
@@ -957,7 +1067,7 @@ public class GhGraphBuilder {
     private static boolean hasTurnCostsArchive(File zipFile) {
         if (!zipFile.exists() || zipFile.length() < 1_000_000L) return false;
         try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(zipFile)) {
-            return zf.getEntry(".sv_graph_tc4") != null && zf.getEntry("turn_costs") != null;
+            return zf.getEntry(".sv_graph_tc5") != null && zf.getEntry("turn_costs") != null;
         } catch (IOException e) {
             return false;
         }

@@ -63,6 +63,8 @@ data class MainUiState(
     val destination: SelectedPoint? = null,
     val selectedProfile: RouteProfile = RouteProfile.CAR,
     val routeResult: OfflineRouteResult? = null,
+    val alternativeRoutes: List<OfflineRouteResult> = emptyList(),
+    val selectedRouteIndex: Int = 0,
     val isRouting: Boolean = false,
     val routeError: String? = null,
     val isNavigating: Boolean = false,
@@ -157,6 +159,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleRouteProfile() = controller.toggleRouteProfile()
 
     fun calculateCurrentRoute() = controller.calculateCurrentRoute()
+
+    fun selectAlternativeRoute(index: Int) = controller.selectAlternativeRoute(index)
 
     fun startSanSalvadorFallbackOriginAndRoute() = controller.startSanSalvadorFallbackOriginAndRoute()
 
