@@ -628,14 +628,14 @@ class BlockedTurnAndDetourTest {
     }
 
     @Test
-    fun releaseNotesVersionIs115AndPersistsDismissal() {
+    fun releaseNotesVersionIs116AndPersistsDismissal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.15", OfflineNavigationController.APP_RELEASE_VERSION)
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.15"))
-
-        OfflineNavigationController.markReleaseNotesSeen(app, "1.15")
-        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.15"))
+        assertEquals("1.16", OfflineNavigationController.APP_RELEASE_VERSION)
         assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.16"))
+
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.16")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.16"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.17"))
     }
 
     @Test
@@ -728,43 +728,43 @@ class BlockedTurnAndDetourTest {
     @Test
     fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.15", GitHubAppUpdater.getInstalledVersionName(app))
+        assertEquals("1.16", GitHubAppUpdater.getInstalledVersionName(app))
 
-        assertEquals("1.15", GitHubAppUpdater.normalizeVersionTag("v1.15"))
+        assertEquals("1.16", GitHubAppUpdater.normalizeVersionTag("v1.16"))
         assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
 
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.15", "1.0.9"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.15", "1.14"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.16", "1.0.9"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.16", "1.15"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.15.1", "1.15"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.15"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.15", "1.15"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.14", "1.15"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.17", "1.16"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.16.1", "1.16"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.16"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.16", "1.16"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.15", "1.16"))
 
         val validJson = """
             {
-              "tag_name": "v1.16",
+              "tag_name": "v1.17",
               "draft": false,
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.16/checksums.txt"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.17/checksums.txt"
                 },
                 {
                   "name": "RutaSV-Offline-release.apk",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.16/RutaSV-Offline-release.apk"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.17/RutaSV-Offline-release.apk"
                 }
               ]
             }
         """.trimIndent()
         val parsed = GitHubAppUpdater.parseLatestReleaseJson(validJson)
         assertNotNull(parsed)
-        assertEquals("1.16", parsed!!.remoteVersion)
+        assertEquals("1.17", parsed!!.remoteVersion)
         assertEquals(
-            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.16/RutaSV-Offline-release.apk",
+            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.17/RutaSV-Offline-release.apk",
             parsed.apkDownloadUrl
         )
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.15"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.16"))
 
         // Untrusted non-GitHub or HTTP URL must be rejected
         val untrustedJson = """

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -69,40 +70,40 @@ fun ReleaseNotesDialog(
     isNightMode: Boolean,
     onDismiss: () -> Unit
 ) {
-    val surfaceBg = if (isNightMode) Color(0xFF061326) else Color(0xFFF8FBFF)
-    val cardBg = if (isNightMode) Color(0xFF0D2038).copy(alpha = 0.94f) else Color(0xFFEAF1F8)
-    val cardBorder = if (isNightMode) Color(0xFF1E3F66) else Color(0xFFD5E2EF)
-    val titleColor = if (isNightMode) Color(0xFFF8FAFC) else Color(0xFF0B2240)
-    val subtitleColor = if (isNightMode) Color(0xFFCBD5E1) else Color(0xFF334155)
+    val surfaceBg = if (isNightMode) Color(0xFF061326) else Color(0xFFFFFFFF)
+    val cardBg = if (isNightMode) Color(0xFF0D2038).copy(alpha = 0.94f) else Color(0xFFF6F7FA)
+    val cardBorder = if (isNightMode) Color(0xFF1E3F66) else Color(0xFFE5E9F0)
+    val titleColor = if (isNightMode) Color(0xFFF8FAFC) else Color(0xFF141B2D)
+    val subtitleColor = if (isNightMode) Color(0xFFCBD5E1) else Color(0xFF56637A)
     val brandTeal = if (isNightMode) Color(0xFF22E5C7) else Color(0xFF009E93)
-    val dividerTint = if (isNightMode) Color(0xFF1F5E78) else Color(0xFF64748B).copy(alpha = 0.55f)
-    val ctaContainer = if (isNightMode) Color(0xFF22E5C7) else Color(0xFF0B3C5D)
+    val dividerTint = if (isNightMode) Color(0xFF1F5E78) else Color(0xFF94A3B8).copy(alpha = 0.45f)
+    val ctaContainer = if (isNightMode) Color(0xFF22E5C7) else Color(0xFF0099FF)
     val ctaContent = if (isNightMode) Color(0xFF05182B) else Color.White
 
     val items = listOf(
         ReleaseFeatureItem(
-            icon = Icons.Default.Person,
-            circleColor = Color(0xFF0EA5E9),
-            title = "Tu nombre o apodo",
-            description = "Ahora puedes personalizar tu saludo en el menú lateral con tu nombre o un apodo guardado solo en tu teléfono."
+            icon = Icons.Default.Settings,
+            circleColor = Color(0xFF0099FF),
+            title = "Nueva pantalla de Configuración",
+            description = "Edita tu nombre o apodo, cambia Casa y Trabajo en el mapa o con tu GPS, modo noche, voz y modo de viaje en un solo lugar."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.MyLocation,
-            circleColor = Color(0xFF10B981),
-            title = "Zonas verdes en el mapa",
-            description = "Parques, bosques y áreas naturales ahora se ven en tonos verdes suaves, manteniendo todas las calles en blanco para leerlas mejor."
+            circleColor = Color(0xFF22C55E),
+            title = "Mapa siempre blanco + zonas verdes",
+            description = "Quitamos el fondo azulado del mapa y de los botones: ahora las calles y el fondo se ven blancos puros con parques y bosques bien verdes."
         ),
         ReleaseFeatureItem(
-            icon = Icons.Default.Search,
+            icon = Icons.Default.Person,
             circleColor = Color(0xFFF59E0B),
-            title = "Categorías rápidas offline",
-            description = "Tarjetas de Guardados, Combustible, Comida, Salud, Parques y Bancos que buscan lugares reales de El Salvador sin internet."
+            title = "Tipografía redondeada",
+            description = "Renovamos los títulos y textos con estilo redondeado y amigable (Fredoka y Nunito) para leer rutas y menús mucho más cómodo."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.Flag,
-            circleColor = Color(0xFF6366F1),
-            title = "Pines ilustrados en el mapa",
-            description = "Casa, Trabajo, favoritos y meta ahora tienen pines con dibujito (casita, maletín, marcador y bandera a cuadros)."
+            circleColor = Color(0xFFEC4899),
+            title = "Íconos y mascota más animados",
+            description = "Rediseñamos la mascota RutaSV y los íconos estilo sticker con bordes gruesos, brillo y movimiento al tocarlos."
         )
     )
 
@@ -114,7 +115,7 @@ fun ReleaseNotesDialog(
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = surfaceBg,
-            tonalElevation = 10.dp,
+            tonalElevation = 0.dp,
             shadowElevation = 18.dp,
             border = BorderStroke(
                 1.dp,

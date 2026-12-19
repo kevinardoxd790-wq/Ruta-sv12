@@ -1652,7 +1652,7 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version_r2"
         private const val KEY_USER_NICKNAME = "user_nickname"
         private const val MAX_NICKNAME_LENGTH = 24
-        const val APP_RELEASE_VERSION = "1.15"
+        const val APP_RELEASE_VERSION = "1.16"
 
         internal fun sanitizeUserNickname(raw: String): String =
             raw.replace("\n", " ")

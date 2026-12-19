@@ -8,13 +8,13 @@
 
     <!-- Waze-inspired Night Render Theme with calm green zones (100% Offline) -->
     <rule e="way" k="natural" v="sea|water">
-        <area fill="#0F1F38" />
+        <area fill="#0B1220" />
     </rule>
     <rule e="way" k="waterway" v="riverbank|dock">
-        <area fill="#0F1F38" />
+        <area fill="#0B1220" />
     </rule>
     <rule e="way" k="waterway" v="river|canal">
-        <line stroke="#152B4D" stroke-width="1.5" stroke-linecap="round" />
+        <line stroke="#1B2638" stroke-width="1.4" stroke-linecap="round" />
     </rule>
 
     <rule e="way" k="boundary" v="national_park|protected_area" zoom-min="7">

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,10 +30,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.OfflineBackupManager
+import com.example.navigation.OfflineNavigationController
 import com.example.ui.MainViewModel
+import com.example.ui.components.AppInfoDialog
 import com.example.ui.components.UpdateBannerOverlay
 import com.example.ui.screens.MapScreen
 import com.example.ui.screens.SavedPlacesScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.RutaSVTheme
 import com.example.update.ApkInstallCompatibility
 import com.example.update.AppUpdateUiState
@@ -51,6 +55,9 @@ data object RouteMap
 
 @Serializable
 data object RouteSavedPlaces
+
+@Serializable
+data object RouteSettings
 
 class MainActivity : ComponentActivity() {
 
@@ -150,6 +157,7 @@ class MainActivity : ComponentActivity() {
                                 searchedLocations = searchedLocations,
                                 onPermissionResult = viewModel::onLocationPermissionChanged,
                                 onOpenSavedPlaces = { navController.navigate(RouteSavedPlaces) },
+                                onOpenSettings = { navController.navigate(RouteSettings) },
                                 onShowSearchSheet = viewModel::setSearchSheetVisible,
                                 onShowMenuSheet = viewModel::setMenuSheetVisible,
                                 onShowRouteOptionsSheet = viewModel::setRouteOptionsSheetVisible,
@@ -248,6 +256,47 @@ class MainActivity : ComponentActivity() {
                                     importBackupLauncher.launch(arrayOf("text/plain"))
                                 }
                             )
+                        }
+
+                        composable<RouteSettings> {
+                            var showAppInfoFromSettings by remember { mutableStateOf(false) }
+                            SettingsScreen(
+                                uiState = uiState,
+                                savedPlaces = savedPlaces,
+                                updateUiState = updateUiState,
+                                isCheckingUpdate = isCheckingUpdate,
+                                manualUpdateStatusText = manualUpdateStatusText,
+                                onBack = { navController.popBackStack() },
+                                onSaveUserNickname = viewModel::setUserNickname,
+                                onSelectHomeOrWorkOnMap = { isWork ->
+                                    viewModel.startSelectHomeOrWork(isWork)
+                                    navController.popBackStack()
+                                },
+                                onUseGpsForHomeOrWork = viewModel::saveCurrentGpsAsHomeOrWork,
+                                onDeletePlace = viewModel::deleteSavedPlace,
+                                onOpenSavedPlaces = { navController.navigate(RouteSavedPlaces) },
+                                onToggleNightMode = viewModel::toggleNightMode,
+                                onToggleVoice = viewModel::toggleVoiceGuidance,
+                                onToggleProfile = viewModel::toggleRouteProfile,
+                                onImportBackupClick = {
+                                    importBackupLauncher.launch(arrayOf("text/plain"))
+                                },
+                                onOpenReleaseNotes = viewModel::openReleaseNotesDialog,
+                                onOpenAppInfo = { showAppInfoFromSettings = true },
+                                onCheckForUpdatesClick = { checkGitHubReleaseManually() },
+                                onStartAvailableUpdateClick = {
+                                    val available = updateUiState as? AppUpdateUiState.Available
+                                    if (available != null) {
+                                        startApkUpdateDownload(available.update)
+                                    }
+                                }
+                            )
+                            if (showAppInfoFromSettings) {
+                                AppInfoDialog(
+                                    versionName = OfflineNavigationController.APP_RELEASE_VERSION,
+                                    onDismiss = { showAppInfoFromSettings = false }
+                                )
+                            }
                         }
                     }
 

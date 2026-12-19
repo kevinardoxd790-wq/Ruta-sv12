@@ -125,6 +125,7 @@ import com.example.ui.components.CalendarEventsDialog
 import com.example.ui.components.ClipboardCartoonIcon
 import com.example.ui.components.CompassCartoonIcon
 import com.example.ui.components.ContactsPickerDialog
+import com.example.ui.components.GearCartoonIcon
 import com.example.ui.components.KeepScreenOnEffect
 import com.example.ui.components.LocationInputSheet
 import com.example.ui.components.MapPinCartoonIcon
@@ -161,6 +162,7 @@ fun MapScreen(
     searchedLocations: List<SearchedLocationEntity>,
     onPermissionResult: (Boolean) -> Unit,
     onOpenSavedPlaces: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onShowSearchSheet: (Boolean) -> Unit,
     onShowMenuSheet: (Boolean) -> Unit,
     onShowRouteOptionsSheet: (Boolean) -> Unit,
@@ -410,7 +412,7 @@ fun MapScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        tonalElevation = 6.dp,
+                        tonalElevation = 0.dp,
                         shadowElevation = 6.dp,
                         color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.size(48.dp)
@@ -565,7 +567,7 @@ fun MapScreen(
                     } else {
                         Surface(
                             shape = CircleShape,
-                            tonalElevation = 6.dp,
+                            tonalElevation = 0.dp,
                             shadowElevation = 5.dp,
                             color = if (uiState.isNightMode) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surface
@@ -586,7 +588,7 @@ fun MapScreen(
                         }
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            tonalElevation = 6.dp,
+                            tonalElevation = 0.dp,
                             shadowElevation = 5.dp,
                             color = MaterialTheme.colorScheme.surface
                         ) {
@@ -871,7 +873,7 @@ fun MapScreen(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    tonalElevation = 8.dp,
+                                    tonalElevation = 0.dp,
                                     shadowElevation = 6.dp,
                                     color = MaterialTheme.colorScheme.surface,
                                     modifier = Modifier
@@ -993,6 +995,10 @@ fun MapScreen(
                 onOpenSavedPlaces = {
                     onShowMenuSheet(false)
                     onOpenSavedPlaces()
+                },
+                onOpenSettings = {
+                    onShowMenuSheet(false)
+                    onOpenSettings()
                 },
                 onOpenCrosshair = {
                     onShowMenuSheet(false)
@@ -2061,7 +2067,7 @@ private fun WazeSearchBottomSheet(
 
     Surface(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        tonalElevation = 10.dp,
+        tonalElevation = 0.dp,
         shadowElevation = 14.dp,
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
@@ -2253,6 +2259,7 @@ private fun WazeVerticalMenuDrawer(
     visible: Boolean,
     onDismiss: () -> Unit,
     onOpenSavedPlaces: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenCrosshair: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenReleaseNotes: () -> Unit,
@@ -2296,7 +2303,7 @@ private fun WazeVerticalMenuDrawer(
             Surface(
                 shape = RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp),
                 color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 12.dp,
+                tonalElevation = 0.dp,
                 shadowElevation = 14.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)),
                 modifier = Modifier
@@ -2366,7 +2373,8 @@ private fun WazeVerticalMenuDrawer(
                             Spacer(Modifier.height(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .clickable(onClick = onEditNickname)
@@ -2403,6 +2411,13 @@ private fun WazeVerticalMenuDrawer(
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        IllustratedMenuActionRow(
+                            title = "Configuración",
+                            subtitle = "Apodo, casa, trabajo y ajustes",
+                            onClick = onOpenSettings,
+                            testTagName = "menu_settings_button"
+                        ) { GearCartoonIcon(size = 28.dp) }
+
                         IllustratedMenuActionRow(
                             title = "Guardados",
                             subtitle = "Lugares y destinos guardados",
