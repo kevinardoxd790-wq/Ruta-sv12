@@ -13,6 +13,7 @@ import com.example.map.OfflineInitState
 import com.example.map.OfflineRouteResult
 import com.example.map.RouteProfile
 import com.example.navigation.OfflineNavigationController
+import com.example.ui.components.RutaSvMascot
 import com.example.util.CoordinateParser
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
@@ -94,7 +95,8 @@ data class MainUiState(
     val indexedPlacesCount: Int = 0,
     val arrivalSharePrompt: ArrivalSharePrompt? = null,
     val showReleaseNotesDialog: Boolean = false,
-    val userNickname: String = ""
+    val userNickname: String = "",
+    val selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO
 )
 
 data class RouteOverviewBounds(
@@ -211,6 +213,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openReleaseNotesDialog() = controller.openReleaseNotesDialog()
 
     fun setUserNickname(nickname: String) = controller.setUserNickname(nickname)
+
+    fun setSelectedMascot(mascot: RutaSvMascot) = controller.setSelectedMascot(mascot)
 
     fun saveCurrentDestination(name: String, notes: String, category: String) =
         controller.saveCurrentDestination(name, notes, category)

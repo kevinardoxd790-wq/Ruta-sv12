@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -132,8 +133,179 @@ private fun RutaSvCategoryTile(
 }
 
 /**
- * Horizontal shortcut cards matching the Waze quick-access layout,
- * upgraded with lively illustrated cartoon icons in RutaSV Offline's palette.
+ * Subtle proud offline readiness indicator highlighting RutaSV Offline's core advantage.
+ */
+@Composable
+fun RutaSvOfflineReadyPill(modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            Text(
+                text = "Mapa listo sin datos • El Salvador",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+    }
+}
+
+/**
+ * Distinct 2x2 RutaSV quick-access dashboard replacing the horizontal Waze row.
+ */
+@Composable
+fun RutaSvQuickDashboardGrid(
+    savedPlaces: List<SavedPlaceEntity>,
+    onQuickHomeOrWork: (isWork: Boolean) -> Unit,
+    onOpenSavedPlaces: () -> Unit,
+    onOpenCrosshair: () -> Unit,
+    onOpenSavedPlace: (SavedPlaceEntity) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extraSaved = savedPlaces.filterNot {
+        it.category.equals("Casa", ignoreCase = true) ||
+            it.name.equals("Casa", ignoreCase = true) ||
+            it.category.equals("Trabajo", ignoreCase = true) ||
+            it.name.equals("Trabajo", ignoreCase = true)
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RutaSvDashboardTile(
+                label = "Casa",
+                subtitle = "Ir rápido",
+                testTagName = "quick_home_button",
+                onClick = { onQuickHomeOrWork(false) },
+                modifier = Modifier.weight(1f)
+            ) { HouseCartoonIcon(size = 26.dp) }
+
+            RutaSvDashboardTile(
+                label = "Trabajo",
+                subtitle = "Tu ruta diaria",
+                testTagName = "quick_work_button",
+                onClick = { onQuickHomeOrWork(true) },
+                modifier = Modifier.weight(1f)
+            ) { BriefcaseCartoonIcon(size = 26.dp) }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RutaSvDashboardTile(
+                label = "Guardados",
+                subtitle = if (savedPlaces.isEmpty()) "Ver lista" else "${savedPlaces.size} lugares",
+                testTagName = "dashboard_saved_button",
+                onClick = onOpenSavedPlaces,
+                modifier = Modifier.weight(1f)
+            ) { BookmarkCartoonIcon(size = 24.dp) }
+
+            RutaSvDashboardTile(
+                label = "Fijar pin",
+                subtitle = "Elegir en mapa",
+                testTagName = "dashboard_pin_button",
+                onClick = onOpenCrosshair,
+                modifier = Modifier.weight(1f)
+            ) { MapPinCartoonIcon(size = 24.dp) }
+        }
+
+        if (extraSaved.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                extraSaved.forEach { place ->
+                    RutaSvQuickCard(
+                        label = place.name,
+                        testTagName = "quick_saved_${place.id}",
+                        onClick = { onOpenSavedPlace(place) }
+                    ) {
+                        BookmarkCartoonIcon(size = 22.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RutaSvDashboardTile(
+    label: String,
+    subtitle: String,
+    testTagName: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconContent: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shadowElevation = 1.dp,
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .testTag(testTagName)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                iconContent()
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Horizontal shortcut cards kept for backward compatibility.
  */
 @Composable
 fun RutaSvQuickPlaceCardsRow(

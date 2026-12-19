@@ -69,6 +69,7 @@ import com.example.ui.components.KeepScreenOnEffect
 import com.example.ui.components.MapPinCartoonIcon
 import com.example.ui.components.NicknameEditorDialog
 import com.example.ui.components.RutaSvBuddyMascot
+import com.example.ui.components.RutaSvMascot
 import com.example.ui.components.SparkleStarCartoonIcon
 import com.example.ui.components.ThemeDayNightCartoonIcon
 import com.example.ui.components.VoiceCartoonIcon
@@ -86,6 +87,7 @@ fun SettingsScreen(
     manualUpdateStatusText: String?,
     onBack: () -> Unit,
     onSaveUserNickname: (String) -> Unit,
+    onSelectMascot: (RutaSvMascot) -> Unit,
     onSelectHomeOrWorkOnMap: (isWork: Boolean) -> Unit,
     onUseGpsForHomeOrWork: (isWork: Boolean) -> Unit,
     onDeletePlace: (Int) -> Unit,
@@ -179,7 +181,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RutaSvBuddyMascot(
-                                size = 68.dp,
+                                size = 80.dp,
                                 mood = BuddyMood.WAVING
                             )
                             Spacer(Modifier.width(14.dp))
@@ -218,6 +220,94 @@ fun SettingsScreen(
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 1b. Salvadoran Mascot Picker
+                item(key = "settings_mascot_picker") {
+                    SettingsSectionTitle("Elige tu mascota")
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val pairs = RutaSvMascot.entries.chunked(2)
+                            pairs.forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowItems.forEach { mascot ->
+                                        val selected = uiState.selectedMascot == mascot
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                            },
+                                            border = BorderStroke(
+                                                width = if (selected) 2.2.dp else 1.dp,
+                                                color = if (selected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .clickable { onSelectMascot(mascot) }
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("settings_mascot_${mascot.id}")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                RutaSvBuddyMascot(
+                                                    size = 90.dp,
+                                                    mood = if (selected) BuddyMood.READY else BuddyMood.HAPPY,
+                                                    mascot = mascot,
+                                                    interactive = false
+                                                )
+                                                Text(
+                                                    text = mascot.label,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (selected) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (selected) "Activa • ${mascot.subtitle}" else mascot.subtitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

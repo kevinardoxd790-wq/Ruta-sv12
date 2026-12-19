@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import com.example.data.local.OfflineBackupManager
 import com.example.navigation.OfflineNavigationController
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppInfoDialog
+import com.example.ui.components.LocalRutaSvMascot
 import com.example.ui.components.UpdateBannerOverlay
 import com.example.ui.screens.MapScreen
 import com.example.ui.screens.SavedPlacesScreen
@@ -144,11 +146,12 @@ class MainActivity : ComponentActivity() {
             }
 
             RutaSVTheme(darkTheme = uiState.isNightMode) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = RouteMap
-                    ) {
+                CompositionLocalProvider(LocalRutaSvMascot provides uiState.selectedMascot) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        NavHost(
+                            navController = navController,
+                            startDestination = RouteMap
+                        ) {
                         composable<RouteMap> {
                             MapScreen(
                                 uiState = uiState,
@@ -268,6 +271,7 @@ class MainActivity : ComponentActivity() {
                                 manualUpdateStatusText = manualUpdateStatusText,
                                 onBack = { navController.popBackStack() },
                                 onSaveUserNickname = viewModel::setUserNickname,
+                                onSelectMascot = viewModel::setSelectedMascot,
                                 onSelectHomeOrWorkOnMap = { isWork ->
                                     viewModel.startSelectHomeOrWork(isWork)
                                     navController.popBackStack()
@@ -321,6 +325,7 @@ class MainActivity : ComponentActivity() {
                             },
                             modifier = Modifier.align(Alignment.TopCenter)
                         )
+                    }
                     }
                 }
             }

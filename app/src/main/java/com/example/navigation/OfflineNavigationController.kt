@@ -35,6 +35,7 @@ import com.example.ui.CursorDisplayPosition
 import com.example.ui.MainUiState
 import com.example.ui.MapFocusTarget
 import com.example.ui.RouteOverviewBounds
+import com.example.ui.components.RutaSvMascot
 import com.example.ui.SelectedPoint
 import com.example.util.CoordinateParseResult
 import com.example.util.CoordinateParser
@@ -127,7 +128,12 @@ class OfflineNavigationController private constructor(context: Context) {
     private var latestTileHazards: List<OsmHazardPoint> = emptyList()
 
     init {
-        _uiState.update { it.copy(userNickname = loadUserNickname(appContext)) }
+        _uiState.update {
+            it.copy(
+                userNickname = loadUserNickname(appContext),
+                selectedMascot = loadSelectedMascot(appContext)
+            )
+        }
         startBackupSync()
         startAutoThemeScheduleObserver()
         preloadTrafficSignals()
@@ -1566,6 +1572,16 @@ class OfflineNavigationController private constructor(context: Context) {
         }
     }
 
+    fun setSelectedMascot(mascot: RutaSvMascot) {
+        saveSelectedMascot(appContext, mascot)
+        _uiState.update {
+            it.copy(
+                selectedMascot = mascot,
+                pendingMessage = "Mascota actualizada: ${mascot.label}"
+            )
+        }
+    }
+
     fun saveCurrentDestination(name: String, notes: String, category: String) {
         val dest = _uiState.value.destination ?: return
         val finalName = name.trim().ifEmpty { dest.label }
@@ -1651,8 +1667,9 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val CURRENT_POI_INDEX_VERSION = 3
         private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version_r2"
         private const val KEY_USER_NICKNAME = "user_nickname"
+        private const val KEY_SELECTED_MASCOT = "selected_mascot"
         private const val MAX_NICKNAME_LENGTH = 24
-        const val APP_RELEASE_VERSION = "1.16"
+        const val APP_RELEASE_VERSION = "1.18"
 
         internal fun sanitizeUserNickname(raw: String): String =
             raw.replace("\n", " ")
@@ -1671,6 +1688,18 @@ class OfflineNavigationController private constructor(context: Context) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_USER_NICKNAME, clean)
+                .apply()
+        }
+
+        internal fun loadSelectedMascot(context: Context): RutaSvMascot {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return RutaSvMascot.fromId(prefs.getString(KEY_SELECTED_MASCOT, RutaSvMascot.JALAPENO.id))
+        }
+
+        internal fun saveSelectedMascot(context: Context, mascot: RutaSvMascot) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_SELECTED_MASCOT, mascot.id)
                 .apply()
         }
 

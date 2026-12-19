@@ -136,6 +136,8 @@ import com.example.ui.components.PlayfulMenuIcon
 import com.example.ui.components.ReleaseNotesDialog
 import com.example.ui.components.RutaSvBuddyMascot
 import com.example.ui.components.RutaSvCategoryTilesRow
+import com.example.ui.components.RutaSvOfflineReadyPill
+import com.example.ui.components.RutaSvQuickDashboardGrid
 import com.example.ui.components.RutaSvQuickPlaceCardsRow
 import com.example.ui.components.SavePlaceDialog
 import com.example.ui.components.SparkleStarCartoonIcon
@@ -411,9 +413,10 @@ fun MapScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         tonalElevation = 0.dp,
-                        shadowElevation = 6.dp,
+                        shadowElevation = 5.dp,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.size(48.dp)
                     ) {
@@ -566,9 +569,10 @@ fun MapScreen(
                         }
                     } else {
                         Surface(
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(14.dp),
                             tonalElevation = 0.dp,
                             shadowElevation = 5.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             color = if (uiState.isNightMode) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surface
                         ) {
@@ -587,9 +591,10 @@ fun MapScreen(
                             }
                         }
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(14.dp),
                             tonalElevation = 0.dp,
                             shadowElevation = 5.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             color = MaterialTheme.colorScheme.surface
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -910,12 +915,12 @@ fun MapScreen(
                                 }
 
                                 Surface(
-                                    shape = RoundedCornerShape(50),
-                                    shadowElevation = 6.dp,
+                                    shape = RoundedCornerShape(14.dp),
+                                    shadowElevation = 5.dp,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
                                         .align(Alignment.Center)
-                                        .clip(RoundedCornerShape(50))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .clickable(onClick = onToggleProfile)
                                         .minimumInteractiveComponentSize()
                                         .testTag("waze_vehicle_pill")
@@ -2066,7 +2071,7 @@ private fun WazeSearchBottomSheet(
     val drawerHeightDp = maxDrawerHeightDp * expansionFraction.value
 
     Surface(
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
         tonalElevation = 0.dp,
         shadowElevation = 14.dp,
         color = MaterialTheme.colorScheme.surface,
@@ -2123,8 +2128,9 @@ private fun WazeSearchBottomSheet(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -2132,21 +2138,21 @@ private fun WazeSearchBottomSheet(
                             .fillMaxWidth()
                             .clickable(onClick = onOpenSearch)
                             .minimumInteractiveComponentSize()
-                            .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                            .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
                             .testTag("open_search_bar"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             Icons.Default.Search,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            text = "¿Adónde vas?",
+                            text = "¿Para dónde vamos?",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -2168,15 +2174,43 @@ private fun WazeSearchBottomSheet(
                 }
             }
 
-            // Expanded Waze-structured content styled for RutaSV Offline
+            // Expanded distinctive RutaSV Offline dashboard
             if (expansionFraction.value > 0.01f) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(drawerHeightDp)
-                        .padding(top = 14.dp)
+                        .padding(top = 12.dp)
                         .testTag("waze_pullup_history_panel")
                 ) {
+                    RutaSvOfflineReadyPill(
+                        modifier = Modifier.align(Alignment.Start)
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    RutaSvQuickDashboardGrid(
+                        savedPlaces = savedPlaces,
+                        onQuickHomeOrWork = { isWork ->
+                            settleSheet(false)
+                            onQuickHomeOrWork(isWork)
+                        },
+                        onOpenSavedPlaces = {
+                            settleSheet(false)
+                            onOpenSavedPlaces()
+                        },
+                        onOpenCrosshair = {
+                            settleSheet(false)
+                            onOpenCrosshair()
+                        },
+                        onOpenSavedPlace = { place ->
+                            settleSheet(false)
+                            onOpenSavedPlace(place)
+                        }
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
                     RutaSvCategoryTilesRow(
                         onOpenSavedPlaces = {
                             settleSheet(false)
@@ -2185,20 +2219,6 @@ private fun WazeSearchBottomSheet(
                         onSearchCategory = { categoryQuery ->
                             settleSheet(false)
                             onSearchCategory(categoryQuery)
-                        }
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-
-                    RutaSvQuickPlaceCardsRow(
-                        savedPlaces = savedPlaces,
-                        onQuickHomeOrWork = { isWork ->
-                            settleSheet(false)
-                            onQuickHomeOrWork(isWork)
-                        },
-                        onOpenSavedPlace = { place ->
-                            settleSheet(false)
-                            onOpenSavedPlace(place)
                         }
                     )
 
@@ -2352,9 +2372,8 @@ private fun WazeVerticalMenuDrawer(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RutaSvBuddyMascot(
-                            size = 64.dp,
-                            mood = BuddyMood.WAVING,
-                            bodyColor = Color(0xFF67E8F9)
+                            size = 82.dp,
+                            mood = BuddyMood.WAVING
                         )
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {

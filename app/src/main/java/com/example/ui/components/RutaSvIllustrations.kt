@@ -62,229 +62,16 @@ fun RutaSvBuddyMascot(
     mood: BuddyMood = BuddyMood.HAPPY,
     bodyColor: Color = Color(0xFF6CE5F7),
     cheekColor: Color = Color(0xFFFB7185),
-    interactive: Boolean = true
+    interactive: Boolean = true,
+    mascot: RutaSvMascot = LocalRutaSvMascot.current
 ) {
-    val infinite = rememberInfiniteTransition(label = "rutasv_buddy")
-    val bobOffset by infinite.animateFloat(
-        initialValue = -2.8f,
-        targetValue = 2.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "buddy_bob"
+    SalvadoranMascotCanvas(
+        mascot = mascot,
+        mood = mood,
+        modifier = modifier,
+        size = size,
+        interactive = interactive
     )
-    val squash by infinite.animateFloat(
-        initialValue = 1.03f,
-        targetValue = 0.97f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1050, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "buddy_squash"
-    )
-    val tiltDeg by infinite.animateFloat(
-        initialValue = -3.8f,
-        targetValue = 3.8f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "buddy_tilt"
-    )
-    val antennaGlow by infinite.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 820, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "buddy_antenna"
-    )
-
-    var tapTick by remember { mutableIntStateOf(0) }
-    var isExcited by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tapTick) {
-        if (tapTick > 0) {
-            isExcited = 1
-            delay(460)
-            isExcited = 0
-        }
-    }
-
-    val scaleBonus = if (isExcited > 0) 1.15f else 1.0f
-    val extraRotation = if (isExcited > 0) -11f else 0f
-
-    val clickModifier = if (interactive) {
-        Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null
-        ) { tapTick++ }
-    } else {
-        Modifier
-    }
-
-    Canvas(
-        modifier = modifier
-            .size(size)
-            .then(clickModifier)
-            .graphicsLayer {
-                translationY = bobOffset * density
-                rotationZ = tiltDeg + extraRotation
-                scaleX = (2f - squash) * scaleBonus
-                scaleY = squash * scaleBonus
-            }
-    ) {
-        val w = this.size.width
-        val h = this.size.height
-        val stroke = (w * 0.068f).coerceAtLeast(2.2f)
-
-        // Soft bouncy ground shadow
-        drawOval(
-            color = Color(0x240F172A),
-            topLeft = Offset(w * 0.16f, h * 0.87f),
-            size = Size(w * 0.68f, h * 0.095f)
-        )
-
-        // Tiny glowing GPS antenna pin on top
-        drawLine(
-            color = InkOutline,
-            start = Offset(w * 0.50f, h * 0.24f),
-            end = Offset(w * 0.50f, h * 0.115f),
-            strokeWidth = stroke * 0.82f,
-            cap = StrokeCap.Round
-        )
-        drawCircle(
-            color = Color(0xFF00D1B2).copy(alpha = 0.28f * antennaGlow),
-            radius = w * 0.115f,
-            center = Offset(w * 0.50f, h * 0.10f)
-        )
-        drawCircle(
-            color = Color(0xFF2EE6C9),
-            radius = w * 0.072f,
-            center = Offset(w * 0.50f, h * 0.10f)
-        )
-        drawCircle(
-            color = InkOutline,
-            radius = w * 0.072f,
-            center = Offset(w * 0.50f, h * 0.10f),
-            style = Stroke(width = stroke * 0.68f)
-        )
-
-        // Chunky rounded wheels
-        val wheelR = w * 0.105f
-        val wheelY = h * 0.81f
-        drawCircle(color = InkOutline, radius = wheelR, center = Offset(w * 0.33f, wheelY))
-        drawCircle(color = Color.White, radius = wheelR * 0.34f, center = Offset(w * 0.33f, wheelY))
-        drawCircle(color = InkOutline, radius = wheelR, center = Offset(w * 0.69f, wheelY))
-        drawCircle(color = Color.White, radius = wheelR * 0.34f, center = Offset(w * 0.69f, wheelY))
-
-        // Plump friendly buddy silhouette
-        val bodyPath = Path().apply {
-            moveTo(w * 0.11f, h * 0.63f)
-            cubicTo(w * 0.09f, h * 0.36f, w * 0.25f, h * 0.21f, w * 0.50f, h * 0.21f)
-            cubicTo(w * 0.76f, h * 0.21f, w * 0.91f, h * 0.36f, w * 0.89f, h * 0.63f)
-            cubicTo(w * 0.87f, h * 0.78f, w * 0.74f, h * 0.81f, w * 0.50f, h * 0.81f)
-            cubicTo(w * 0.25f, h * 0.81f, w * 0.13f, h * 0.78f, w * 0.11f, h * 0.63f)
-            close()
-        }
-        drawPath(bodyPath, color = bodyColor)
-
-        // Subtle warm bottom shading for 3D sticker depth
-        drawOval(
-            color = Color(0xFF0099CC).copy(alpha = 0.20f),
-            topLeft = Offset(w * 0.14f, h * 0.63f),
-            size = Size(w * 0.72f, h * 0.18f)
-        )
-
-        // Glossy jelly highlight bubble
-        drawOval(
-            color = Color.White.copy(alpha = 0.72f),
-            topLeft = Offset(w * 0.24f, h * 0.28f),
-            size = Size(w * 0.22f, h * 0.10f)
-        )
-        drawCircle(
-            color = Color.White.copy(alpha = 0.65f),
-            radius = w * 0.032f,
-            center = Offset(w * 0.51f, h * 0.30f)
-        )
-
-        // Thick bold cartoon outline
-        drawPath(
-            path = bodyPath,
-            color = InkOutline,
-            style = Stroke(width = stroke, join = StrokeJoin.Round, cap = StrokeCap.Round)
-        )
-
-        // Rosy plump cheeks
-        drawOval(
-            color = cheekColor.copy(alpha = 0.62f),
-            topLeft = Offset(w * 0.20f, h * 0.56f),
-            size = Size(w * 0.13f, h * 0.085f)
-        )
-        drawOval(
-            color = cheekColor.copy(alpha = 0.62f),
-            topLeft = Offset(w * 0.68f, h * 0.56f),
-            size = Size(w * 0.13f, h * 0.085f)
-        )
-
-        // Expressive eyes
-        val eyeStroke = Stroke(width = stroke * 0.85f, cap = StrokeCap.Round)
-        drawArc(
-            color = InkOutline,
-            startAngle = 195f,
-            sweepAngle = 150f,
-            useCenter = false,
-            topLeft = Offset(w * 0.28f, h * 0.42f),
-            size = Size(w * 0.15f, h * 0.13f),
-            style = eyeStroke
-        )
-        if (mood == BuddyMood.WAVING || isExcited > 0) {
-            drawCircle(
-                color = InkOutline,
-                radius = w * 0.048f,
-                center = Offset(w * 0.65f, h * 0.485f)
-            )
-            drawCircle(
-                color = Color.White,
-                radius = w * 0.018f,
-                center = Offset(w * 0.635f, h * 0.468f)
-            )
-        } else {
-            drawArc(
-                color = InkOutline,
-                startAngle = 195f,
-                sweepAngle = 150f,
-                useCenter = false,
-                topLeft = Offset(w * 0.57f, h * 0.42f),
-                size = Size(w * 0.15f, h * 0.13f),
-                style = eyeStroke
-            )
-        }
-
-        // Joyful chunky open smile
-        val mouthPath = Path().apply {
-            moveTo(w * 0.36f, h * 0.58f)
-            lineTo(w * 0.65f, h * 0.58f)
-            cubicTo(w * 0.64f, h * 0.74f, w * 0.37f, h * 0.74f, w * 0.36f, h * 0.58f)
-            close()
-        }
-        drawPath(mouthPath, color = Color(0xFF7F1D1D))
-        drawOval(
-            color = Color(0xFFFB7185),
-            topLeft = Offset(w * 0.43f, h * 0.645f),
-            size = Size(w * 0.16f, h * 0.07f)
-        )
-        drawPath(
-            mouthPath,
-            color = InkOutline,
-            style = Stroke(width = stroke * 0.68f, join = StrokeJoin.Round)
-        )
-
-        if (mood == BuddyMood.READY) {
-            drawMiniSparkle(Offset(w * 0.89f, h * 0.22f), w * 0.085f, Color(0xFFFACC15))
-        }
-    }
 }
 
 private fun DrawScope.drawMiniSparkle(
@@ -308,49 +95,70 @@ fun HouseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val s = (w * 0.085f).coerceAtLeast(1.9f)
+        val s = (w * 0.082f).coerceAtLeast(1.8f)
 
+        // Warm adobe Salvadoran wall
         val walls = Path().apply {
-            moveTo(w * 0.17f, h * 0.48f)
+            moveTo(w * 0.16f, h * 0.48f)
             lineTo(w * 0.50f, h * 0.20f)
-            lineTo(w * 0.83f, h * 0.48f)
-            lineTo(w * 0.83f, h * 0.84f)
-            lineTo(w * 0.17f, h * 0.84f)
+            lineTo(w * 0.84f, h * 0.48f)
+            lineTo(w * 0.84f, h * 0.85f)
+            lineTo(w * 0.16f, h * 0.85f)
             close()
         }
-        drawPath(walls, color = Color(0xFFFFF1E0))
+        drawPath(walls, color = Color(0xFFFFF4DC))
+        // Warm cream wall with cozy coral base trim
+        drawPath(walls, color = Color(0xFFFFF7ED))
+        drawRect(
+            color = Color(0xFF009E8C),
+            topLeft = Offset(w * 0.16f, h * 0.75f),
+            size = Size(w * 0.68f, h * 0.10f)
+        )
         drawPath(walls, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
 
-        // Chunky warm door
+        // Rounded cozy teal door
         drawRoundRect(
-            color = Color(0xFFFF8A4C),
-            topLeft = Offset(w * 0.41f, h * 0.55f),
-            size = Size(w * 0.18f, h * 0.29f),
-            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
+            color = Color(0xFF009E8C),
+            topLeft = Offset(w * 0.40f, h * 0.52f),
+            size = Size(w * 0.20f, h * 0.33f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
         )
         drawRoundRect(
             color = InkOutline,
-            topLeft = Offset(w * 0.41f, h * 0.55f),
-            size = Size(w * 0.18f, h * 0.29f),
-            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
-            style = Stroke(width = s * 0.78f)
+            topLeft = Offset(w * 0.40f, h * 0.52f),
+            size = Size(w * 0.20f, h * 0.33f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            style = Stroke(width = s * 0.72f)
         )
+        drawCircle(color = Color(0xFFFDE047), radius = w * 0.025f, center = Offset(w * 0.54f, h * 0.69f))
 
-        // Plump coral-red roof with ink edge
+        // Little bougainvillea dot beside the door
+        drawCircle(color = Color(0xFF22C55E), radius = w * 0.06f, center = Offset(w * 0.25f, h * 0.79f))
+        drawCircle(color = Color(0xFFEC4899), radius = w * 0.036f, center = Offset(w * 0.23f, h * 0.76f))
+
+        // Terracotta clay-tile roof (tejas)
         val roof = Path().apply {
-            moveTo(w * 0.09f, h * 0.50f)
-            lineTo(w * 0.50f, h * 0.14f)
-            lineTo(w * 0.91f, h * 0.50f)
+            moveTo(w * 0.08f, h * 0.50f)
+            lineTo(w * 0.50f, h * 0.13f)
+            lineTo(w * 0.92f, h * 0.50f)
         }
         drawPath(
             roof,
             color = InkOutline,
-            style = Stroke(width = s * 2.35f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = s * 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         drawPath(
             roof,
-            color = Color(0xFFFF6B57),
-            style = Stroke(width = s * 1.35f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            color = Color(0xFFD95B26),
+            style = Stroke(width = s * 1.45f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Roof ridge highlight
+        drawLine(
+            color = Color(0xFFFDBA74),
+            start = Offset(w * 0.22f, h * 0.40f),
+            end = Offset(w * 0.48f, h * 0.18f),
+            strokeWidth = s * 0.55f,
+            cap = StrokeCap.Round
         )
     }
 }
@@ -360,57 +168,57 @@ fun BriefcaseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val s = (w * 0.085f).coerceAtLeast(1.9f)
+        val s = (w * 0.082f).coerceAtLeast(1.8f)
 
         // Rounded handle
         drawRoundRect(
             color = InkOutline,
-            topLeft = Offset(w * 0.34f, h * 0.16f),
+            topLeft = Offset(w * 0.34f, h * 0.15f),
             size = Size(w * 0.32f, h * 0.22f),
             cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
             style = Stroke(width = s * 1.0f)
         )
-        // Plump body
+        // Warm caramel leather body (clean, non-patriotic)
         drawRoundRect(
-            color = Color(0xFFC25B00),
-            topLeft = Offset(w * 0.10f, h * 0.31f),
-            size = Size(w * 0.80f, h * 0.54f),
+            color = Color(0xFFD97706),
+            topLeft = Offset(w * 0.10f, h * 0.30f),
+            size = Size(w * 0.80f, h * 0.55f),
             cornerRadius = CornerRadius(w * 0.16f, w * 0.16f)
         )
+        // Top flap gleam
         drawRoundRect(
-            color = Color(0xFFFF981A),
-            topLeft = Offset(w * 0.10f, h * 0.31f),
-            size = Size(w * 0.80f, h * 0.27f),
-            cornerRadius = CornerRadius(w * 0.16f, w * 0.16f)
+            color = Color(0xFFF59E0B),
+            topLeft = Offset(w * 0.10f, h * 0.30f),
+            size = Size(w * 0.80f, h * 0.26f),
+            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f)
         )
-        // Shine pill
         drawLine(
-            color = Color(0xFFFFE5B4),
-            start = Offset(w * 0.22f, h * 0.40f),
-            end = Offset(w * 0.42f, h * 0.40f),
+            color = Color(0xFFFEF3C7),
+            start = Offset(w * 0.22f, h * 0.39f),
+            end = Offset(w * 0.42f, h * 0.39f),
             strokeWidth = s * 0.7f,
             cap = StrokeCap.Round
         )
         drawRoundRect(
             color = InkOutline,
-            topLeft = Offset(w * 0.10f, h * 0.31f),
-            size = Size(w * 0.80f, h * 0.54f),
+            topLeft = Offset(w * 0.10f, h * 0.30f),
+            size = Size(w * 0.80f, h * 0.55f),
             cornerRadius = CornerRadius(w * 0.16f, w * 0.16f),
             style = Stroke(width = s)
         )
-        // Bright gold clasp
+        // Bright gold badge clasp
         drawRoundRect(
-            color = Color(0xFFFFE042),
-            topLeft = Offset(w * 0.42f, h * 0.48f),
-            size = Size(w * 0.16f, h * 0.16f),
-            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
+            color = Color(0xFFFACC15),
+            topLeft = Offset(w * 0.41f, h * 0.46f),
+            size = Size(w * 0.18f, h * 0.18f),
+            cornerRadius = CornerRadius(w * 0.07f, w * 0.07f)
         )
         drawRoundRect(
             color = InkOutline,
-            topLeft = Offset(w * 0.42f, h * 0.48f),
-            size = Size(w * 0.16f, h * 0.16f),
-            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
-            style = Stroke(width = s * 0.75f)
+            topLeft = Offset(w * 0.41f, h * 0.46f),
+            size = Size(w * 0.18f, h * 0.18f),
+            cornerRadius = CornerRadius(w * 0.07f, w * 0.07f),
+            style = Stroke(width = s * 0.72f)
         )
     }
 }
@@ -420,26 +228,28 @@ fun BookmarkCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val s = (w * 0.085f).coerceAtLeast(1.9f)
+        val s = (w * 0.082f).coerceAtLeast(1.8f)
         val path = Path().apply {
-            moveTo(w * 0.21f, h * 0.19f)
-            quadraticTo(w * 0.21f, h * 0.12f, w * 0.29f, h * 0.12f)
-            lineTo(w * 0.71f, h * 0.12f)
-            quadraticTo(w * 0.79f, h * 0.12f, w * 0.79f, h * 0.19f)
-            lineTo(w * 0.79f, h * 0.85f)
+            moveTo(w * 0.19f, h * 0.18f)
+            quadraticTo(w * 0.19f, h * 0.11f, w * 0.28f, h * 0.11f)
+            lineTo(w * 0.72f, h * 0.11f)
+            quadraticTo(w * 0.81f, h * 0.11f, w * 0.81f, h * 0.18f)
+            lineTo(w * 0.81f, h * 0.86f)
             lineTo(w * 0.50f, h * 0.67f)
-            lineTo(w * 0.21f, h * 0.85f)
+            lineTo(w * 0.19f, h * 0.86f)
             close()
         }
-        drawPath(path, color = Color(0xFFFF7A1A))
+        // Vibrant coral-orange bookmark ribbon (clean, non-patriotic)
+        drawPath(path, color = Color(0xFFFF6B4A))
         drawLine(
-            color = Color(0xFFFFDFB8),
-            start = Offset(w * 0.34f, h * 0.24f),
-            end = Offset(w * 0.34f, h * 0.58f),
-            strokeWidth = s * 0.85f,
+            color = Color(0xFFFFE4DC),
+            start = Offset(w * 0.33f, h * 0.24f),
+            end = Offset(w * 0.33f, h * 0.56f),
+            strokeWidth = s * 0.8f,
             cap = StrokeCap.Round
         )
         drawPath(path, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
+        drawMiniSparkle(Offset(w * 0.53f, h * 0.38f), w * 0.135f, Color(0xFFFDE047))
     }
 }
 
@@ -499,67 +309,51 @@ fun FoodCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val s = (w * 0.085f).coerceAtLeast(1.8f)
+        val s = (w * 0.08f).coerceAtLeast(1.8f)
 
-        // Fork
-        drawLine(
-            color = Color(0xFF38BDF8),
-            start = Offset(w * 0.32f, h * 0.46f),
-            end = Offset(w * 0.32f, h * 0.84f),
-            strokeWidth = s * 1.55f,
-            cap = StrokeCap.Round
-        )
-        drawArc(
-            color = InkOutline,
-            startAngle = 0f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = Offset(w * 0.19f, h * 0.22f),
-            size = Size(w * 0.26f, h * 0.25f),
-            style = Stroke(width = s * 0.88f, cap = StrokeCap.Round)
-        )
-        listOf(0.21f, 0.32f, 0.43f).forEach { x ->
+        // Steam wisps
+        listOf(0.36f, 0.58f).forEach { x ->
             drawLine(
-                color = InkOutline,
-                start = Offset(w * x, h * 0.14f),
-                end = Offset(w * x, h * 0.34f),
-                strokeWidth = s * 0.82f,
+                color = Color(0xFF94A3B8),
+                start = Offset(w * x, h * 0.24f),
+                end = Offset(w * (x + 0.03f), h * 0.12f),
+                strokeWidth = s * 0.7f,
                 cap = StrokeCap.Round
             )
         }
-        drawLine(
-            color = InkOutline,
-            start = Offset(w * 0.32f, h * 0.46f),
-            end = Offset(w * 0.32f, h * 0.84f),
-            strokeWidth = s * 0.80f,
-            cap = StrokeCap.Round
-        )
-
-        // Spoon
-        drawLine(
-            color = Color(0xFFFF8A4C),
-            start = Offset(w * 0.69f, h * 0.48f),
-            end = Offset(w * 0.69f, h * 0.84f),
-            strokeWidth = s * 1.55f,
-            cap = StrokeCap.Round
-        )
+        // Plate
         drawOval(
-            color = Color(0xFF67E8F9),
-            topLeft = Offset(w * 0.56f, h * 0.14f),
-            size = Size(w * 0.26f, h * 0.35f)
+            color = Color(0xFFE0F2FE),
+            topLeft = Offset(w * 0.09f, h * 0.44f),
+            size = Size(w * 0.82f, h * 0.40f)
         )
         drawOval(
             color = InkOutline,
-            topLeft = Offset(w * 0.56f, h * 0.14f),
-            size = Size(w * 0.26f, h * 0.35f),
+            topLeft = Offset(w * 0.09f, h * 0.44f),
+            size = Size(w * 0.82f, h * 0.40f),
+            style = Stroke(width = s * 0.85f)
+        )
+        // Golden Salvadoran pupusa
+        drawOval(
+            color = Color(0xFFF5C06B),
+            topLeft = Offset(w * 0.18f, h * 0.32f),
+            size = Size(w * 0.64f, h * 0.40f)
+        )
+        drawOval(
+            color = Color(0xFF92400E).copy(alpha = 0.5f),
+            topLeft = Offset(w * 0.31f, h * 0.41f),
+            size = Size(w * 0.12f, h * 0.07f)
+        )
+        drawOval(
+            color = Color(0xFFEF4444),
+            topLeft = Offset(w * 0.52f, h * 0.43f),
+            size = Size(w * 0.16f, h * 0.11f)
+        )
+        drawOval(
+            color = InkOutline,
+            topLeft = Offset(w * 0.18f, h * 0.32f),
+            size = Size(w * 0.64f, h * 0.40f),
             style = Stroke(width = s * 0.88f)
-        )
-        drawLine(
-            color = InkOutline,
-            start = Offset(w * 0.69f, h * 0.48f),
-            end = Offset(w * 0.69f, h * 0.84f),
-            strokeWidth = s * 0.80f,
-            cap = StrokeCap.Round
         )
     }
 }
@@ -604,28 +398,31 @@ fun ParkCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val s = (w * 0.08f).coerceAtLeast(1.8f)
-        drawRoundRect(
-            color = Color(0xFF92400E),
-            topLeft = Offset(w * 0.42f, h * 0.54f),
-            size = Size(w * 0.16f, h * 0.31f),
-            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
+        val s = (w * 0.08f).coerceAtLeast(1.7f)
+        // Iconic Salvadoran green volcano
+        val volcano = Path().apply {
+            moveTo(w * 0.08f, h * 0.82f)
+            lineTo(w * 0.37f, h * 0.25f)
+            lineTo(w * 0.53f, h * 0.25f)
+            lineTo(w * 0.80f, h * 0.82f)
+            close()
+        }
+        drawPath(volcano, color = Color(0xFF16A34A))
+        drawPath(volcano, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
+        // Fluffy cloud puff above crater
+        drawCircle(color = Color.White, radius = w * 0.09f, center = Offset(w * 0.45f, h * 0.16f))
+        drawCircle(color = InkOutline, radius = w * 0.09f, center = Offset(w * 0.45f, h * 0.16f), style = Stroke(width = s * 0.55f))
+        // Pink Maquilishuat tree on the right
+        drawLine(
+            color = Color(0xFF78350F),
+            start = Offset(w * 0.78f, h * 0.84f),
+            end = Offset(w * 0.78f, h * 0.56f),
+            strokeWidth = s * 1.1f,
+            cap = StrokeCap.Round
         )
-        drawRoundRect(
-            color = InkOutline,
-            topLeft = Offset(w * 0.42f, h * 0.54f),
-            size = Size(w * 0.16f, h * 0.31f),
-            cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
-            style = Stroke(width = s * 0.85f)
-        )
-        drawCircle(color = Color(0xFF22C55E), radius = w * 0.23f, center = Offset(w * 0.32f, h * 0.45f))
-        drawCircle(color = Color(0xFF4ADE80), radius = w * 0.23f, center = Offset(w * 0.68f, h * 0.45f))
-        drawCircle(color = Color(0xFF16A34A), radius = w * 0.26f, center = Offset(w * 0.50f, h * 0.30f))
-        drawCircle(color = InkOutline, radius = w * 0.23f, center = Offset(w * 0.32f, h * 0.45f), style = Stroke(width = s * 0.85f))
-        drawCircle(color = InkOutline, radius = w * 0.23f, center = Offset(w * 0.68f, h * 0.45f), style = Stroke(width = s * 0.85f))
-        drawCircle(color = InkOutline, radius = w * 0.26f, center = Offset(w * 0.50f, h * 0.30f), style = Stroke(width = s * 0.85f))
-        drawCircle(color = Color(0xFF34D399), radius = w * 0.22f, center = Offset(w * 0.50f, h * 0.41f))
-        drawCircle(color = Color(0xFFBBF7D0), radius = w * 0.06f, center = Offset(w * 0.40f, h * 0.26f))
+        drawCircle(color = Color(0xFFF472B6), radius = w * 0.17f, center = Offset(w * 0.78f, h * 0.49f))
+        drawCircle(color = Color(0xFFFBCFE8), radius = w * 0.065f, center = Offset(w * 0.73f, h * 0.44f))
+        drawCircle(color = InkOutline, radius = w * 0.17f, center = Offset(w * 0.78f, h * 0.49f), style = Stroke(width = s * 0.75f))
     }
 }
 
@@ -714,10 +511,10 @@ fun MapPinCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
             lineTo(w * 0.74f, h * 0.52f)
             close()
         }
-        drawPath(pin, color = Color(0xFFFF5A5F))
+        drawPath(pin, color = Color(0xFFEF4444))
         drawPath(pin, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
-        drawCircle(color = Color.White, radius = w * 0.145f, center = Offset(w * 0.50f, h * 0.39f))
-        drawCircle(color = InkOutline, radius = w * 0.145f, center = Offset(w * 0.50f, h * 0.39f), style = Stroke(width = s * 0.72f))
+        drawCircle(color = Color.White, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.39f))
+        drawCircle(color = InkOutline, radius = w * 0.16f, center = Offset(w * 0.50f, h * 0.39f), style = Stroke(width = s * 0.65f))
     }
 }
 
@@ -728,7 +525,7 @@ fun ClipboardCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
         val h = this.size.height
         val s = (w * 0.082f).coerceAtLeast(1.8f)
         drawRoundRect(
-            color = Color(0xFFBAE6FD),
+            color = Color(0xFFE0F7F4),
             topLeft = Offset(w * 0.18f, h * 0.20f),
             size = Size(w * 0.64f, h * 0.67f),
             cornerRadius = CornerRadius(w * 0.13f, w * 0.13f)
@@ -741,7 +538,7 @@ fun ClipboardCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
             style = Stroke(width = s)
         )
         drawRoundRect(
-            color = Color(0xFF0099FF),
+            color = Color(0xFF009E8C),
             topLeft = Offset(w * 0.34f, h * 0.11f),
             size = Size(w * 0.32f, h * 0.16f),
             cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
@@ -753,9 +550,9 @@ fun ClipboardCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
             cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
             style = Stroke(width = s * 0.78f)
         )
-        listOf(0.43f, 0.57f, 0.71f).forEachIndexed { idx, y ->
+        listOf(0.45f, 0.59f, 0.73f).forEachIndexed { idx, y ->
             drawLine(
-                color = InkOutline,
+                color = if (idx == 0) Color(0xFF009E8C) else InkOutline,
                 start = Offset(w * 0.31f, h * y),
                 end = Offset(w * if (idx == 2) 0.56f else 0.69f, h * y),
                 strokeWidth = s * 0.8f,
@@ -808,8 +605,8 @@ fun GearCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp, animate: Bo
             path.lineTo(p4.x, p4.y)
         }
         path.close()
-        drawPath(path, color = Color(0xFF94A3B8))
-        drawCircle(color = Color(0xFFCBD5E1), radius = innerR * 0.92f, center = c)
+        drawPath(path, color = Color(0xFF009E8C))
+        drawCircle(color = Color(0xFFF59E0B), radius = innerR * 0.88f, center = c)
         drawPath(path, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
         drawCircle(color = Color.White, radius = w * 0.145f, center = c)
         drawCircle(color = InkOutline, radius = w * 0.145f, center = c, style = Stroke(width = s * 0.85f))

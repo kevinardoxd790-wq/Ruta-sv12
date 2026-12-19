@@ -628,14 +628,37 @@ class BlockedTurnAndDetourTest {
     }
 
     @Test
-    fun releaseNotesVersionIs116AndPersistsDismissal() {
+    fun releaseNotesVersionIs118AndPersistsDismissal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.16", OfflineNavigationController.APP_RELEASE_VERSION)
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.16"))
+        assertEquals("1.18", OfflineNavigationController.APP_RELEASE_VERSION)
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.18"))
 
-        OfflineNavigationController.markReleaseNotesSeen(app, "1.16")
-        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.16"))
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.17"))
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.18")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.18"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.19"))
+    }
+
+    @Test
+    fun selectedMascotDefaultsToJalapenoAndPersistsLocally() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals(
+            com.example.ui.components.RutaSvMascot.JALAPENO,
+            OfflineNavigationController.loadSelectedMascot(app)
+        )
+        listOf(
+            com.example.ui.components.RutaSvMascot.PLATANITOS,
+            com.example.ui.components.RutaSvMascot.MAX_MANI,
+            com.example.ui.components.RutaSvMascot.PUPUSAS,
+            com.example.ui.components.RutaSvMascot.FRUTSI,
+            com.example.ui.components.RutaSvMascot.NACHO
+        ).forEach { mascot ->
+            OfflineNavigationController.saveSelectedMascot(app, mascot)
+            assertEquals(mascot, OfflineNavigationController.loadSelectedMascot(app))
+        }
+        assertEquals(
+            com.example.ui.components.RutaSvMascot.JALAPENO,
+            com.example.ui.components.RutaSvMascot.fromId("desconocida")
+        )
     }
 
     @Test
@@ -728,43 +751,43 @@ class BlockedTurnAndDetourTest {
     @Test
     fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.16", GitHubAppUpdater.getInstalledVersionName(app))
+        assertEquals("1.18", GitHubAppUpdater.getInstalledVersionName(app))
 
-        assertEquals("1.16", GitHubAppUpdater.normalizeVersionTag("v1.16"))
+        assertEquals("1.18", GitHubAppUpdater.normalizeVersionTag("v1.18"))
         assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
 
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.16", "1.0.9"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.16", "1.15"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.17", "1.16"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.16.1", "1.16"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.16"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.16", "1.16"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.15", "1.16"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.18", "1.0.9"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.18", "1.17"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.19", "1.18"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.18.1", "1.18"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.18"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.18", "1.18"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.17", "1.18"))
 
         val validJson = """
             {
-              "tag_name": "v1.17",
+              "tag_name": "v1.19",
               "draft": false,
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.17/checksums.txt"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.19/checksums.txt"
                 },
                 {
                   "name": "RutaSV-Offline-release.apk",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.17/RutaSV-Offline-release.apk"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.19/RutaSV-Offline-release.apk"
                 }
               ]
             }
         """.trimIndent()
         val parsed = GitHubAppUpdater.parseLatestReleaseJson(validJson)
         assertNotNull(parsed)
-        assertEquals("1.17", parsed!!.remoteVersion)
+        assertEquals("1.19", parsed!!.remoteVersion)
         assertEquals(
-            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.17/RutaSV-Offline-release.apk",
+            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.19/RutaSV-Offline-release.apk",
             parsed.apkDownloadUrl
         )
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.16"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.18"))
 
         // Untrusted non-GitHub or HTTP URL must be rejected
         val untrustedJson = """

@@ -141,7 +141,7 @@ fun LocationInputSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
         ) {
             KeepScreenOnEffect()
             Column(
@@ -151,22 +151,21 @@ fun LocationInputSheet(
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 20.dp)
             ) {
-                // Pill-shaped editable search bar matching the collapsed/expanded Waze-style sheet
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(12.dp))
@@ -178,9 +177,9 @@ fun LocationInputSheet(
                         ) {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = "¿Adónde vas?",
+                                    text = "¿Para dónde vamos?",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -246,6 +245,22 @@ fun LocationInputSheet(
                 Spacer(Modifier.height(14.dp))
 
                 if (query.trim().isEmpty()) {
+                    RutaSvOfflineReadyPill()
+                    Spacer(Modifier.height(10.dp))
+                    RutaSvQuickDashboardGrid(
+                        savedPlaces = savedPlaces,
+                        onQuickHomeOrWork = onQuickHomeOrWork,
+                        onOpenSavedPlaces = {
+                            onDismiss()
+                            onOpenSavedPlaces()
+                        },
+                        onOpenCrosshair = {
+                            onDismiss()
+                            onOpenCrosshair()
+                        },
+                        onOpenSavedPlace = onOpenSavedPlace
+                    )
+                    Spacer(Modifier.height(12.dp))
                     RutaSvCategoryTilesRow(
                         onOpenSavedPlaces = {
                             onDismiss()
@@ -257,15 +272,6 @@ fun LocationInputSheet(
                     )
                     Spacer(Modifier.height(12.dp))
                 }
-
-                // Horizontal quick-access cards (Casa, Trabajo, other saved places)
-                RutaSvQuickPlaceCardsRow(
-                    savedPlaces = savedPlaces,
-                    onQuickHomeOrWork = onQuickHomeOrWork,
-                    onOpenSavedPlace = onOpenSavedPlace
-                )
-
-                Spacer(Modifier.height(12.dp))
 
             // Instant Coordinate Recognition Card with local naming
             when (val currentResult = parseResult) {

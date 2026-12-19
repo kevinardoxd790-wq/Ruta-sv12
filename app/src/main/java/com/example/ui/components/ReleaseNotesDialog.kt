@@ -82,28 +82,22 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
+            icon = Icons.Default.Person,
+            circleColor = Color(0xFF009E8C),
+            title = "6 mascotas animadas y legibles",
+            description = "Ahora se lee clarito qué es cada una: Jalapeños, Nachos, Platanitos, Max Maní, Frutsi de uva y Pupusa. ¡Elige la tuya en Configuración!"
+        ),
+        ReleaseFeatureItem(
             icon = Icons.Default.Settings,
-            circleColor = Color(0xFF0099FF),
-            title = "Nueva pantalla de Configuración",
-            description = "Edita tu nombre o apodo, cambia Casa y Trabajo en el mapa o con tu GPS, modo noche, voz y modo de viaje en un solo lugar."
+            circleColor = Color(0xFFF59E0B),
+            title = "Identidad propia RutaSV",
+            description = "Nueva paleta turquesa y azul marino, panel 2×2 (Casa, Trabajo, Guardados, Fijar pin), botón «¿Para dónde vamos?» y aviso de mapa listo sin datos."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.MyLocation,
-            circleColor = Color(0xFF22C55E),
-            title = "Mapa siempre blanco + zonas verdes",
-            description = "Quitamos el fondo azulado del mapa y de los botones: ahora las calles y el fondo se ven blancos puros con parques y bosques bien verdes."
-        ),
-        ReleaseFeatureItem(
-            icon = Icons.Default.Person,
-            circleColor = Color(0xFFF59E0B),
-            title = "Tipografía redondeada",
-            description = "Renovamos los títulos y textos con estilo redondeado y amigable (Fredoka y Nunito) para leer rutas y menús mucho más cómodo."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.Flag,
-            circleColor = Color(0xFFEC4899),
-            title = "Íconos y mascota más animados",
-            description = "Rediseñamos la mascota RutaSV y los íconos estilo sticker con bordes gruesos, brillo y movimiento al tocarlos."
+            circleColor = Color(0xFF0F2942),
+            title = "Íconos limpios sin tema patrio",
+            description = "Quitamos las franjas patrias y dejamos el mapa blanco con zonas verdes y la flecha de navegación exactamente iguales."
         )
     )
 
