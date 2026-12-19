@@ -433,7 +433,7 @@ fun LocationInputSheet(
                         PlaceSuggestionRow(
                             title = searched.name,
                             subtitle = "${searched.category} • ${searched.subtitle}",
-                            distanceLabel = if (searched.searchCount > 1) "${searched.searchCount}x" else null,
+                            distanceLabel = null,
                             leadingIcon = AppIcons.History,
                             highlighted = false,
                             onClick = {
@@ -464,9 +464,9 @@ fun LocationInputSheet(
                     items(recentHistory, key = { "hist_sheet_${it.id}" }) { hist ->
                         PlaceSuggestionRow(
                             title = hist.destinationLabel,
-                            subtitle = "Desde ${hist.originLabel} • ${MainViewModel.formatDistance(hist.distanceMeters)}",
-                            distanceLabel = MainViewModel.formatDuration(hist.durationMillis),
-                            leadingIcon = AppIcons.Directions,
+                            subtitle = "",
+                            distanceLabel = null,
+                            leadingIcon = AppIcons.History,
                             highlighted = false,
                             onClick = { onOpenHistoryItem(hist) },
                             onDeleteClick = { onDeleteHistoryItem(hist.id) }
@@ -623,13 +623,15 @@ private fun PlaceSuggestionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         if (distanceLabel != null) {
             Spacer(Modifier.width(8.dp))

@@ -6,6 +6,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -13,6 +16,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -75,6 +81,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +90,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -757,98 +766,105 @@ fun MapScreen(
                     }
 
                     uiState.initState is OfflineInitState.Ready -> {
-                        // Browse/Idle state: Floating Recenter + Blue Vehículo pill + Waze ¿Adónde vas? sheet
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .widthIn(max = 600.dp)
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                tonalElevation = 8.dp,
-                                shadowElevation = 6.dp,
-                                color = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .size(50.dp)
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        if (!uiState.hasLocationPermission) {
-                                            locationPermissionLauncher.launch(
-                                                arrayOf(
-                                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                                )
-                                            )
-                                        } else {
-                                            onCenterMyLocation()
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("my_location_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (uiState.isFollowingGps) AppIcons.GpsFixed else AppIcons.MyLocation,
-                                        contentDescription = "Centrar en mi ubicación",
-                                        tint = if (uiState.isFollowingGps && uiState.gpsPosition != null) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        }
-                                    )
-                                }
-                            }
+                        // Browse/Idle state: Floating Recenter + Vehicle pill + draggable Waze search bar (pull up for route history only)
+                        var isHistorySheetExpanded by remember { mutableStateOf(false) }
 
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                shadowElevation = 6.dp,
-                                color = MaterialTheme.colorScheme.primary,
+                        AnimatedVisibility(
+                            visible = !isHistorySheetExpanded,
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
+                            Box(
                                 modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(onClick = onToggleProfile)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("waze_vehicle_pill")
+                                    .fillMaxWidth()
+                                    .widthIn(max = 600.dp)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Surface(
+                                    shape = CircleShape,
+                                    tonalElevation = 8.dp,
+                                    shadowElevation = 6.dp,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .size(50.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = if (uiState.selectedProfile == RouteProfile.CAR) {
-                                            AppIcons.DirectionsCar
-                                        } else {
-                                            AppIcons.DirectionsWalk
+                                    IconButton(
+                                        onClick = {
+                                            if (!uiState.hasLocationPermission) {
+                                                locationPermissionLauncher.launch(
+                                                    arrayOf(
+                                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                                    )
+                                                )
+                                            } else {
+                                                onCenterMyLocation()
+                                            }
                                         },
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (uiState.selectedProfile == RouteProfile.CAR) "Vehículo" else "A pie",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                    Spacer(Modifier.width(2.dp))
-                                    Icon(
-                                        Icons.Default.KeyboardArrowDown,
-                                        contentDescription = "Cambiar modo",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("my_location_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (uiState.isFollowingGps) AppIcons.GpsFixed else AppIcons.MyLocation,
+                                            contentDescription = "Centrar en mi ubicación",
+                                            tint = if (uiState.isFollowingGps && uiState.gpsPosition != null) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    shadowElevation = 6.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable(onClick = onToggleProfile)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("waze_vehicle_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (uiState.selectedProfile == RouteProfile.CAR) {
+                                                AppIcons.DirectionsCar
+                                            } else {
+                                                AppIcons.DirectionsWalk
+                                            },
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = if (uiState.selectedProfile == RouteProfile.CAR) "Vehículo" else "A pie",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                        Spacer(Modifier.width(2.dp))
+                                        Icon(
+                                            Icons.Default.KeyboardArrowDown,
+                                            contentDescription = "Cambiar modo",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
 
                         WazeSearchBottomSheet(
-                            homePlace = homePlace,
-                            workPlace = workPlace,
-                            historyCount = routeHistory.size,
+                            routeHistory = routeHistory,
+                            onExpandedChanged = { isHistorySheetExpanded = it },
                             onOpenSearch = { onShowSearchSheet(true) },
                             onPasteLinkClick = {
                                 val clip = clipboard.getText()?.text
@@ -858,11 +874,9 @@ fun MapScreen(
                                     onShowSearchSheet(true)
                                 }
                             },
-                            onOpenHistory = { onShowHistorySheet(true) },
-                            onOpenCrosshair = onToggleCrosshairMode,
-                            onOpenSaved = onOpenSavedPlaces,
-                            onQuickHomeOrWork = onHomeOrWorkQuickClick,
-                            onSelectHomeOrWork = onStartSelectHomeOrWork
+                            onOpenHistoryItem = onOpenHistoryItem,
+                            onDeleteHistoryItem = onDeleteHistoryItem,
+                            onClearHistory = onClearRouteHistory
                         )
                     }
                 }
@@ -871,6 +885,14 @@ fun MapScreen(
             WazeVerticalMenuDrawer(
                 visible = uiState.showMenuSheet,
                 onDismiss = { onShowMenuSheet(false) },
+                onOpenSavedPlaces = {
+                    onShowMenuSheet(false)
+                    onOpenSavedPlaces()
+                },
+                onOpenCrosshair = {
+                    onShowMenuSheet(false)
+                    onToggleCrosshairMode()
+                },
                 onOpenAppInfo = {
                     onShowMenuSheet(false)
                     showAppInfoDialog = true
@@ -1799,17 +1821,50 @@ private fun WazeRouteOptionsBottomSheet(
 
 @Composable
 private fun WazeSearchBottomSheet(
-    homePlace: SavedPlaceEntity?,
-    workPlace: SavedPlaceEntity?,
-    historyCount: Int,
+    routeHistory: List<RouteHistoryEntity>,
+    onExpandedChanged: (Boolean) -> Unit,
     onOpenSearch: () -> Unit,
     onPasteLinkClick: () -> Unit,
-    onOpenHistory: () -> Unit,
-    onOpenCrosshair: () -> Unit,
-    onOpenSaved: () -> Unit,
-    onQuickHomeOrWork: (Boolean) -> Unit,
-    onSelectHomeOrWork: (Boolean) -> Unit
+    onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
+    onDeleteHistoryItem: (Int) -> Unit,
+    onClearHistory: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val maxDrawerHeightDp = 340.dp
+    val maxDrawerHeightPx = remember(density) { with(density) { maxDrawerHeightDp.toPx() } }
+    val expansionFraction = remember { Animatable(0f) }
+
+    val isExpanded = expansionFraction.value > 0.15f
+    LaunchedEffect(isExpanded) {
+        onExpandedChanged(isExpanded)
+    }
+
+    fun settleSheet(expand: Boolean) {
+        scope.launch {
+            expansionFraction.animateTo(
+                targetValue = if (expand) 1f else 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        }
+    }
+
+    if (isExpanded) {
+        BackHandler { settleSheet(false) }
+    }
+
+    val dragState = rememberDraggableState { delta ->
+        if (maxDrawerHeightPx > 0f) {
+            val updated = (expansionFraction.value - (delta / maxDrawerHeightPx)).coerceIn(0f, 1f)
+            scope.launch { expansionFraction.snapTo(updated) }
+        }
+    }
+
+    val drawerHeightDp = maxDrawerHeightDp * expansionFraction.value
+
     Surface(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 10.dp,
@@ -1818,180 +1873,217 @@ private fun WazeSearchBottomSheet(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 600.dp)
+            .testTag("waze_search_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
-                .padding(top = 10.dp, bottom = 14.dp),
+                .padding(bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
+            // Draggable Waze header: pull handle + search bar
+            Column(
                 modifier = Modifier
-                    .width(42.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.outline)
-            )
-            Spacer(Modifier.height(12.dp))
-
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.fillMaxWidth()
+                    .fillMaxWidth()
+                    .draggable(
+                        orientation = Orientation.Vertical,
+                        state = dragState,
+                        onDragStopped = { velocity ->
+                            val shouldExpand = when {
+                                velocity < -550f -> true
+                                velocity > 550f -> false
+                                else -> expansionFraction.value >= 0.32f
+                            }
+                            settleSheet(shouldExpand)
+                        }
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onOpenSearch)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { settleSheet(!isExpanded) }
+                        )
                         .minimumInteractiveComponentSize()
-                        .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
-                        .testTag("open_search_bar"),
-                    verticalAlignment = Alignment.CenterVertically
+                        .testTag("waze_sheet_handle"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        text = "¿Adónde vas?",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = onPasteLinkClick,
+                    Box(
                         modifier = Modifier
+                            .width(42.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenSearch)
                             .minimumInteractiveComponentSize()
-                            .testTag("quick_paste_button")
+                            .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                            .testTag("open_search_bar"),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            AppIcons.ContentPaste,
-                            contentDescription = "Pegar enlace de Google Maps o coordenadas",
-                            tint = MaterialTheme.colorScheme.primary
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
                         )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "¿Adónde vas?",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onPasteLinkClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("quick_paste_button")
+                        ) {
+                            Icon(
+                                AppIcons.ContentPaste,
+                                contentDescription = "Pegar enlace de Google Maps o coordenadas",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            // Pull-up drawer showing ONLY route history destinations (no counts, no extra shortcuts)
+            if (expansionFraction.value > 0.01f) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(drawerHeightDp)
+                        .padding(top = 12.dp)
+                        .testTag("waze_pullup_history_panel")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Historial de rutas",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (routeHistory.isNotEmpty()) {
+                            TextButton(
+                                onClick = onClearHistory,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("clear_pullup_history_button")
+                            ) {
+                                Text("Limpiar")
+                            }
+                        }
+                    }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                WazeShortcutCard(
-                    icon = Icons.Default.Home,
-                    title = "Casa",
-                    subtitle = if (homePlace != null) "Ir ahora" else "Definir",
-                    highlighted = homePlace != null,
-                    testTagName = "quick_home_button",
-                    onClick = { onQuickHomeOrWork(false) }
-                )
-                WazeShortcutCard(
-                    icon = AppIcons.Work,
-                    title = "Trabajo",
-                    subtitle = if (workPlace != null) "Ir ahora" else "Definir",
-                    highlighted = workPlace != null,
-                    testTagName = "quick_work_button",
-                    onClick = { onQuickHomeOrWork(true) }
-                )
-                WazeShortcutCard(
-                    icon = AppIcons.AddLocationAlt,
-                    title = "Seleccionar Casa",
-                    subtitle = if (homePlace != null) "Cambiar" else "En el mapa",
-                    testTagName = "select_home_button",
-                    onClick = { onSelectHomeOrWork(false) }
-                )
-                WazeShortcutCard(
-                    icon = AppIcons.AddLocationAlt,
-                    title = "Seleccionar Trabajo",
-                    subtitle = if (workPlace != null) "Cambiar" else "En el mapa",
-                    testTagName = "select_work_button",
-                    onClick = { onSelectHomeOrWork(true) }
-                )
-                WazeShortcutCard(
-                    icon = AppIcons.ContentPaste,
-                    title = "Link Maps",
-                    subtitle = "Pegar enlace",
-                    onClick = onPasteLinkClick
-                )
-                WazeShortcutCard(
-                    icon = AppIcons.History,
-                    title = "Historial",
-                    subtitle = if (historyCount > 0) "$historyCount rutas" else "Tus viajes",
-                    onClick = onOpenHistory
-                )
-                WazeShortcutCard(
-                    icon = AppIcons.AddLocationAlt,
-                    title = "Fijar pin",
-                    subtitle = "En el mapa",
-                    onClick = onOpenCrosshair
-                )
-                WazeShortcutCard(
-                    icon = AppIcons.Bookmark,
-                    title = "Guardados",
-                    subtitle = "Mis rutas",
-                    onClick = onOpenSaved
-                )
-            }
-        }
-    }
-}
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
 
-@Composable
-private fun WazeShortcutCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    highlighted: Boolean = false,
-    testTagName: String? = null,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-        modifier = Modifier
-            .then(if (testTagName != null) Modifier.testTag(testTagName) else Modifier)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .minimumInteractiveComponentSize()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (highlighted) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
+                    if (routeHistory.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                AppIcons.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "Aún no tienes rutas en tu historial",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            items(routeHistory, key = { "pullup_rh_${it.id}" }) { item ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            settleSheet(false)
+                                            onOpenHistoryItem(item)
+                                        }
+                                        .minimumInteractiveComponentSize()
+                                        .padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            AppIcons.History,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = item.destinationLabel,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { onDeleteHistoryItem(item.id) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            AppIcons.DeleteOutline,
+                                            contentDescription = "Eliminar del historial",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2001,6 +2093,8 @@ private fun WazeShortcutCard(
 private fun WazeVerticalMenuDrawer(
     visible: Boolean,
     onDismiss: () -> Unit,
+    onOpenSavedPlaces: () -> Unit,
+    onOpenCrosshair: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenReleaseNotes: () -> Unit,
     onImportBackupClick: () -> Unit,
@@ -2113,6 +2207,20 @@ private fun WazeVerticalMenuDrawer(
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        MenuActionRow(
+                            icon = AppIcons.Bookmark,
+                            title = "Guardados",
+                            subtitle = "Lugares y destinos guardados",
+                            onClick = onOpenSavedPlaces,
+                            testTagName = "menu_saved_places_button"
+                        )
+                        MenuActionRow(
+                            icon = AppIcons.AddLocationAlt,
+                            title = "Fijar pin en el mapa",
+                            subtitle = "Elige un punto exacto tocando el mapa",
+                            onClick = onOpenCrosshair,
+                            testTagName = "menu_crosshair_button"
+                        )
                         MenuActionRow(
                             icon = AppIcons.History,
                             title = "Cargar datos",
@@ -2240,7 +2348,6 @@ private fun WazeRouteHistoryBottomSheet(
     onDeleteSearchedLocation: (Int) -> Unit,
     onClearSearchedLocations: () -> Unit
 ) {
-    val dateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale("es", "SV")) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface
@@ -2258,31 +2365,25 @@ private fun WazeRouteHistoryBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Historial de rutas y búsquedas",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Todo queda guardado localmente en tu teléfono",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "Historial de rutas",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
                 if (routeHistory.isNotEmpty()) {
                     OutlinedButton(
                         onClick = onClearHistory,
                         modifier = Modifier.testTag("clear_route_history_button")
                     ) {
-                        Text("Limpiar rutas")
+                        Text("Limpiar")
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
-            if (routeHistory.isEmpty() && searchedLocations.isEmpty()) {
+            if (routeHistory.isEmpty()) {
                 Text(
-                    text = "Todavía no hay rutas ni ubicaciones buscadas. Cada destino que traces o busques se guardará aquí automáticamente.",
+                    text = "Aún no tienes rutas en tu historial.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 12.dp)
@@ -2292,136 +2393,47 @@ private fun WazeRouteHistoryBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (routeHistory.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "RUTAS CALCULADAS (${routeHistory.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        items(routeHistory, key = { "sheet_rh_${it.id}" }) { item ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onOpenHistoryItem(item) }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        AppIcons.Directions,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.destinationLabel,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "Desde ${item.originLabel} • ${MainViewModel.formatDistance(item.distanceMeters)} • ${dateFormat.format(Date(item.timestamp))}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onDeleteHistoryItem(item.id) },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Icon(
-                                            AppIcons.DeleteOutline,
-                                            contentDescription = "Eliminar ruta del historial",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (searchedLocations.isNotEmpty()) {
-                        item {
+                    items(routeHistory, key = { "sheet_rh_${it.id}" }) { item ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onOpenHistoryItem(item) }
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "NOMBRES BUSCADOS GUARDADOS (${searchedLocations.size})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary
+                                Icon(
+                                    AppIcons.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                TextButton(onClick = onClearSearchedLocations) {
-                                    Text("Limpiar")
-                                }
-                            }
-                        }
-                        items(searchedLocations, key = { "sheet_sl_${it.id}" }) { searched ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onOpenSearchedLocation(searched) }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = item.destinationLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { onDeleteHistoryItem(item.id) },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Icon(
-                                        AppIcons.History,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(20.dp)
+                                        AppIcons.DeleteOutline,
+                                        contentDescription = "Eliminar ruta del historial",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = searched.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${searched.category} • ${CoordinateParser.formatCoordinates(searched.latitude, searched.longitude)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onDeleteSearchedLocation(searched.id) },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Icon(
-                                            AppIcons.DeleteOutline,
-                                            contentDescription = "Eliminar búsqueda guardada",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
                                 }
                             }
                         }
