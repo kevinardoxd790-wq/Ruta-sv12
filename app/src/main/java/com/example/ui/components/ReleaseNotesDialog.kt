@@ -78,6 +78,12 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
+            icon = AppIcons.History,
+            circleColor = Color(0xFF6366F1),
+            title = "Barra deslizable tipo Waze",
+            description = "Desliza hacia arriba el buscador para ver únicamente tu historial de rutas, sin contadores ni datos extra."
+        ),
+        ReleaseFeatureItem(
             icon = AppIcons.GpsFixed,
             circleColor = Color(0xFF0EA5E9),
             title = "Velocímetro preciso sin falsos picos",
