@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.audio.VoiceStyle
 import com.example.data.local.SavedPlaceEntity
 import com.example.map.RouteProfile
 import com.example.navigation.OfflineNavigationController
@@ -94,6 +95,8 @@ fun SettingsScreen(
     onOpenSavedPlaces: () -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleVoice: () -> Unit,
+    onSelectVoiceStyle: (VoiceStyle) -> Unit,
+    onPreviewVoiceStyle: () -> Unit,
     onToggleProfile: () -> Unit,
     onImportBackupClick: () -> Unit,
     onOpenReleaseNotes: () -> Unit,
@@ -284,7 +287,8 @@ fun SettingsScreen(
                                                     size = 90.dp,
                                                     mood = if (selected) BuddyMood.READY else BuddyMood.HAPPY,
                                                     mascot = mascot,
-                                                    interactive = false
+                                                    interactive = false,
+                                                    animate = selected
                                                 )
                                                 Text(
                                                     text = mascot.label,
@@ -394,6 +398,16 @@ fun SettingsScreen(
                                 leading = { VoiceCartoonIcon(enabled = uiState.isVoiceEnabled, size = 28.dp) },
                                 onToggle = onToggleVoice,
                                 testTagName = "settings_voice_switch"
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                            VoiceStylePickerBlock(
+                                selectedStyle = uiState.voiceStyle,
+                                isVoiceEnabled = uiState.isVoiceEnabled,
+                                onSelectStyle = onSelectVoiceStyle,
+                                onPreviewVoice = onPreviewVoiceStyle
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -728,6 +742,110 @@ private fun SettingsSimpleRow(
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+    }
+}
+
+@Composable
+private fun VoiceStylePickerBlock(
+    selectedStyle: VoiceStyle,
+    isVoiceEnabled: Boolean,
+    onSelectStyle: (VoiceStyle) -> Unit,
+    onPreviewVoice: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Estilo de voz",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = selectedStyle.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(
+                onClick = onPreviewVoice,
+                enabled = isVoiceEnabled,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("settings_preview_voice_button")
+            ) {
+                Text(
+                    text = "Probar voz",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            VoiceStyle.entries.forEach { style ->
+                val selected = selectedStyle == style
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                    },
+                    border = BorderStroke(
+                        width = if (selected) 2.dp else 1.dp,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        }
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onSelectStyle(style) }
+                        .minimumInteractiveComponentSize()
+                        .testTag("settings_voice_style_${style.id}")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = style.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (style == VoiceStyle.SALVADORAN) "Al azar • Emoción" else "Clásica • Directa",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

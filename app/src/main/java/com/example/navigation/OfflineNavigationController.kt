@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.example.audio.OfflineVoiceNavigator
+import com.example.audio.VoiceStyle
 import com.example.data.ElSalvadorPlaces
 import com.example.data.local.AppBackupSnapshot
 import com.example.data.local.AppDatabase
@@ -128,10 +129,13 @@ class OfflineNavigationController private constructor(context: Context) {
     private var latestTileHazards: List<OsmHazardPoint> = emptyList()
 
     init {
+        val loadedStyle = loadVoiceStyle(appContext)
+        voiceNavigator.setVoiceStyle(loadedStyle)
         _uiState.update {
             it.copy(
                 userNickname = loadUserNickname(appContext),
-                selectedMascot = loadSelectedMascot(appContext)
+                selectedMascot = loadSelectedMascot(appContext),
+                voiceStyle = loadedStyle
             )
         }
         startBackupSync()
@@ -581,6 +585,9 @@ class OfflineNavigationController private constructor(context: Context) {
                             remainingDistanceMeters = newRoute.totalDistanceMeters,
                             remainingTimeMillis = newRoute.totalTimeMillis
                         )
+                    }
+                    if (latest.isVoiceEnabled && latest.isNavigating) {
+                        voiceNavigator.speakRerouteAnnouncement(isVoiceEnabled = true)
                     }
                     voiceNavigator.onNavigationProgress(
                         route = latest.routeResult,
@@ -1582,6 +1589,25 @@ class OfflineNavigationController private constructor(context: Context) {
         }
     }
 
+    fun setVoiceStyle(style: VoiceStyle) {
+        saveVoiceStyle(appContext, style)
+        voiceNavigator.setVoiceStyle(style)
+        _uiState.update {
+            it.copy(
+                voiceStyle = style,
+                pendingMessage = "Estilo de voz: ${style.label}"
+            )
+        }
+        if (_uiState.value.isVoiceEnabled) {
+            voiceNavigator.speakSamplePhrase(style)
+        }
+    }
+
+    fun previewVoiceStyle() {
+        val currentStyle = _uiState.value.voiceStyle
+        voiceNavigator.speakSamplePhrase(currentStyle)
+    }
+
     fun saveCurrentDestination(name: String, notes: String, category: String) {
         val dest = _uiState.value.destination ?: return
         val finalName = name.trim().ifEmpty { dest.label }
@@ -1668,8 +1694,9 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version_r2"
         private const val KEY_USER_NICKNAME = "user_nickname"
         private const val KEY_SELECTED_MASCOT = "selected_mascot"
+        private const val KEY_VOICE_STYLE = "voice_style"
         private const val MAX_NICKNAME_LENGTH = 24
-        const val APP_RELEASE_VERSION = "1.18"
+        const val APP_RELEASE_VERSION = "1.19"
 
         internal fun sanitizeUserNickname(raw: String): String =
             raw.replace("\n", " ")
@@ -1700,6 +1727,18 @@ class OfflineNavigationController private constructor(context: Context) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_SELECTED_MASCOT, mascot.id)
+                .apply()
+        }
+
+        internal fun loadVoiceStyle(context: Context): VoiceStyle {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return VoiceStyle.fromId(prefs.getString(KEY_VOICE_STYLE, VoiceStyle.SALVADORAN.id))
+        }
+
+        internal fun saveVoiceStyle(context: Context, style: VoiceStyle) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_VOICE_STYLE, style.id)
                 .apply()
         }
 

@@ -63,6 +63,7 @@ fun RutaSvBuddyMascot(
     bodyColor: Color = Color(0xFF6CE5F7),
     cheekColor: Color = Color(0xFFFB7185),
     interactive: Boolean = true,
+    animate: Boolean = true,
     mascot: RutaSvMascot = LocalRutaSvMascot.current
 ) {
     SalvadoranMascotCanvas(
@@ -70,7 +71,8 @@ fun RutaSvBuddyMascot(
         mood = mood,
         modifier = modifier,
         size = size,
-        interactive = interactive
+        interactive = interactive,
+        animate = animate
     )
 }
 
@@ -110,15 +112,15 @@ fun HouseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
         // Warm cream wall with cozy coral base trim
         drawPath(walls, color = Color(0xFFFFF7ED))
         drawRect(
-            color = Color(0xFF009E8C),
+            color = Color(0xFF0099FF),
             topLeft = Offset(w * 0.16f, h * 0.75f),
             size = Size(w * 0.68f, h * 0.10f)
         )
         drawPath(walls, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
 
-        // Rounded cozy teal door
+        // Rounded cozy sky-blue door
         drawRoundRect(
-            color = Color(0xFF009E8C),
+            color = Color(0xFF0099FF),
             topLeft = Offset(w * 0.40f, h * 0.52f),
             size = Size(w * 0.20f, h * 0.33f),
             cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
@@ -525,7 +527,7 @@ fun ClipboardCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
         val h = this.size.height
         val s = (w * 0.082f).coerceAtLeast(1.8f)
         drawRoundRect(
-            color = Color(0xFFE0F7F4),
+            color = Color(0xFFE0F2FE),
             topLeft = Offset(w * 0.18f, h * 0.20f),
             size = Size(w * 0.64f, h * 0.67f),
             cornerRadius = CornerRadius(w * 0.13f, w * 0.13f)
@@ -538,7 +540,7 @@ fun ClipboardCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
             style = Stroke(width = s)
         )
         drawRoundRect(
-            color = Color(0xFF009E8C),
+            color = Color(0xFF0099FF),
             topLeft = Offset(w * 0.34f, h * 0.11f),
             size = Size(w * 0.32f, h * 0.16f),
             cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
@@ -552,7 +554,7 @@ fun ClipboardCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
         )
         listOf(0.45f, 0.59f, 0.73f).forEachIndexed { idx, y ->
             drawLine(
-                color = if (idx == 0) Color(0xFF009E8C) else InkOutline,
+                color = if (idx == 0) Color(0xFF0099FF) else InkOutline,
                 start = Offset(w * 0.31f, h * y),
                 end = Offset(w * if (idx == 2) 0.56f else 0.69f, h * y),
                 strokeWidth = s * 0.8f,
@@ -564,16 +566,22 @@ fun ClipboardCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 
 @Composable
 fun GearCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp, animate: Boolean = true) {
-    val infinite = rememberInfiniteTransition(label = "gear_spin")
-    val angle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "gear_angle"
-    )
+    val angle = if (animate) {
+        val infinite = rememberInfiniteTransition(label = "gear_spin")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 12000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "gear_angle"
+        ).value
+    } else {
+        0f
+    }
+    val cachedPath = remember { Path() }
+    var cachedSize = remember { 0f }
     Canvas(
         modifier = modifier
             .size(size)
@@ -589,25 +597,32 @@ fun GearCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp, animate: Bo
         val teeth = 8
         val outerR = w * 0.42f
         val innerR = w * 0.30f
-        val path = Path()
-        for (i in 0 until teeth) {
-            val a1 = ((i * 360f / teeth) - 12f) * PI / 180.0
-            val a2 = ((i * 360f / teeth) + 12f) * PI / 180.0
-            val a3 = (((i + 0.5f) * 360f / teeth) - 10f) * PI / 180.0
-            val a4 = (((i + 0.5f) * 360f / teeth) + 10f) * PI / 180.0
-            val p1 = Offset(c.x + (outerR * cos(a1)).toFloat(), c.y + (outerR * sin(a1)).toFloat())
-            val p2 = Offset(c.x + (outerR * cos(a2)).toFloat(), c.y + (outerR * sin(a2)).toFloat())
-            val p3 = Offset(c.x + (innerR * cos(a3)).toFloat(), c.y + (innerR * sin(a3)).toFloat())
-            val p4 = Offset(c.x + (innerR * cos(a4)).toFloat(), c.y + (innerR * sin(a4)).toFloat())
-            if (i == 0) path.moveTo(p1.x, p1.y) else path.lineTo(p1.x, p1.y)
-            path.lineTo(p2.x, p2.y)
-            path.lineTo(p3.x, p3.y)
-            path.lineTo(p4.x, p4.y)
+        if (cachedSize != w) {
+            cachedSize = w
+            cachedPath.reset()
+            for (i in 0 until teeth) {
+                val a1 = ((i * 360f / teeth) - 12f) * PI / 180.0
+                val a2 = ((i * 360f / teeth) + 12f) * PI / 180.0
+                val a3 = (((i + 0.5f) * 360f / teeth) - 10f) * PI / 180.0
+                val a4 = (((i + 0.5f) * 360f / teeth) + 10f) * PI / 180.0
+                val p1x = c.x + (outerR * cos(a1)).toFloat()
+                val p1y = c.y + (outerR * sin(a1)).toFloat()
+                val p2x = c.x + (outerR * cos(a2)).toFloat()
+                val p2y = c.y + (outerR * sin(a2)).toFloat()
+                val p3x = c.x + (innerR * cos(a3)).toFloat()
+                val p3y = c.y + (innerR * sin(a3)).toFloat()
+                val p4x = c.x + (innerR * cos(a4)).toFloat()
+                val p4y = c.y + (innerR * sin(a4)).toFloat()
+                if (i == 0) cachedPath.moveTo(p1x, p1y) else cachedPath.lineTo(p1x, p1y)
+                cachedPath.lineTo(p2x, p2y)
+                cachedPath.lineTo(p3x, p3y)
+                cachedPath.lineTo(p4x, p4y)
+            }
+            cachedPath.close()
         }
-        path.close()
-        drawPath(path, color = Color(0xFF009E8C))
+        drawPath(cachedPath, color = Color(0xFF0099FF))
         drawCircle(color = Color(0xFFF59E0B), radius = innerR * 0.88f, center = c)
-        drawPath(path, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
+        drawPath(cachedPath, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
         drawCircle(color = Color.White, radius = w * 0.145f, center = c)
         drawCircle(color = InkOutline, radius = w * 0.145f, center = c, style = Stroke(width = s * 0.85f))
     }
@@ -615,31 +630,39 @@ fun GearCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp, animate: Bo
 
 @Composable
 fun VoiceCartoonIcon(enabled: Boolean, modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    val infinite = rememberInfiniteTransition(label = "voice_wave")
-    val waveAlpha by infinite.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "wave_alpha"
-    )
+    val waveAlpha = if (enabled) {
+        val infinite = rememberInfiniteTransition(label = "voice_wave")
+        infinite.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "wave_alpha"
+        ).value
+    } else {
+        1.0f
+    }
+    val bodyPath = remember { Path() }
+    var cachedW = remember { 0f }
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.08f).coerceAtLeast(1.8f)
-        val body = Path().apply {
-            moveTo(w * 0.18f, h * 0.38f)
-            lineTo(w * 0.34f, h * 0.38f)
-            lineTo(w * 0.56f, h * 0.20f)
-            lineTo(w * 0.56f, h * 0.80f)
-            lineTo(w * 0.34f, h * 0.62f)
-            lineTo(w * 0.18f, h * 0.62f)
-            close()
+        if (cachedW != w) {
+            cachedW = w
+            bodyPath.reset()
+            bodyPath.moveTo(w * 0.18f, h * 0.38f)
+            bodyPath.lineTo(w * 0.34f, h * 0.38f)
+            bodyPath.lineTo(w * 0.56f, h * 0.20f)
+            bodyPath.lineTo(w * 0.56f, h * 0.80f)
+            bodyPath.lineTo(w * 0.34f, h * 0.62f)
+            bodyPath.lineTo(w * 0.18f, h * 0.62f)
+            bodyPath.close()
         }
-        drawPath(body, color = if (enabled) Color(0xFF38BDF8) else Color(0xFFFCA5A5))
-        drawPath(body, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
+        drawPath(bodyPath, color = if (enabled) Color(0xFF38BDF8) else Color(0xFFFCA5A5))
+        drawPath(bodyPath, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
         if (enabled) {
             drawArc(
                 color = Color(0xFF0099FF).copy(alpha = waveAlpha),
@@ -719,26 +742,31 @@ fun CompassCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
         ),
         label = "needle_angle"
     )
+    val topNeedle = remember { Path() }
+    val botNeedle = remember { Path() }
+    var cachedW = remember { 0f }
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.082f).coerceAtLeast(1.8f)
         val c = Offset(w * 0.50f, h * 0.50f)
+        if (cachedW != w) {
+            cachedW = w
+            topNeedle.reset()
+            topNeedle.moveTo(c.x, h * 0.22f)
+            topNeedle.lineTo(c.x + w * 0.11f, c.y)
+            topNeedle.lineTo(c.x - w * 0.11f, c.y)
+            topNeedle.close()
+
+            botNeedle.reset()
+            botNeedle.moveTo(c.x, h * 0.78f)
+            botNeedle.lineTo(c.x + w * 0.11f, c.y)
+            botNeedle.lineTo(c.x - w * 0.11f, c.y)
+            botNeedle.close()
+        }
         drawCircle(color = Color(0xFFE0F2FE), radius = w * 0.37f, center = c)
         drawCircle(color = InkOutline, radius = w * 0.37f, center = c, style = Stroke(width = s))
         rotate(degrees = angle, pivot = c) {
-            val topNeedle = Path().apply {
-                moveTo(c.x, h * 0.22f)
-                lineTo(c.x + w * 0.11f, c.y)
-                lineTo(c.x - w * 0.11f, c.y)
-                close()
-            }
-            val botNeedle = Path().apply {
-                moveTo(c.x, h * 0.78f)
-                lineTo(c.x + w * 0.11f, c.y)
-                lineTo(c.x - w * 0.11f, c.y)
-                close()
-            }
             drawPath(topNeedle, color = Color(0xFFFF5A5F))
             drawPath(botNeedle, color = Color(0xFF0099FF))
             drawPath(topNeedle, color = InkOutline, style = Stroke(width = s * 0.55f, join = StrokeJoin.Round))
@@ -771,7 +799,7 @@ fun SparkleStarCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
         val w = this.size.width
         val h = this.size.height
         drawMiniSparkle(Offset(w * 0.45f, h * 0.52f), w * 0.32f, Color(0xFFF59E0B))
-        drawMiniSparkle(Offset(w * 0.77f, h * 0.25f), w * 0.16f, Color(0xFF22E5C7))
+        drawMiniSparkle(Offset(w * 0.77f, h * 0.25f), w * 0.16f, Color(0xFF0099FF))
     }
 }
 

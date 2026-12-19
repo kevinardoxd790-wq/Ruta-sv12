@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.OfflineVoiceNavigator
+import com.example.audio.SpeechTone
 import com.example.audio.VoiceSpeechBackend
+import com.example.audio.VoiceStyle
 import com.example.map.OfflineRouteResult
 import com.example.map.RouteProfile
 import com.example.map.RouteStep
@@ -32,6 +34,7 @@ class WazeThemeAndVoiceTest {
     private class FakeSpeechBackend : VoiceSpeechBackend {
         val spokenTexts = mutableListOf<String>()
         val spokenIds = mutableListOf<String>()
+        val spokenTones = mutableListOf<SpeechTone>()
         var currentlySpeaking = false
         var stopCount = 0
         private var finishedListener: ((String) -> Unit)? = null
@@ -40,9 +43,13 @@ class WazeThemeAndVoiceTest {
             finishedListener = listener
         }
 
-        override fun speak(text: String, utteranceId: String): Boolean {
+        override fun speak(text: String, utteranceId: String): Boolean =
+            speak(text, utteranceId, SpeechTone.CALM)
+
+        override fun speak(text: String, utteranceId: String, tone: SpeechTone): Boolean {
             spokenTexts.add(text)
             spokenIds.add(utteranceId)
+            spokenTones.add(tone)
             currentlySpeaking = true
             return true
         }
@@ -238,5 +245,57 @@ class WazeThemeAndVoiceTest {
         navigator.speakAutomaticAlert("crossing_2", "Cruce peatonal adelante.", isVoiceEnabled = true)
         assertEquals(2, backend.spokenTexts.size)
         assertEquals("Cruce peatonal adelante.", backend.spokenTexts[1])
+    }
+
+    @Test
+    fun salvadoranVoiceStyleUsesExpressiveTonesAndVariedRandomPhrases() {
+        val backend = FakeSpeechBackend()
+        var nowMs = 1_000L
+        var nextIdx = 0
+        val navigator = OfflineVoiceNavigator(
+            speechBackend = backend,
+            initialStyle = VoiceStyle.SALVADORAN,
+            phraseIndexPicker = { size -> (nextIdx++).mod(size) },
+            elapsedMsProvider = { nowMs }
+        )
+        val route = sampleRoute()
+
+        // 1) Route start with Salvadoran flavor + EXCITED tone
+        navigator.resetRouteState()
+        navigator.onNavigationProgress(route, activeStepIndex = 0, distanceToTurnMeters = 450.0, isNavigating = true, isVoiceEnabled = true)
+        assertEquals(1, backend.spokenTexts.size)
+        assertEquals(SpeechTone.EXCITED, backend.spokenTones[0])
+        backend.finishCurrentUtterance()
+
+        // 2) Immediate left turn -> ALERT tone + Salvadoran cue naming the street
+        navigator.onNavigationProgress(route, activeStepIndex = 0, distanceToTurnMeters = 25.0, isNavigating = true, isVoiceEnabled = true)
+        assertEquals(2, backend.spokenTexts.size)
+        assertEquals(SpeechTone.ALERT, backend.spokenTones[1])
+        assertTrue(backend.spokenTexts[1].contains("89 Avenida Norte"))
+        backend.finishCurrentUtterance()
+
+        // 3) Reroute and blocked detour -> EXCITED tone and Salvadoran phrasing
+        navigator.speakRerouteAnnouncement(isVoiceEnabled = true)
+        assertEquals(3, backend.spokenTexts.size)
+        assertEquals(SpeechTone.EXCITED, backend.spokenTones[2])
+        backend.finishCurrentUtterance()
+
+        navigator.speakBlockedTurnDetour(isVoiceEnabled = true)
+        assertEquals(4, backend.spokenTexts.size)
+        assertEquals(SpeechTone.EXCITED, backend.spokenTones[3])
+        backend.finishCurrentUtterance()
+
+        // 4) Arrival -> CELEBRATE tone (highest expressive pitch, > calm pitch)
+        navigator.onNavigationProgress(route, activeStepIndex = 1, distanceToTurnMeters = 20.0, isNavigating = true, isVoiceEnabled = true)
+        assertEquals(5, backend.spokenTexts.size)
+        assertEquals(SpeechTone.CELEBRATE, backend.spokenTones[4])
+        assertTrue(SpeechTone.CELEBRATE.pitch > SpeechTone.CALM.pitch)
+        backend.finishCurrentUtterance()
+
+        // 5) Repeated sample previews pick different phrases instead of repeating verbatim
+        navigator.speakSamplePhrase(VoiceStyle.SALVADORAN)
+        backend.finishCurrentUtterance()
+        navigator.speakSamplePhrase(VoiceStyle.SALVADORAN)
+        assertTrue(backend.spokenTexts[5] != backend.spokenTexts[6])
     }
 }

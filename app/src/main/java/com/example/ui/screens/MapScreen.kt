@@ -79,6 +79,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -91,10 +92,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -2040,7 +2043,8 @@ private fun WazeSearchBottomSheet(
     }
     val expansionFraction = remember { Animatable(0f) }
 
-    val isExpanded = expansionFraction.value > 0.15f
+    val isExpanded by remember { derivedStateOf { expansionFraction.value > 0.15f } }
+    val showExpandedContent by remember { derivedStateOf { expansionFraction.value > 0.01f } }
     LaunchedEffect(isExpanded) {
         onExpandedChanged(isExpanded)
     }
@@ -2067,8 +2071,6 @@ private fun WazeSearchBottomSheet(
             scope.launch { expansionFraction.snapTo(updated) }
         }
     }
-
-    val drawerHeightDp = maxDrawerHeightDp * expansionFraction.value
 
     Surface(
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
@@ -2175,11 +2177,21 @@ private fun WazeSearchBottomSheet(
             }
 
             // Expanded distinctive RutaSV Offline dashboard
-            if (expansionFraction.value > 0.01f) {
+            if (showExpandedContent) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(drawerHeightDp)
+                        .layout { measurable, constraints ->
+                            val targetHeightPx = (maxDrawerHeightPx * expansionFraction.value)
+                                .roundToInt()
+                                .coerceIn(0, constraints.maxHeight)
+                            val placeable = measurable.measure(
+                                constraints.copy(minHeight = targetHeightPx, maxHeight = targetHeightPx)
+                            )
+                            layout(placeable.width, targetHeightPx) {
+                                placeable.place(0, 0)
+                            }
+                        }
                         .padding(top = 12.dp)
                         .testTag("waze_pullup_history_panel")
                 ) {

@@ -75,29 +75,29 @@ fun ReleaseNotesDialog(
     val cardBorder = if (isNightMode) Color(0xFF1E3F66) else Color(0xFFE5E9F0)
     val titleColor = if (isNightMode) Color(0xFFF8FAFC) else Color(0xFF141B2D)
     val subtitleColor = if (isNightMode) Color(0xFFCBD5E1) else Color(0xFF56637A)
-    val brandTeal = if (isNightMode) Color(0xFF22E5C7) else Color(0xFF009E93)
-    val dividerTint = if (isNightMode) Color(0xFF1F5E78) else Color(0xFF94A3B8).copy(alpha = 0.45f)
-    val ctaContainer = if (isNightMode) Color(0xFF22E5C7) else Color(0xFF0099FF)
+    val brandBlue = if (isNightMode) Color(0xFF38BDF8) else Color(0xFF0099FF)
+    val dividerTint = if (isNightMode) Color(0xFF1E4E78) else Color(0xFF94A3B8).copy(alpha = 0.45f)
+    val ctaContainer = if (isNightMode) Color(0xFF38BDF8) else Color(0xFF0099FF)
     val ctaContent = if (isNightMode) Color(0xFF05182B) else Color.White
 
     val items = listOf(
         ReleaseFeatureItem(
             icon = Icons.Default.Person,
-            circleColor = Color(0xFF009E8C),
-            title = "6 mascotas animadas y legibles",
-            description = "Ahora se lee clarito qué es cada una: Jalapeños, Nachos, Platanitos, Max Maní, Frutsi de uva y Pupusa. ¡Elige la tuya en Configuración!"
+            circleColor = Color(0xFF0099FF),
+            title = "Voz salvadoreña al azar y con emoción",
+            description = "Elige entre voz Normal o Salvadoreño en Configuración, escucha frases guanacas distintas en cada maniobra y pruébala con un toque."
         ),
         ReleaseFeatureItem(
             icon = Icons.Default.Settings,
             circleColor = Color(0xFFF59E0B),
-            title = "Identidad propia RutaSV",
-            description = "Nueva paleta turquesa y azul marino, panel 2×2 (Casa, Trabajo, Guardados, Fijar pin), botón «¿Para dónde vamos?» y aviso de mapa listo sin datos."
+            title = "De vuelta al azul clásico RutaSV",
+            description = "Restauramos el color azul en botones, acentos y novedades manteniendo las tarjetas blancas, tus 6 mascotas y el mapa igualito."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.MyLocation,
-            circleColor = Color(0xFF0F2942),
-            title = "Íconos limpios sin tema patrio",
-            description = "Quitamos las franjas patrias y dejamos el mapa blanco con zonas verdes y la flecha de navegación exactamente iguales."
+            circleColor = Color(0xFF0284C7),
+            title = "App más fluida y sin tirones",
+            description = "Optimizamos el dibujo de mascotas, el panel deslizable y el mapa en reposo para que todo se mueva ligero sin quitar nada."
         )
     )
 
@@ -146,7 +146,7 @@ fun ReleaseNotesDialog(
                             }
                             drawPath(topLeftAccent, Color(0xFF0E4D6B).copy(alpha = 0.55f))
                             drawLine(
-                                color = Color(0xFF22E5C7).copy(alpha = 0.45f),
+                                color = Color(0xFF38BDF8).copy(alpha = 0.45f),
                                 start = Offset(0f, h * 0.09f),
                                 end = Offset(w * 0.18f, 0f),
                                 strokeWidth = 4.dp.toPx()
@@ -159,7 +159,7 @@ fun ReleaseNotesDialog(
                             }
                             drawPath(bottomRightWave, Color(0xFF0E4D6B).copy(alpha = 0.65f))
                             drawLine(
-                                color = Color(0xFF22E5C7).copy(alpha = 0.5f),
+                                color = Color(0xFF38BDF8).copy(alpha = 0.5f),
                                 start = Offset(w * 0.78f, h),
                                 end = Offset(w, h * 0.90f),
                                 strokeWidth = 4.dp.toPx()
@@ -187,7 +187,7 @@ fun ReleaseNotesDialog(
                                 close()
                             }
                             drawPath(bottomLeftNavy, Color(0xFF0B3C5D).copy(alpha = 0.88f))
-                            val bottomRightTeal = Path().apply {
+                            val bottomRightBlue = Path().apply {
                                 moveTo(w * 0.62f, h)
                                 cubicTo(
                                     w * 0.78f, h * 0.95f,
@@ -197,7 +197,7 @@ fun ReleaseNotesDialog(
                                 lineTo(w, h)
                                 close()
                             }
-                            drawPath(bottomRightTeal, Color(0xFF14B8A6).copy(alpha = 0.65f))
+                            drawPath(bottomRightBlue, Color(0xFF0099FF).copy(alpha = 0.68f))
                         }
                     }
             ) {
@@ -219,7 +219,7 @@ fun ReleaseNotesDialog(
                             Surface(
                                 shape = RoundedCornerShape(50),
                                 color = Color(0xFF092A3D),
-                                border = BorderStroke(1.2.dp, brandTeal)
+                                border = BorderStroke(1.2.dp, brandBlue)
                             ) {
                                 Text(
                                     text = "NOVEDADES",
@@ -260,7 +260,7 @@ fun ReleaseNotesDialog(
                             shadowElevation = 6.dp,
                             border = BorderStroke(
                                 1.dp,
-                                if (isNightMode) brandTeal.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.7f)
+                                if (isNightMode) brandBlue.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.7f)
                             ),
                             modifier = Modifier.size(66.dp)
                         ) {
@@ -280,7 +280,7 @@ fun ReleaseNotesDialog(
                             modifier = Modifier
                                 .width(2.dp)
                                 .height(54.dp)
-                                .background(brandTeal)
+                                .background(brandBlue)
                         )
 
                         Spacer(Modifier.width(14.dp))
@@ -300,7 +300,7 @@ fun ReleaseNotesDialog(
                                 lineHeight = 25.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontStyle = FontStyle.Italic,
-                                color = brandTeal
+                                color = brandBlue
                             )
                         }
                     }
@@ -310,10 +310,10 @@ fun ReleaseNotesDialog(
                     // Version pill badge
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = if (isNightMode) Color(0xFF08263A) else Color(0xFFB5F5E3),
+                        color = if (isNightMode) Color(0xFF08263A) else Color(0xFFE0F2FE),
                         border = BorderStroke(
                             1.2.dp,
-                            if (isNightMode) brandTeal else Color(0xFF5EEAD4)
+                            if (isNightMode) brandBlue else Color(0xFF7DD3FC)
                         )
                     ) {
                         Text(
@@ -321,7 +321,7 @@ fun ReleaseNotesDialog(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.9.sp,
-                            color = if (isNightMode) Color.White else Color(0xFF064E3B),
+                            color = if (isNightMode) Color.White else Color(0xFF0C4A6E),
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
                         )
                     }

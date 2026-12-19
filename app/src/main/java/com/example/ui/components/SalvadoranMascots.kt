@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -24,16 +25,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -41,6 +47,9 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 private val MascotInk = Color(0xFF111827)
+private val MascotBoldTypeface: Typeface by lazy {
+    Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+}
 
 enum class RutaSvMascot(
     val id: String,
@@ -88,15 +97,24 @@ enum class RutaSvMascot(
 
 val LocalRutaSvMascot = compositionLocalOf { RutaSvMascot.JALAPENO }
 
+@Immutable
+private data class MascotMotionState(
+    val bobOffset: Float,
+    val squash: Float,
+    val tiltDeg: Float,
+    val phase: Float
+)
+
+private val StaticMotionState = MascotMotionState(
+    bobOffset = 0f,
+    squash = 1f,
+    tiltDeg = 0f,
+    phase = 0f
+)
+
 @Composable
-internal fun SalvadoranMascotCanvas(
-    mascot: RutaSvMascot,
-    mood: BuddyMood,
-    modifier: Modifier = Modifier,
-    size: Dp = 76.dp,
-    interactive: Boolean = true
-) {
-    val infinite = rememberInfiniteTransition(label = "sv_mascot_${mascot.id}")
+private fun rememberAnimatedMotion(mascotId: String): MascotMotionState {
+    val infinite = rememberInfiniteTransition(label = "sv_mascot_$mascotId")
     val bobOffset by infinite.animateFloat(
         initialValue = -2.6f,
         targetValue = 2.0f,
@@ -133,6 +151,33 @@ internal fun SalvadoranMascotCanvas(
         ),
         label = "sv_phase"
     )
+    return MascotMotionState(bobOffset = bobOffset, squash = squash, tiltDeg = tiltDeg, phase = phase)
+}
+
+@Composable
+internal fun SalvadoranMascotCanvas(
+    mascot: RutaSvMascot,
+    mood: BuddyMood,
+    modifier: Modifier = Modifier,
+    size: Dp = 76.dp,
+    interactive: Boolean = true,
+    animate: Boolean = true
+) {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val targetPx = remember(size, density.density) {
+        with(density) { size.roundToPx().coerceIn(48, 512) }
+    }
+
+    // Pre-render the detailed mascot packaging, brand typography, chips/peanuts/bottle/masa ONCE per size.
+    val cachedBitmap = remember(mascot, targetPx, density.density, layoutDirection) {
+        renderStaticMascotBitmap(
+            mascot = mascot,
+            px = targetPx,
+            density = density,
+            layoutDirection = layoutDirection
+        )
+    }
 
     var tapTick by remember { mutableIntStateOf(0) }
     var isExcited by remember { mutableIntStateOf(0) }
@@ -142,6 +187,12 @@ internal fun SalvadoranMascotCanvas(
             delay(460)
             isExcited = 0
         }
+    }
+
+    val motion = if (animate) {
+        rememberAnimatedMotion(mascot.id)
+    } else {
+        StaticMotionState
     }
 
     val scaleBonus = if (isExcited > 0) 1.15f else 1.0f
@@ -156,19 +207,117 @@ internal fun SalvadoranMascotCanvas(
         Modifier
     }
 
+    // Reusable zero-allocation paths & strokes for lightweight animated overlays
+    val reusablePath = remember { Path() }
+    val eyeStroke = remember(targetPx) {
+        val s = (targetPx * 0.044f).coerceAtLeast(1.8f)
+        Stroke(width = s * 0.65f)
+    }
+    val winkStroke = remember(targetPx) {
+        val s = (targetPx * 0.044f).coerceAtLeast(1.8f)
+        Stroke(width = s * 0.85f, cap = StrokeCap.Round)
+    }
+    val steamStroke = remember(targetPx) {
+        val s = (targetPx * 0.044f).coerceAtLeast(1.8f)
+        Stroke(width = s * 0.8f, cap = StrokeCap.Round)
+    }
+
     Canvas(
         modifier = modifier
             .size(size)
             .then(clickModifier)
             .graphicsLayer {
-                translationY = bobOffset * density
-                rotationZ = tiltDeg + extraRotation
-                scaleX = (2f - squash) * scaleBonus
-                scaleY = squash * scaleBonus
+                if (animate || isExcited > 0) {
+                    translationY = motion.bobOffset * density.density
+                    rotationZ = motion.tiltDeg + extraRotation
+                    scaleX = (2f - motion.squash) * scaleBonus
+                    scaleY = motion.squash * scaleBonus
+                }
             }
     ) {
         val w = this.size.width
         val h = this.size.height
+        val excited = mood == BuddyMood.WAVING || isExcited > 0
+
+        // Blit crisp pre-rendered mascot artwork (zero Paint/Typeface/Path allocations)
+        drawImage(
+            image = cachedBitmap,
+            dstSize = androidx.compose.ui.unit.IntSize(w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1))
+        )
+
+        // Draw dynamic right eye (wink when excited/waving, open otherwise)
+        when (mascot) {
+            RutaSvMascot.JALAPENO -> {
+                drawRightEye(w * 0.50f, h * 0.61f, w * 0.42f, excited, eyeStroke, winkStroke)
+                val drift = sin(motion.phase * PI * 2.0).toFloat() * h * 0.03f
+                drawMiniStar(reusablePath, Offset(w * 0.89f, h * 0.17f + drift), w * 0.07f, Color(0xFFFF5A1F))
+            }
+            RutaSvMascot.NACHO -> {
+                drawRightEye(w * 0.50f, h * 0.62f, w * 0.42f, excited, eyeStroke, winkStroke)
+                val drift = sin(motion.phase * PI * 2.0).toFloat() * h * 0.03f
+                drawMiniStar(reusablePath, Offset(w * 0.11f, h * 0.22f - drift), w * 0.065f, Color(0xFFFACC15))
+            }
+            RutaSvMascot.PLATANITOS -> {
+                drawRightEye(w * 0.50f, h * 0.62f, w * 0.42f, excited, eyeStroke, winkStroke)
+                val drift = sin(motion.phase * PI * 2.0 + 1.0).toFloat() * h * 0.025f
+                drawMiniStar(reusablePath, Offset(w * 0.89f, h * 0.25f + drift), w * 0.065f, Color(0xFFFDE047))
+            }
+            RutaSvMascot.MAX_MANI -> {
+                drawRightEye(w * 0.50f, h * 0.67f, w * 0.36f, excited, eyeStroke, winkStroke)
+                val drift = sin(motion.phase * PI * 2.0).toFloat() * h * 0.025f
+                drawMiniStar(reusablePath, Offset(w * 0.85f, h * 0.22f + drift), w * 0.065f, Color(0xFFFACC15))
+            }
+            RutaSvMascot.FRUTSI -> {
+                drawRightEye(w * 0.50f, h * 0.70f, w * 0.34f, excited, eyeStroke, winkStroke)
+                val dropShift = sin(motion.phase * PI * 2.0).toFloat() * h * 0.015f
+                drawCircle(color = Color.White.copy(alpha = 0.75f), radius = w * 0.022f, center = Offset(w * 0.38f, h * 0.27f + dropShift))
+                drawCircle(color = Color.White.copy(alpha = 0.65f), radius = w * 0.018f, center = Offset(w * 0.64f, h * 0.34f - dropShift))
+                drawCircle(color = Color.White.copy(alpha = 0.65f), radius = w * 0.020f, center = Offset(w * 0.31f, h * 0.82f + dropShift))
+            }
+            RutaSvMascot.PUPUSAS -> {
+                drawRightEye(w * 0.50f, h * 0.54f, w * 0.44f, excited, eyeStroke, winkStroke)
+                val steamXs = floatArrayOf(0.32f, 0.50f, 0.68f)
+                for (idx in steamXs.indices) {
+                    val xFrac = steamXs[idx]
+                    val drift = ((motion.phase + idx * 0.33f) % 1f)
+                    val yBase = h * 0.25f - drift * h * 0.13f
+                    val alpha = (1f - drift).coerceIn(0f, 1f) * 0.85f
+                    reusablePath.reset()
+                    reusablePath.moveTo(w * xFrac, yBase)
+                    reusablePath.cubicTo(
+                        w * (xFrac - 0.04f), yBase - h * 0.05f,
+                        w * (xFrac + 0.04f), yBase - h * 0.08f,
+                        w * xFrac, yBase - h * 0.12f
+                    )
+                    drawPath(
+                        reusablePath,
+                        color = Color(0xFF94A3B8).copy(alpha = alpha),
+                        style = steamStroke
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun renderStaticMascotBitmap(
+    mascot: RutaSvMascot,
+    px: Int,
+    density: androidx.compose.ui.unit.Density,
+    layoutDirection: androidx.compose.ui.unit.LayoutDirection
+): ImageBitmap {
+    val imageBitmap = ImageBitmap(px, px)
+    val composeCanvas = ComposeCanvas(imageBitmap)
+    val drawScope = CanvasDrawScope()
+    val size = Size(px.toFloat(), px.toFloat())
+    val reusablePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = MascotBoldTypeface
+    }
+
+    drawScope.draw(density, layoutDirection, composeCanvas, size) {
+        val w = size.width
+        val h = size.height
         val s = (w * 0.044f).coerceAtLeast(1.8f)
 
         // Bouncy ground shadow
@@ -178,16 +327,43 @@ internal fun SalvadoranMascotCanvas(
             size = Size(w * 0.68f, h * 0.08f)
         )
 
-        val excited = mood == BuddyMood.WAVING || isExcited > 0
-
         when (mascot) {
-            RutaSvMascot.JALAPENO -> drawJalapenosBag(w, h, s, phase, excited)
-            RutaSvMascot.NACHO -> drawNachosBag(w, h, s, phase, excited)
-            RutaSvMascot.PLATANITOS -> drawPlatanitosBag(w, h, s, phase, excited)
-            RutaSvMascot.MAX_MANI -> drawMaxManiBag(w, h, s, phase, excited)
-            RutaSvMascot.FRUTSI -> drawFrutsiGrapeBottle(w, h, s, phase, excited)
-            RutaSvMascot.PUPUSAS -> drawPupusaCharacter(w, h, s, phase, excited)
+            RutaSvMascot.JALAPENO -> drawStaticJalapenosBag(w, h, s, reusablePaint)
+            RutaSvMascot.NACHO -> drawStaticNachosBag(w, h, s, reusablePaint)
+            RutaSvMascot.PLATANITOS -> drawStaticPlatanitosBag(w, h, s, reusablePaint)
+            RutaSvMascot.MAX_MANI -> drawStaticMaxManiBag(w, h, s, reusablePaint)
+            RutaSvMascot.FRUTSI -> drawStaticFrutsiGrapeBottle(w, h, s, reusablePaint)
+            RutaSvMascot.PUPUSAS -> drawStaticPupusaCharacter(w, h, s, reusablePaint)
         }
+    }
+    return imageBitmap
+}
+
+private fun DrawScope.drawRightEye(
+    centerX: Float,
+    centerY: Float,
+    spanW: Float,
+    wink: Boolean,
+    eyeStroke: Stroke,
+    winkStroke: Stroke
+) {
+    val eyeR = spanW * 0.135f
+    val eyeY = centerY - spanW * 0.07f
+    if (wink) {
+        drawArc(
+            color = MascotInk,
+            startAngle = 195f,
+            sweepAngle = 150f,
+            useCenter = false,
+            topLeft = Offset(centerX + spanW * 0.13f, eyeY - eyeR * 0.7f),
+            size = Size(eyeR * 2.1f, eyeR * 1.5f),
+            style = winkStroke
+        )
+    } else {
+        drawCircle(color = Color.White, radius = eyeR, center = Offset(centerX + spanW * 0.27f, eyeY))
+        drawCircle(color = MascotInk, radius = eyeR, center = Offset(centerX + spanW * 0.27f, eyeY), style = eyeStroke)
+        drawCircle(color = MascotInk, radius = eyeR * 0.52f, center = Offset(centerX + spanW * 0.25f, eyeY))
+        drawCircle(color = Color.White, radius = eyeR * 0.22f, center = Offset(centerX + spanW * 0.21f, eyeY - eyeR * 0.22f))
     }
 }
 
@@ -196,8 +372,7 @@ private fun DrawScope.drawCrinkledSnackBag(
     right: Float,
     top: Float,
     bottom: Float,
-    fillColor: Color,
-    stroke: Float
+    fillColor: Color
 ): Path {
     val midX = (left + right) / 2f
     val bagW = right - left
@@ -221,7 +396,6 @@ private fun DrawScope.drawCrinkledSnackBag(
         close()
     }
     drawPath(path, color = fillColor)
-    // Glossy vertical foil highlight
     drawLine(
         color = Color.White.copy(alpha = 0.28f),
         start = Offset(midX - bagW * 0.29f, top + (bottom - top) * 0.14f),
@@ -233,6 +407,7 @@ private fun DrawScope.drawCrinkledSnackBag(
 }
 
 private fun DrawScope.drawOutlinedLabel(
+    paint: Paint,
     text: String,
     centerX: Float,
     baselineY: Float,
@@ -243,12 +418,8 @@ private fun DrawScope.drawOutlinedLabel(
     skewX: Float = 0f
 ) {
     val canvas = drawContext.canvas.nativeCanvas
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        textSize = textSizePx
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textSkewX = skewX
-    }
+    paint.textSize = textSizePx
+    paint.textSkewX = skewX
     paint.style = Paint.Style.STROKE
     paint.strokeJoin = Paint.Join.ROUND
     paint.strokeWidth = outlineWidthPx
@@ -260,7 +431,14 @@ private fun DrawScope.drawOutlinedLabel(
     canvas.drawText(text, centerX, baselineY, paint)
 }
 
-private fun DrawScope.drawMiniRedCrestBadge(w: Float, centerY: Float, widthFrac: Float, heightFrac: Float, h: Float) {
+private fun DrawScope.drawMiniRedCrestBadge(
+    paint: Paint,
+    w: Float,
+    centerY: Float,
+    widthFrac: Float,
+    heightFrac: Float,
+    h: Float
+) {
     val bw = w * widthFrac
     val bh = h * heightFrac
     val left = (w - bw) / 2f
@@ -278,6 +456,7 @@ private fun DrawScope.drawMiniRedCrestBadge(w: Float, centerY: Float, widthFrac:
         cornerRadius = CornerRadius(bh * 0.24f, bh * 0.24f)
     )
     drawOutlinedLabel(
+        paint = paint,
         text = "DIANA",
         centerX = w / 2f,
         baselineY = centerY + bh * 0.28f,
@@ -288,12 +467,11 @@ private fun DrawScope.drawMiniRedCrestBadge(w: Float, centerY: Float, widthFrac:
     )
 }
 
-private fun DrawScope.drawMiniAnimatedFace(
+private fun DrawScope.drawStaticFaceBase(
     centerX: Float,
     centerY: Float,
     spanW: Float,
     stroke: Float,
-    wink: Boolean,
     cheekColor: Color = Color(0xFFFF6B6B)
 ) {
     // Rosy cheeks
@@ -307,30 +485,13 @@ private fun DrawScope.drawMiniAnimatedFace(
         topLeft = Offset(centerX + spanW * 0.36f, centerY + spanW * 0.06f),
         size = Size(spanW * 0.24f, spanW * 0.14f)
     )
-    // Little white eye circles for high visibility against dark/colorful packaging
+    // Static left eye
     val eyeR = spanW * 0.135f
     val eyeY = centerY - spanW * 0.07f
     drawCircle(color = Color.White, radius = eyeR, center = Offset(centerX - spanW * 0.27f, eyeY))
     drawCircle(color = MascotInk, radius = eyeR, center = Offset(centerX - spanW * 0.27f, eyeY), style = Stroke(width = stroke * 0.65f))
     drawCircle(color = MascotInk, radius = eyeR * 0.52f, center = Offset(centerX - spanW * 0.25f, eyeY))
     drawCircle(color = Color.White, radius = eyeR * 0.22f, center = Offset(centerX - spanW * 0.29f, eyeY - eyeR * 0.22f))
-
-    if (wink) {
-        drawArc(
-            color = MascotInk,
-            startAngle = 195f,
-            sweepAngle = 150f,
-            useCenter = false,
-            topLeft = Offset(centerX + spanW * 0.13f, eyeY - eyeR * 0.7f),
-            size = Size(eyeR * 2.1f, eyeR * 1.5f),
-            style = Stroke(width = stroke * 0.85f, cap = StrokeCap.Round)
-        )
-    } else {
-        drawCircle(color = Color.White, radius = eyeR, center = Offset(centerX + spanW * 0.27f, eyeY))
-        drawCircle(color = MascotInk, radius = eyeR, center = Offset(centerX + spanW * 0.27f, eyeY), style = Stroke(width = stroke * 0.65f))
-        drawCircle(color = MascotInk, radius = eyeR * 0.52f, center = Offset(centerX + spanW * 0.25f, eyeY))
-        drawCircle(color = Color.White, radius = eyeR * 0.22f, center = Offset(centerX + spanW * 0.21f, eyeY - eyeR * 0.22f))
-    }
 
     // Happy wide smile pill
     val smile = Path().apply {
@@ -352,18 +513,13 @@ private fun DrawScope.drawMiniAnimatedFace(
     drawPath(smile, color = MascotInk, style = Stroke(width = stroke * 0.58f, join = StrokeJoin.Round))
 }
 
-/**
- * 1. Jalapeños — deep emerald striped bag, red top banner, readable "Jalapeños",
- * golden orange tortilla chips + green chili pepper, animated flame sparkle & happy face.
- */
-private fun DrawScope.drawJalapenosBag(w: Float, h: Float, s: Float, phase: Float, excited: Boolean) {
+private fun DrawScope.drawStaticJalapenosBag(w: Float, h: Float, s: Float, paint: Paint) {
     val left = w * 0.14f
     val right = w * 0.86f
     val top = h * 0.10f
     val bottom = h * 0.87f
 
-    val bagPath = drawCrinkledSnackBag(left, right, top, bottom, Color(0xFF008F39), s)
-    // Darker green vertical stripes matching the reference photo
+    val bagPath = drawCrinkledSnackBag(left, right, top, bottom, Color(0xFF008F39))
     listOf(0.24f, 0.45f, 0.66f).forEach { xf ->
         drawRect(
             color = Color(0xFF006B2B).copy(alpha = 0.55f),
@@ -371,7 +527,6 @@ private fun DrawScope.drawJalapenosBag(w: Float, h: Float, s: Float, phase: Floa
             size = Size(w * 0.09f, h * 0.36f)
         )
     }
-    // Crunchy golden-orange chips at the bottom half
     val chipFill = Color(0xFFF97316)
     val chipTri1 = Path().apply {
         moveTo(w * 0.18f, h * 0.83f); lineTo(w * 0.36f, h * 0.48f); lineTo(w * 0.54f, h * 0.83f); close()
@@ -386,7 +541,6 @@ private fun DrawScope.drawJalapenosBag(w: Float, h: Float, s: Float, phase: Floa
     drawPath(chipTri2, color = Color(0xFFFB923C))
     drawPath(chipTri3, color = Color(0xFFF59E0B))
 
-    // Shiny green jalapeño pepper across bottom-center
     rotate(degrees = -22f, pivot = Offset(w * 0.52f, h * 0.72f)) {
         val pepper = Path().apply {
             moveTo(w * 0.34f, h * 0.76f)
@@ -399,14 +553,13 @@ private fun DrawScope.drawJalapenosBag(w: Float, h: Float, s: Float, phase: Floa
         drawPath(pepper, color = Color(0xFF14532D), style = Stroke(width = s * 0.6f, join = StrokeJoin.Round))
     }
 
-    // Bag outline + seal lines
     drawPath(bagPath, color = MascotInk, style = Stroke(width = s, join = StrokeJoin.Round))
     drawLine(color = MascotInk.copy(alpha = 0.45f), start = Offset(left, top + h * 0.06f), end = Offset(right, top + h * 0.06f), strokeWidth = s * 0.5f)
     drawLine(color = MascotInk.copy(alpha = 0.45f), start = Offset(left, bottom - h * 0.05f), end = Offset(right, bottom - h * 0.05f), strokeWidth = s * 0.5f)
 
-    // Red crest logo + bold readable "Jalapeños"
-    drawMiniRedCrestBadge(w, top + h * 0.16f, 0.40f, 0.12f, h)
+    drawMiniRedCrestBadge(paint, w, top + h * 0.16f, 0.40f, 0.12f, h)
     drawOutlinedLabel(
+        paint = paint,
         text = "Jalapeños",
         centerX = w * 0.50f,
         baselineY = h * 0.47f,
@@ -417,38 +570,26 @@ private fun DrawScope.drawJalapenosBag(w: Float, h: Float, s: Float, phase: Floa
         skewX = -0.10f
     )
 
-    // Cute expressive face
-    drawMiniAnimatedFace(centerX = w * 0.50f, centerY = h * 0.61f, spanW = w * 0.42f, stroke = s, wink = excited)
-
-    // Animated spicy spark on top-right
-    val drift = sin(phase * PI * 2.0).toFloat() * h * 0.03f
-    drawMiniStar(Offset(w * 0.89f, h * 0.17f + drift), w * 0.07f, Color(0xFFFF5A1F))
+    drawStaticFaceBase(centerX = w * 0.50f, centerY = h * 0.61f, spanW = w * 0.42f, stroke = s)
 }
 
-/**
- * 2. Nachos — bright yellow-orange bag, red top banner, readable "Nachos",
- * golden orange tortilla chips + wedge of Swiss cheese, animated sparkle & happy face.
- */
-private fun DrawScope.drawNachosBag(w: Float, h: Float, s: Float, phase: Float, excited: Boolean) {
+private fun DrawScope.drawStaticNachosBag(w: Float, h: Float, s: Float, paint: Paint) {
     val left = w * 0.14f
     val right = w * 0.86f
     val top = h * 0.10f
     val bottom = h * 0.87f
 
-    val bagPath = drawCrinkledSnackBag(left, right, top, bottom, Color(0xFFFFB703), s)
-    // Bright top yellow sheen
+    val bagPath = drawCrinkledSnackBag(left, right, top, bottom, Color(0xFFFFB703))
     drawRect(
         color = Color(0xFFFFDA3E).copy(alpha = 0.65f),
         topLeft = Offset(left + w * 0.05f, top + h * 0.04f),
         size = Size((right - left) - w * 0.10f, h * 0.34f)
     )
-    // Crispy orange tortilla chips across bottom
     val chip1 = Path().apply { moveTo(w * 0.17f, h * 0.84f); lineTo(w * 0.40f, h * 0.49f); lineTo(w * 0.60f, h * 0.84f); close() }
     val chip2 = Path().apply { moveTo(w * 0.44f, h * 0.84f); lineTo(w * 0.68f, h * 0.47f); lineTo(w * 0.83f, h * 0.84f); close() }
     drawPath(chip1, color = Color(0xFFEA580C))
     drawPath(chip2, color = Color(0xFFF97316))
 
-    // Iconic yellow cheese wedge peeking at bottom-center
     val cheese = Path().apply {
         moveTo(w * 0.36f, h * 0.80f)
         lineTo(w * 0.56f, h * 0.68f)
@@ -463,8 +604,9 @@ private fun DrawScope.drawNachosBag(w: Float, h: Float, s: Float, phase: Float, 
     drawLine(color = MascotInk.copy(alpha = 0.4f), start = Offset(left, top + h * 0.06f), end = Offset(right, top + h * 0.06f), strokeWidth = s * 0.5f)
     drawLine(color = MascotInk.copy(alpha = 0.4f), start = Offset(left, bottom - h * 0.05f), end = Offset(right, bottom - h * 0.05f), strokeWidth = s * 0.5f)
 
-    drawMiniRedCrestBadge(w, top + h * 0.16f, 0.40f, 0.12f, h)
+    drawMiniRedCrestBadge(paint, w, top + h * 0.16f, 0.40f, 0.12f, h)
     drawOutlinedLabel(
+        paint = paint,
         text = "Nachos",
         centerX = w * 0.50f,
         baselineY = h * 0.47f,
@@ -475,30 +617,21 @@ private fun DrawScope.drawNachosBag(w: Float, h: Float, s: Float, phase: Float, 
         skewX = -0.10f
     )
 
-    drawMiniAnimatedFace(centerX = w * 0.50f, centerY = h * 0.62f, spanW = w * 0.42f, stroke = s, wink = excited, cheekColor = Color(0xFFEF4444))
-
-    val drift = sin(phase * PI * 2.0).toFloat() * h * 0.03f
-    drawMiniStar(Offset(w * 0.11f, h * 0.22f - drift), w * 0.065f, Color(0xFFFACC15))
+    drawStaticFaceBase(centerX = w * 0.50f, centerY = h * 0.62f, spanW = w * 0.42f, stroke = s, cheekColor = Color(0xFFEF4444))
 }
 
-/**
- * 3. Platanitos — lime-green bag, red top banner, readable "Platanitos",
- * golden round fried plantain slices at bottom, animated shine & happy face.
- */
-private fun DrawScope.drawPlatanitosBag(w: Float, h: Float, s: Float, phase: Float, excited: Boolean) {
+private fun DrawScope.drawStaticPlatanitosBag(w: Float, h: Float, s: Float, paint: Paint) {
     val left = w * 0.14f
     val right = w * 0.86f
     val top = h * 0.10f
     val bottom = h * 0.87f
 
-    val bagPath = drawCrinkledSnackBag(left, right, top, bottom, Color(0xFF45A817), s)
-    // Bright lime upper band
+    val bagPath = drawCrinkledSnackBag(left, right, top, bottom, Color(0xFF45A817))
     drawRect(
         color = Color(0xFF74C92B).copy(alpha = 0.55f),
         topLeft = Offset(left + w * 0.04f, top + h * 0.05f),
         size = Size((right - left) - w * 0.08f, h * 0.36f)
     )
-    // Round golden fried plantain slices filling bottom half
     val slices = listOf(
         Triple(0.29f, 0.74f, 0.14f),
         Triple(0.50f, 0.78f, 0.15f),
@@ -516,8 +649,9 @@ private fun DrawScope.drawPlatanitosBag(w: Float, h: Float, s: Float, phase: Flo
     drawLine(color = MascotInk.copy(alpha = 0.4f), start = Offset(left, top + h * 0.06f), end = Offset(right, top + h * 0.06f), strokeWidth = s * 0.5f)
     drawLine(color = MascotInk.copy(alpha = 0.4f), start = Offset(left, bottom - h * 0.05f), end = Offset(right, bottom - h * 0.05f), strokeWidth = s * 0.5f)
 
-    drawMiniRedCrestBadge(w, top + h * 0.16f, 0.40f, 0.12f, h)
+    drawMiniRedCrestBadge(paint, w, top + h * 0.16f, 0.40f, 0.12f, h)
     drawOutlinedLabel(
+        paint = paint,
         text = "Platanitos",
         centerX = w * 0.50f,
         baselineY = h * 0.47f,
@@ -528,37 +662,26 @@ private fun DrawScope.drawPlatanitosBag(w: Float, h: Float, s: Float, phase: Flo
         skewX = -0.06f
     )
 
-    drawMiniAnimatedFace(centerX = w * 0.50f, centerY = h * 0.62f, spanW = w * 0.42f, stroke = s, wink = excited)
-
-    val drift = sin(phase * PI * 2.0 + 1.0).toFloat() * h * 0.025f
-    drawMiniStar(Offset(w * 0.89f, h * 0.25f + drift), w * 0.065f, Color(0xFFFDE047))
+    drawStaticFaceBase(centerX = w * 0.50f, centerY = h * 0.62f, spanW = w * 0.42f, stroke = s)
 }
 
-/**
- * 4. Max Maní Japonés — tall narrow red bag, deep blue "MAX" band, yellow "MANÍ",
- * white "Japonés" tag, brown coated peanuts at bottom, animated bounce & face.
- */
-private fun DrawScope.drawMaxManiBag(w: Float, h: Float, s: Float, phase: Float, excited: Boolean) {
+private fun DrawScope.drawStaticMaxManiBag(w: Float, h: Float, s: Float, paint: Paint) {
     val left = w * 0.22f
     val right = w * 0.78f
     val top = h * 0.09f
     val bottom = h * 0.88f
 
-    val bagPath = drawCrinkledSnackBag(left, right, top, bottom, Color(0xFFD91E18), s)
-
-    // Deep blue stripe for "MAX"
+    val bagPath = drawCrinkledSnackBag(left, right, top, bottom, Color(0xFFD91E18))
     drawRect(
         color = Color(0xFF0B3B95),
         topLeft = Offset(left + w * 0.015f, top + h * 0.16f),
         size = Size((right - left) - w * 0.03f, h * 0.16f)
     )
-    // Yellow circle sun accent behind peanuts
     drawCircle(
         color = Color(0xFFFACC15),
         radius = w * 0.11f,
         center = Offset(w * 0.50f, h * 0.56f)
     )
-    // Brown crunchy Japanese-coated peanuts filling bottom third
     val peanuts = listOf(
         Triple(0.34f, 0.77f, 0.10f),
         Triple(0.50f, 0.79f, 0.11f),
@@ -584,8 +707,9 @@ private fun DrawScope.drawMaxManiBag(w: Float, h: Float, s: Float, phase: Float,
     drawLine(color = MascotInk.copy(alpha = 0.45f), start = Offset(left, top + h * 0.05f), end = Offset(right, top + h * 0.05f), strokeWidth = s * 0.45f)
     drawLine(color = MascotInk.copy(alpha = 0.45f), start = Offset(left, bottom - h * 0.045f), end = Offset(right, bottom - h * 0.045f), strokeWidth = s * 0.45f)
 
-    drawMiniRedCrestBadge(w, top + h * 0.11f, 0.34f, 0.10f, h)
+    drawMiniRedCrestBadge(paint, w, top + h * 0.11f, 0.34f, 0.10f, h)
     drawOutlinedLabel(
+        paint = paint,
         text = "MAX",
         centerX = w * 0.50f,
         baselineY = h * 0.37f,
@@ -595,6 +719,7 @@ private fun DrawScope.drawMaxManiBag(w: Float, h: Float, s: Float, phase: Float,
         outlineWidthPx = w * 0.025f
     )
     drawOutlinedLabel(
+        paint = paint,
         text = "MANÍ",
         centerX = w * 0.50f,
         baselineY = h * 0.50f,
@@ -604,21 +729,10 @@ private fun DrawScope.drawMaxManiBag(w: Float, h: Float, s: Float, phase: Float,
         outlineWidthPx = w * 0.025f
     )
 
-    drawMiniAnimatedFace(centerX = w * 0.50f, centerY = h * 0.67f, spanW = w * 0.36f, stroke = s, wink = excited, cheekColor = Color(0xFFFDE047))
-
-    val drift = sin(phase * PI * 2.0).toFloat() * h * 0.025f
-    drawMiniStar(Offset(w * 0.85f, h * 0.22f + drift), w * 0.065f, Color(0xFFFACC15))
+    drawStaticFaceBase(centerX = w * 0.50f, centerY = h * 0.67f, spanW = w * 0.36f, stroke = s, cheekColor = Color(0xFFFDE047))
 }
 
-/**
- * 5. Frutsi Uva — matches the exact purple ribbed squeeze bottle photo:
- * translucent flat-crimped top cap, ribbed bottle neck & bottom, bright purple label
- * with bold white blue-outlined "FRUTSI" text, shimmering condensation droplets & cute face.
- */
-private fun DrawScope.drawFrutsiGrapeBottle(w: Float, h: Float, s: Float, phase: Float, excited: Boolean) {
-    val dropShift = sin(phase * PI * 2.0).toFloat() * h * 0.015f
-
-    // Translucent ribbed top foil cap
+private fun DrawScope.drawStaticFrutsiGrapeBottle(w: Float, h: Float, s: Float, paint: Paint) {
     drawRoundRect(
         color = Color(0xFFE9D5FF),
         topLeft = Offset(w * 0.32f, h * 0.09f),
@@ -632,11 +746,9 @@ private fun DrawScope.drawFrutsiGrapeBottle(w: Float, h: Float, s: Float, phase:
         cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
     )
 
-    // Iconic tall purple grape bottle silhouette
     val bottle = Path().apply {
         moveTo(w * 0.33f, h * 0.17f)
         lineTo(w * 0.67f, h * 0.17f)
-        // Neck tapers out smoothly into ribbed shoulders
         cubicTo(w * 0.67f, h * 0.28f, w * 0.78f, h * 0.34f, w * 0.78f, h * 0.45f)
         lineTo(w * 0.79f, h * 0.80f)
         cubicTo(w * 0.79f, h * 0.87f, w * 0.69f, h * 0.89f, w * 0.50f, h * 0.89f)
@@ -646,13 +758,11 @@ private fun DrawScope.drawFrutsiGrapeBottle(w: Float, h: Float, s: Float, phase:
         close()
     }
     drawPath(bottle, color = Color(0xFF7E2B6B))
-    // Lighter translucent grape sheen on top half
     drawOval(
         color = Color(0xFFA855A0).copy(alpha = 0.65f),
         topLeft = Offset(w * 0.27f, h * 0.19f),
         size = Size(w * 0.44f, h * 0.25f)
     )
-    // Ribbed bottle horizontal lines (top + bottom matching the reference photo)
     listOf(0.45f, 0.77f, 0.82f).forEach { yf ->
         drawLine(
             color = Color(0xFF4C1D42).copy(alpha = 0.55f),
@@ -662,7 +772,6 @@ private fun DrawScope.drawFrutsiGrapeBottle(w: Float, h: Float, s: Float, phase:
             cap = StrokeCap.Round
         )
     }
-    // Iconic vibrant magenta-purple label wrap
     drawRect(
         color = Color(0xFF93278F),
         topLeft = Offset(w * 0.215f, h * 0.47f),
@@ -674,12 +783,6 @@ private fun DrawScope.drawFrutsiGrapeBottle(w: Float, h: Float, s: Float, phase:
         size = Size(w * 0.57f, h * 0.06f)
     )
 
-    // Condensation water droplets on bottle
-    drawCircle(color = Color.White.copy(alpha = 0.75f), radius = w * 0.022f, center = Offset(w * 0.38f, h * 0.27f + dropShift))
-    drawCircle(color = Color.White.copy(alpha = 0.65f), radius = w * 0.018f, center = Offset(w * 0.64f, h * 0.34f - dropShift))
-    drawCircle(color = Color.White.copy(alpha = 0.65f), radius = w * 0.020f, center = Offset(w * 0.31f, h * 0.82f + dropShift))
-
-    // Bottle ink outline
     drawPath(bottle, color = MascotInk, style = Stroke(width = s, join = StrokeJoin.Round))
     drawRoundRect(
         color = MascotInk,
@@ -689,8 +792,8 @@ private fun DrawScope.drawFrutsiGrapeBottle(w: Float, h: Float, s: Float, phase:
         style = Stroke(width = s * 0.72f)
     )
 
-    // Crisp readable "FRUTSI" logo across label band
     drawOutlinedLabel(
+        paint = paint,
         text = "FRUTSI",
         centerX = w * 0.50f,
         baselineY = h * 0.595f,
@@ -701,45 +804,17 @@ private fun DrawScope.drawFrutsiGrapeBottle(w: Float, h: Float, s: Float, phase:
         skewX = -0.06f
     )
 
-    // Cute animated face peeking neatly on the bottom half of the purple bottle
-    drawMiniAnimatedFace(centerX = w * 0.50f, centerY = h * 0.70f, spanW = w * 0.34f, stroke = s * 0.9f, wink = excited, cheekColor = Color(0xFFFDE047))
+    drawStaticFaceBase(centerX = w * 0.50f, centerY = h * 0.70f, spanW = w * 0.34f, stroke = s * 0.9f, cheekColor = Color(0xFFFDE047))
 }
 
-/**
- * 6. Pupusas — steaming golden Salvadoran pupusa with melty cheese drip,
- * toasted plancha spots, salsa accent, animated steam wisps & readable "Pupusa" badge.
- */
-private fun DrawScope.drawPupusaCharacter(w: Float, h: Float, s: Float, phase: Float, excited: Boolean) {
-    // Rising animated steam wisps
-    listOf(0.32f, 0.50f, 0.68f).forEachIndexed { idx, xFrac ->
-        val drift = ((phase + idx * 0.33f) % 1f)
-        val yBase = h * 0.25f - drift * h * 0.13f
-        val alpha = (1f - drift).coerceIn(0f, 1f) * 0.85f
-        val steam = Path().apply {
-            moveTo(w * xFrac, yBase)
-            cubicTo(
-                w * (xFrac - 0.04f), yBase - h * 0.05f,
-                w * (xFrac + 0.04f), yBase - h * 0.08f,
-                w * xFrac, yBase - h * 0.12f
-            )
-        }
-        drawPath(
-            steam,
-            color = Color(0xFF94A3B8).copy(alpha = alpha),
-            style = Stroke(width = s * 0.8f, cap = StrokeCap.Round)
-        )
-    }
-
-    // Little red salsa bowl peeking behind right
+private fun DrawScope.drawStaticPupusaCharacter(w: Float, h: Float, s: Float, paint: Paint) {
     drawOval(color = Color(0xFFEF4444), topLeft = Offset(w * 0.64f, h * 0.60f), size = Size(w * 0.28f, h * 0.24f))
     drawOval(color = MascotInk, topLeft = Offset(w * 0.64f, h * 0.60f), size = Size(w * 0.28f, h * 0.24f), style = Stroke(width = s * 0.8f))
 
-    // Golden toasted masa disc
     drawOval(color = Color(0xFFD97706), topLeft = Offset(w * 0.09f, h * 0.31f), size = Size(w * 0.82f, h * 0.52f))
     drawOval(color = Color(0xFFFEF08A), topLeft = Offset(w * 0.11f, h * 0.32f), size = Size(w * 0.78f, h * 0.44f))
     drawOval(color = Color(0xFFF5C06B), topLeft = Offset(w * 0.10f, h * 0.27f), size = Size(w * 0.80f, h * 0.48f))
 
-    // Toasted comal spots
     drawOval(color = Color(0xFF92400E).copy(alpha = 0.55f), topLeft = Offset(w * 0.22f, h * 0.35f), size = Size(w * 0.11f, h * 0.055f))
     drawOval(color = Color(0xFF92400E).copy(alpha = 0.45f), topLeft = Offset(w * 0.64f, h * 0.36f), size = Size(w * 0.13f, h * 0.055f))
     drawOval(color = Color(0xFFEF4444), topLeft = Offset(w * 0.68f, h * 0.43f), size = Size(w * 0.12f, h * 0.07f))
@@ -751,7 +826,6 @@ private fun DrawScope.drawPupusaCharacter(w: Float, h: Float, s: Float, phase: F
         style = Stroke(width = s)
     )
 
-    // Cheese drip
     val cheeseDrip = Path().apply {
         moveTo(w * 0.23f, h * 0.72f)
         cubicTo(w * 0.25f, h * 0.84f, w * 0.34f, h * 0.84f, w * 0.36f, h * 0.75f)
@@ -760,9 +834,8 @@ private fun DrawScope.drawPupusaCharacter(w: Float, h: Float, s: Float, phase: F
     drawPath(cheeseDrip, color = Color(0xFFFEF08A))
     drawPath(cheeseDrip, color = MascotInk, style = Stroke(width = s * 0.72f, join = StrokeJoin.Round))
 
-    drawMiniAnimatedFace(centerX = w * 0.50f, centerY = h * 0.54f, spanW = w * 0.44f, stroke = s, wink = excited)
+    drawStaticFaceBase(centerX = w * 0.50f, centerY = h * 0.54f, spanW = w * 0.44f, stroke = s)
 
-    // Small readable pill ribbon
     drawRoundRect(
         color = Color(0xFFDC2626),
         topLeft = Offset(w * 0.24f, h * 0.75f),
@@ -770,6 +843,7 @@ private fun DrawScope.drawPupusaCharacter(w: Float, h: Float, s: Float, phase: F
         cornerRadius = CornerRadius(h * 0.07f, h * 0.07f)
     )
     drawOutlinedLabel(
+        paint = paint,
         text = "Pupusa",
         centerX = w * 0.50f,
         baselineY = h * 0.85f,
@@ -781,17 +855,17 @@ private fun DrawScope.drawPupusaCharacter(w: Float, h: Float, s: Float, phase: F
 }
 
 private fun DrawScope.drawMiniStar(
+    path: Path,
     center: Offset,
     radius: Float,
     color: Color
 ) {
-    val path = Path().apply {
-        moveTo(center.x, center.y - radius)
-        quadraticTo(center.x, center.y, center.x + radius, center.y)
-        quadraticTo(center.x, center.y, center.x, center.y + radius)
-        quadraticTo(center.x, center.y, center.x - radius, center.y)
-        quadraticTo(center.x, center.y, center.x, center.y - radius)
-        close()
-    }
+    path.reset()
+    path.moveTo(center.x, center.y - radius)
+    path.quadraticTo(center.x, center.y, center.x + radius, center.y)
+    path.quadraticTo(center.x, center.y, center.x, center.y + radius)
+    path.quadraticTo(center.x, center.y, center.x - radius, center.y)
+    path.quadraticTo(center.x, center.y, center.x, center.y - radius)
+    path.close()
     drawPath(path, color = color)
 }

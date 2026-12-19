@@ -20,10 +20,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -46,6 +48,8 @@ import com.example.ui.SelectedPoint
 import com.example.util.RouteGeometry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.mapsforge.core.graphics.Style
@@ -83,6 +87,16 @@ sealed interface CarMapGesture {
     data class Scroll(val distanceX: Float, val distanceY: Float) : CarMapGesture
     data class Scale(val scaleFactor: Float) : CarMapGesture
 }
+
+private data class MapLoopWakeKey(
+    val cursor: CursorDisplayPosition?,
+    val route: OfflineRouteResult?,
+    val isFollowing: Boolean,
+    val isNavigating: Boolean,
+    val userRotation: Float,
+    val pendingResetNorth: Boolean,
+    val wakeTick: Int
+)
 
 @SuppressLint("ClickableViewAccessibility", "UnusedBoxWithConstraintsScope")
 @Composable
@@ -131,6 +145,7 @@ fun MapsforgeMapView(
     var mapViewSize by remember { mutableStateOf(IntSize.Zero) }
     var userRotationOffset by remember { mutableFloatStateOf(0f) }
     var pendingResetNorth by remember { mutableStateOf(false) }
+    var wakeTick by remember { mutableIntStateOf(0) }
 
     val animState = remember { AnimDriveState() }
 
@@ -234,6 +249,7 @@ fun MapsforgeMapView(
         }
         lastAppliedFocusNonce = target.nonce
         userRotationOffset = 0f
+        wakeTick++
         if (bounds != null) {
             val spanLat = (bounds.maxLat - bounds.minLat).coerceAtLeast(0.001)
             val shiftedCenterLat = ((bounds.minLat + bounds.maxLat) / 2.0) - spanLat * 0.14
@@ -269,11 +285,13 @@ fun MapsforgeMapView(
     LaunchedEffect(rotateCommandNonce) {
         if (rotateCommandNonce == 0) return@LaunchedEffect
         userRotationOffset = normalizeDegrees(userRotationOffset + rotateDeltaDegrees)
+        wakeTick++
     }
     LaunchedEffect(resetNorthNonce) {
         if (resetNorthNonce == 0) return@LaunchedEffect
         userRotationOffset = 0f
         pendingResetNorth = true
+        wakeTick++
     }
 
     // External map gestures (e.g. Android Auto SurfaceCallback scroll/scale)
@@ -424,6 +442,7 @@ fun MapsforgeMapView(
         }
 
         animState.forceRenderDirty = true
+        wakeTick++
         mv.layerManager.redrawLayers()
     }
 
@@ -505,6 +524,7 @@ fun MapsforgeMapView(
             animState.targetLon = pos.longitude
             animState.targetBearing = pos.bearingDegrees
         }
+        wakeTick++
     }
 
     // Dedicated 60 fps Choreographer frame loop for fluid vehicle motion, smooth camera/rotation, and Waze tip trimming
@@ -533,184 +553,215 @@ fun MapsforgeMapView(
         var lastCursorVisible = false
 
         while (isActive) {
-            withFrameNanos { frameNanos ->
-                val dtSec = if (prevFrameNanos == 0L) {
-                    0.016f
-                } else {
-                    ((frameNanos - prevFrameNanos) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.05f)
-                }
-                prevFrameNanos = frameNanos
+            var keepAnimating = true
+            while (isActive && keepAnimating) {
+                val snapshotBeforeFrame = Triple(latestCursor, latestUserRotation, wakeTick)
+                var shouldContinue = false
+                withFrameNanos { frameNanos ->
+                    val dtSec = if (prevFrameNanos == 0L) {
+                        0.016f
+                    } else {
+                        ((frameNanos - prevFrameNanos) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.05f)
+                    }
+                    prevFrameNanos = frameNanos
 
-                val pos = latestCursor
-                val route = latestRoute
-                val cumDist = latestCumulative
-                val isActiveDriveFollow = latestNavigating && latestFollowing
-                if (!latestNavigating && wasNavigating) {
-                    frozenAutoBearing = 0f
-                    userRotationOffset = 0f
-                }
-                if (pendingResetNorth) {
-                    pendingResetNorth = false
-                    if (!isActiveDriveFollow) {
+                    val pos = latestCursor
+                    val route = latestRoute
+                    val cumDist = latestCumulative
+                    val isActiveDriveFollow = latestNavigating && latestFollowing
+                    if (!latestNavigating && wasNavigating) {
                         frozenAutoBearing = 0f
+                        userRotationOffset = 0f
                     }
-                }
-                wasNavigating = latestNavigating
-                val userRot = latestUserRotation
-
-                if (pos == null || !animState.initialized) {
-                    if (lastCursorVisible) {
-                        holder.vehicleMarker.isVisible = false
-                        holder.accuracyCircle.isVisible = false
-                        lastCursorVisible = false
-                        mv.layerManager.redrawLayers()
+                    if (pendingResetNorth) {
+                        pendingResetNorth = false
+                        if (!isActiveDriveFollow) {
+                            frozenAutoBearing = 0f
+                        }
                     }
-                    val targetRot = normalizeDegrees(frozenAutoBearing + userRot)
-                    if (mv.width > 0 && mv.height > 0 &&
-                        (lastAppliedMapRotation.isNaN() || abs(shortestAngleDelta(lastAppliedMapRotation, targetRot)) > 0.08f)
-                    ) {
-                        lastAppliedMapRotation = targetRot
-                        mv.rotate(Rotation(-targetRot, mv.width / 2f, mv.height / 2f))
-                        mv.invalidate()
+                    wasNavigating = latestNavigating
+                    val userRot = latestUserRotation
+
+                    if (pos == null || !animState.initialized) {
+                        if (lastCursorVisible) {
+                            holder.vehicleMarker.isVisible = false
+                            holder.accuracyCircle.isVisible = false
+                            lastCursorVisible = false
+                            mv.layerManager.redrawLayers()
+                        }
+                        val targetRot = normalizeDegrees(frozenAutoBearing + userRot)
+                        if (mv.width > 0 && mv.height > 0 &&
+                            (lastAppliedMapRotation.isNaN() || abs(shortestAngleDelta(lastAppliedMapRotation, targetRot)) > 0.08f)
+                        ) {
+                            lastAppliedMapRotation = targetRot
+                            mv.rotate(Rotation(-targetRot, mv.width / 2f, mv.height / 2f))
+                            mv.invalidate()
+                        }
+                        if (lastReportedRotation.isNaN() || abs(shortestAngleDelta(lastReportedRotation, targetRot)) > 0.4f) {
+                            lastReportedRotation = targetRot
+                            latestRotationChanged(targetRot)
+                        }
+                        shouldContinue = false
+                        return@withFrameNanos
                     }
-                    if (lastReportedRotation.isNaN() || abs(shortestAngleDelta(lastReportedRotation, targetRot)) > 0.4f) {
-                        lastReportedRotation = targetRot
-                        latestRotationChanged(targetRot)
-                    }
-                    return@withFrameNanos
-                }
 
-                // Interpolate smoothly over the measured GPS cadence
-                val elapsedNanos = (SystemClock.elapsedRealtimeNanos() - animState.segmentStartNanos)
-                    .coerceAtLeast(0L)
-                val u = (elapsedNanos.toDouble() / animState.fixDurationNanos.toDouble())
-                    .coerceIn(0.0, 1.0)
+                    // Interpolate smoothly over the measured GPS cadence
+                    val elapsedNanos = (SystemClock.elapsedRealtimeNanos() - animState.segmentStartNanos)
+                        .coerceAtLeast(0L)
+                    val u = (elapsedNanos.toDouble() / animState.fixDurationNanos.toDouble())
+                        .coerceIn(0.0, 1.0)
 
-                val activeSnapped = animState.isSnapped && route != null && cumDist.size >= 2
-                if (activeSnapped && route != null) {
-                    val nextProgress = animState.startProgressMeters +
-                        (animState.targetProgressMeters - animState.startProgressMeters) * u
-                    animState.currentProgressMeters = nextProgress
-
-                    val sample = RouteGeometry.samplePointAtDistance(
-                        points = route.routePoints,
-                        cumulativeDistances = cumDist,
-                        distanceMeters = nextProgress,
-                        lookAheadMetersForBearing = 8.0
-                    )
-                    animState.currentLat = sample.latitude
-                    animState.currentLon = sample.longitude
-                    animState.targetBearing = sample.bearingDegrees
-                } else {
-                    animState.currentLat = animState.startLat +
-                        (animState.targetLat - animState.startLat) * u
-                    animState.currentLon = animState.startLon +
-                        (animState.targetLon - animState.startLon) * u
-                }
-
-                // Smooth angular damping (shortest 360-degree path)
-                val bearingAlpha = 1f - exp(-dtSec / 0.22f)
-                val bearingDelta = shortestAngleDelta(animState.currentBearing, animState.targetBearing)
-                animState.currentBearing = normalizeDegrees(
-                    animState.currentBearing + bearingDelta * bearingAlpha
-                )
-
-                if (isActiveDriveFollow) {
-                    frozenAutoBearing = animState.currentBearing
-                } else if (!latestNavigating) {
-                    frozenAutoBearing = 0f
-                }
-                val totalRotation = normalizeDegrees(frozenAutoBearing + userRot)
-
-                // Compute exact tip trim distance along the route so polyline vanishes right from the tip of the chevron
-                val trimDistance = if (activeSnapped && cumDist.isNotEmpty()) {
-                    val totalDist = cumDist.last()
-                    val zoom = mv.model.mapViewPosition.zoomLevel
-                    val mapSize = MercatorProjection.getMapSize(zoom, mv.model.displayModel.tileSize)
-                    val groundRes = MercatorProjection.calculateGroundResolution(animState.currentLat, mapSize)
-                    val tipPx = 11.5f * density.density
-                    val rawTipMeters = (tipPx * groundRes).coerceIn(1.2, 42.0)
-                    val remaining = (totalDist - animState.currentProgressMeters).coerceAtLeast(0.0)
-                    val effectiveTipOffset = rawTipMeters.coerceAtMost((remaining - 0.4).coerceAtLeast(0.0))
-                    (animState.currentProgressMeters + effectiveTipOffset).coerceAtMost(totalDist)
-                } else {
-                    -1.0
-                }
-
-                val posChanged = lastRenderedLat.isNaN() ||
-                    abs(animState.currentLat - lastRenderedLat) > 1e-7 ||
-                    abs(animState.currentLon - lastRenderedLon) > 1e-7
-                val rotChanged = lastRenderedBearing.isNaN() ||
-                    abs(shortestAngleDelta(lastRenderedBearing, totalRotation)) > 0.04f
-                val trimChanged = trimDistance >= 0.0 &&
-                    (lastRenderedTrimDist.isNaN() || abs(trimDistance - lastRenderedTrimDist) > 0.15)
-                val needsRedraw = animState.forceRenderDirty || !lastCursorVisible || posChanged || rotChanged || trimChanged
-
-                if (needsRedraw) {
-                    animState.forceRenderDirty = false
-                    lastRenderedLat = animState.currentLat
-                    lastRenderedLon = animState.currentLon
-                    lastRenderedBearing = totalRotation
-                    lastRenderedTrimDist = trimDistance
-                    lastCursorVisible = true
-
-                    val carLatLong = LatLong(animState.currentLat, animState.currentLon)
-                    holder.vehicleMarker.setLatLong(carLatLong)
-                    holder.vehicleMarker.isVisible = true
-
-                    holder.accuracyCircle.setLatLong(carLatLong)
-                    holder.accuracyCircle.setRadius(animState.accuracyMeters.coerceIn(10f, 100f))
-                    holder.accuracyCircle.isVisible = true
-
+                    val activeSnapped = animState.isSnapped && route != null && cumDist.size >= 2
                     if (activeSnapped && route != null) {
-                        val remainingPts = RouteGeometry.buildRemainingPolylineFromDistance(
+                        val nextProgress = animState.startProgressMeters +
+                            (animState.targetProgressMeters - animState.startProgressMeters) * u
+                        animState.currentProgressMeters = nextProgress
+
+                        val sample = RouteGeometry.samplePointAtDistance(
                             points = route.routePoints,
                             cumulativeDistances = cumDist,
-                            startDistanceMeters = trimDistance
+                            distanceMeters = nextProgress,
+                            lookAheadMetersForBearing = 8.0
                         )
-                        if (remainingPts.size >= 2) {
-                            holder.outlinePolyline.setPoints(remainingPts)
-                            holder.routePolyline.setPoints(remainingPts)
-                            holder.outlinePolyline.isVisible = true
-                            holder.routePolyline.isVisible = true
-                        } else {
-                            holder.outlinePolyline.setPoints(emptyList())
-                            holder.routePolyline.setPoints(emptyList())
-                            holder.outlinePolyline.isVisible = false
-                            holder.routePolyline.isVisible = false
-                        }
-                    } else if (route != null && route.routePoints.size >= 2) {
-                        holder.outlinePolyline.setPoints(route.routePoints)
-                        holder.routePolyline.setPoints(route.routePoints)
-                        holder.outlinePolyline.isVisible = true
-                        holder.routePolyline.isVisible = true
+                        animState.currentLat = sample.latitude
+                        animState.currentLon = sample.longitude
+                        animState.targetBearing = sample.bearingDegrees
+                    } else {
+                        animState.currentLat = animState.startLat +
+                            (animState.targetLat - animState.startLat) * u
+                        animState.currentLon = animState.startLon +
+                            (animState.targetLon - animState.startLon) * u
+                    }
+
+                    // Smooth angular damping (shortest 360-degree path)
+                    val bearingAlpha = 1f - exp(-dtSec / 0.22f)
+                    val bearingDelta = shortestAngleDelta(animState.currentBearing, animState.targetBearing)
+                    if (abs(bearingDelta) < 0.05f) {
+                        animState.currentBearing = animState.targetBearing
+                    } else {
+                        animState.currentBearing = normalizeDegrees(
+                            animState.currentBearing + bearingDelta * bearingAlpha
+                        )
                     }
 
                     if (isActiveDriveFollow) {
-                        mv.model.mapViewPosition.setCenter(carLatLong)
-                        if (mv.model.mapViewPosition.zoomLevel < 17) {
-                            mv.model.mapViewPosition.setZoomLevel(17.toByte())
-                        }
+                        frozenAutoBearing = animState.currentBearing
+                    } else if (!latestNavigating) {
+                        frozenAutoBearing = 0f
+                    }
+                    val totalRotation = normalizeDegrees(frozenAutoBearing + userRot)
+
+                    // Compute exact tip trim distance along the route so polyline vanishes right from the tip of the chevron
+                    val trimDistance = if (activeSnapped && cumDist.isNotEmpty()) {
+                        val totalDist = cumDist.last()
+                        val zoom = mv.model.mapViewPosition.zoomLevel
+                        val mapSize = MercatorProjection.getMapSize(zoom, mv.model.displayModel.tileSize)
+                        val groundRes = MercatorProjection.calculateGroundResolution(animState.currentLat, mapSize)
+                        val tipPx = 11.5f * density.density
+                        val rawTipMeters = (tipPx * groundRes).coerceIn(1.2, 42.0)
+                        val remaining = (totalDist - animState.currentProgressMeters).coerceAtLeast(0.0)
+                        val effectiveTipOffset = rawTipMeters.coerceAtMost((remaining - 0.4).coerceAtLeast(0.0))
+                        (animState.currentProgressMeters + effectiveTipOffset).coerceAtMost(totalDist)
+                    } else {
+                        -1.0
                     }
 
-                    if (mv.width > 0 && mv.height > 0 &&
-                        (lastAppliedMapRotation.isNaN() || abs(shortestAngleDelta(lastAppliedMapRotation, totalRotation)) > 0.08f)
-                    ) {
-                        lastAppliedMapRotation = totalRotation
-                        mv.rotate(Rotation(-totalRotation, mv.width / 2f, mv.height / 2f))
-                    }
-                    if (lastReportedRotation.isNaN() || abs(shortestAngleDelta(lastReportedRotation, totalRotation)) > 0.4f) {
+                    val posChanged = lastRenderedLat.isNaN() ||
+                        abs(animState.currentLat - lastRenderedLat) > 1e-7 ||
+                        abs(animState.currentLon - lastRenderedLon) > 1e-7
+                    val rotChanged = lastRenderedBearing.isNaN() ||
+                        abs(shortestAngleDelta(lastRenderedBearing, totalRotation)) > 0.04f
+                    val trimChanged = trimDistance >= 0.0 &&
+                        (lastRenderedTrimDist.isNaN() || abs(trimDistance - lastRenderedTrimDist) > 0.75)
+                    val needsRedraw = animState.forceRenderDirty || !lastCursorVisible || posChanged || rotChanged || trimChanged
+
+                    if (needsRedraw) {
+                        animState.forceRenderDirty = false
+                        lastRenderedLat = animState.currentLat
+                        lastRenderedLon = animState.currentLon
+                        lastRenderedBearing = totalRotation
+                        lastRenderedTrimDist = trimDistance
+                        lastCursorVisible = true
+
+                        val carLatLong = LatLong(animState.currentLat, animState.currentLon)
+                        holder.vehicleMarker.setLatLong(carLatLong)
+                        holder.vehicleMarker.isVisible = true
+
+                        holder.accuracyCircle.setLatLong(carLatLong)
+                        holder.accuracyCircle.setRadius(animState.accuracyMeters.coerceIn(10f, 100f))
+                        holder.accuracyCircle.isVisible = true
+
+                        if (activeSnapped && route != null) {
+                            val remainingPts = RouteGeometry.buildRemainingPolylineFromDistance(
+                                points = route.routePoints,
+                                cumulativeDistances = cumDist,
+                                startDistanceMeters = trimDistance
+                            )
+                            if (remainingPts.size >= 2) {
+                                holder.outlinePolyline.setPoints(remainingPts)
+                                holder.routePolyline.setPoints(remainingPts)
+                                holder.outlinePolyline.isVisible = true
+                                holder.routePolyline.isVisible = true
+                            } else {
+                                holder.outlinePolyline.setPoints(emptyList())
+                                holder.routePolyline.setPoints(emptyList())
+                                holder.outlinePolyline.isVisible = false
+                                holder.routePolyline.isVisible = false
+                            }
+                        } else if (route != null && route.routePoints.size >= 2) {
+                            holder.outlinePolyline.setPoints(route.routePoints)
+                            holder.routePolyline.setPoints(route.routePoints)
+                            holder.outlinePolyline.isVisible = true
+                            holder.routePolyline.isVisible = true
+                        }
+
+                        if (isActiveDriveFollow) {
+                            mv.model.mapViewPosition.setCenter(carLatLong)
+                            if (mv.model.mapViewPosition.zoomLevel < 17) {
+                                mv.model.mapViewPosition.setZoomLevel(17.toByte())
+                            }
+                        }
+
+                        if (mv.width > 0 && mv.height > 0 &&
+                            (lastAppliedMapRotation.isNaN() || abs(shortestAngleDelta(lastAppliedMapRotation, totalRotation)) > 0.08f)
+                        ) {
+                            lastAppliedMapRotation = totalRotation
+                            mv.rotate(Rotation(-totalRotation, mv.width / 2f, mv.height / 2f))
+                        }
+                        if (lastReportedRotation.isNaN() || abs(shortestAngleDelta(lastReportedRotation, totalRotation)) > 0.4f) {
+                            lastReportedRotation = totalRotation
+                            latestRotationChanged(totalRotation)
+                        }
+
+                        mv.layerManager.redrawLayers()
+                        mv.invalidate()
+                    } else if (lastReportedRotation.isNaN() || abs(shortestAngleDelta(lastReportedRotation, totalRotation)) > 0.4f) {
                         lastReportedRotation = totalRotation
                         latestRotationChanged(totalRotation)
                     }
 
-                    mv.layerManager.redrawLayers()
-                    mv.invalidate()
-                } else if (lastReportedRotation.isNaN() || abs(shortestAngleDelta(lastReportedRotation, totalRotation)) > 0.4f) {
-                    lastReportedRotation = totalRotation
-                    latestRotationChanged(totalRotation)
+                    val remainingBearingDelta = abs(shortestAngleDelta(animState.currentBearing, animState.targetBearing))
+                    shouldContinue = u < 1.0 || remainingBearingDelta >= 0.05f || animState.forceRenderDirty || pendingResetNorth
                 }
+                keepAnimating = shouldContinue ||
+                    latestCursor !== snapshotBeforeFrame.first ||
+                    latestUserRotation != snapshotBeforeFrame.second ||
+                    wakeTick != snapshotBeforeFrame.third ||
+                    pendingResetNorth
             }
+            if (!isActive) break
+            prevFrameNanos = 0L
+            snapshotFlow {
+                MapLoopWakeKey(
+                    cursor = cursorPosition,
+                    route = routeResult,
+                    isFollowing = isFollowingGps,
+                    isNavigating = isNavigating,
+                    userRotation = userRotationOffset,
+                    pendingResetNorth = pendingResetNorth,
+                    wakeTick = wakeTick
+                )
+            }.drop(1).first()
         }
     }
 
