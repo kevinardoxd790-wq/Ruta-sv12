@@ -78,22 +78,22 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
-            icon = AppIcons.Traffic,
-            circleColor = Color(0xFFF59E0B),
-            title = "Alertas automáticas en ruta",
-            description = "Límite de velocidad en vivo junto al velocímetro y avisos por voz y pantalla de semáforos, cruces peatonales, altos y reductores."
+            icon = AppIcons.GpsFixed,
+            circleColor = Color(0xFF0EA5E9),
+            title = "Velocímetro preciso sin falsos picos",
+            description = "Filtra rebotes del GPS cuando estás quieto o en interiores para mantenerse en 0 km/h, evitando alertas falsas de exceso y giros erróneos."
+        ),
+        ReleaseFeatureItem(
+            icon = AppIcons.MyLocation,
+            circleColor = Color(0xFF10B981),
+            title = "Sin vueltas innecesarias al llegar",
+            description = "Si tu destino está a pocos metros de tu posición actual, evita rodear toda la cuadra y marca llegada directa de inmediato."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.AltRoute,
-            circleColor = Color(0xFF10B981),
-            title = "Carreteras principales y rutas alternas",
-            description = "Prioriza autopistas y vías asfaltadas evitando cantones o callejones desolados, y te permite elegir entre hasta 3 rutas alternas."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.Explore,
-            circleColor = Color(0xFF6366F1),
-            title = "Giro manual con dos dedos",
-            description = "Se invirtió el giro manual del mapa con los dedos manteniendo intactos los giros automáticos siguiendo la flecha."
+            circleColor = Color(0xFFF59E0B),
+            title = "Rutas alternas y recálculo estables",
+            description = "Descarta desvíos demasiado lentos o malos y exige dos lecturas seguidas fuera de ruta antes de recalcular automáticamente."
         )
     )
 

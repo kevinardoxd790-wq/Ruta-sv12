@@ -468,6 +468,13 @@ class OfflineMapDataManager(private val context: Context) {
         )
 
         runCatching {
+            val directMeters = OfflineLocationTracker.haversineMeters(startLat, startLon, endLat, endLon)
+            if (directMeters <= SAME_DESTINATION_RADIUS_METERS) {
+                return@runCatching listOf(
+                    buildDirectArrivalRoute(startLat, startLon, endLat, endLon, profile, directMeters)
+                )
+            }
+
             val normalizedBearing = originBearingDegrees
                 ?.takeIf { it.isFinite() && it >= 0f }
                 ?.let { ((it % 360f) + 360f) % 360f }
@@ -483,8 +490,8 @@ class OfflineMapDataManager(private val context: Context) {
                         .putHint(Parameters.CH.DISABLE, true)
                         .setAlgorithm(Parameters.Algorithms.ALT_ROUTE)
                         .putHint(Parameters.Algorithms.AltRoute.MAX_PATHS, 3)
-                        .putHint(Parameters.Algorithms.AltRoute.MAX_WEIGHT, 1.65)
-                        .putHint(Parameters.Algorithms.AltRoute.MAX_SHARE, 0.72)
+                        .putHint(Parameters.Algorithms.AltRoute.MAX_WEIGHT, 1.32)
+                        .putHint(Parameters.Algorithms.AltRoute.MAX_SHARE, 0.65)
                     if (safeBlocks.isNotEmpty()) {
                         req.putHint(Parameters.Routing.BLOCK_AREA, formatBlockAreaHint(safeBlocks))
                     }
@@ -509,6 +516,15 @@ class OfflineMapDataManager(private val context: Context) {
                 altPaths = listOf(bestRsp.best)
             }
 
+            val bestDistance = altPaths.first().distance
+            if (directMeters <= BLOCK_LOOP_DIRECT_THRESHOLD_METERS &&
+                bestDistance > maxOf(BLOCK_LOOP_ROUTE_THRESHOLD_METERS, directMeters * 5.0)
+            ) {
+                return@runCatching listOf(
+                    buildDirectArrivalRoute(startLat, startLon, endLat, endLon, profile, directMeters)
+                )
+            }
+
             val converted = altPaths.map { path ->
                 convertResponsePathToRoute(
                     best = path,
@@ -520,8 +536,11 @@ class OfflineMapDataManager(private val context: Context) {
                 )
             }
 
+            val bestRoute = converted.first()
+            val maxAllowedTimeMs = (bestRoute.totalTimeMillis * 1.35).toLong().coerceAtLeast(bestRoute.totalTimeMillis + 180_000L)
             val distinct = ArrayList<OfflineRouteResult>(3)
-            for (candidate in converted) {
+            for ((idx, candidate) in converted.withIndex()) {
+                if (idx > 0 && candidate.totalTimeMillis > maxAllowedTimeMs) continue
                 val isDuplicate = distinct.any { kept ->
                     abs(kept.totalDistanceMeters - candidate.totalDistanceMeters) < 150.0 &&
                         abs(kept.totalTimeMillis - candidate.totalTimeMillis) < 20_000L
@@ -531,7 +550,7 @@ class OfflineMapDataManager(private val context: Context) {
                 }
                 if (distinct.size >= 3) break
             }
-            if (distinct.isEmpty()) converted.take(1) else distinct
+            if (distinct.isEmpty()) listOf(bestRoute) else distinct
         }
     }
 
@@ -549,6 +568,13 @@ class OfflineMapDataManager(private val context: Context) {
         )
 
         runCatching {
+            val directMeters = OfflineLocationTracker.haversineMeters(startLat, startLon, endLat, endLon)
+            if (directMeters <= SAME_DESTINATION_RADIUS_METERS) {
+                return@runCatching buildDirectArrivalRoute(
+                    startLat, startLon, endLat, endLon, profile, directMeters
+                )
+            }
+
             val normalizedBearing = originBearingDegrees
                 ?.takeIf { it.isFinite() && it >= 0f }
                 ?.let { ((it % 360f) + 360f) % 360f }
@@ -564,6 +590,13 @@ class OfflineMapDataManager(private val context: Context) {
                 normalizedBearing = normalizedBearing,
                 safeBlocks = safeBlocks
             )
+            if (directMeters <= BLOCK_LOOP_DIRECT_THRESHOLD_METERS &&
+                rsp.best.distance > maxOf(BLOCK_LOOP_ROUTE_THRESHOLD_METERS, directMeters * 5.0)
+            ) {
+                return@runCatching buildDirectArrivalRoute(
+                    startLat, startLon, endLat, endLon, profile, directMeters
+                )
+            }
             convertResponsePathToRoute(
                 best = rsp.best,
                 startLat = startLat,
@@ -699,6 +732,46 @@ class OfflineMapDataManager(private val context: Context) {
         return if (top.isEmpty()) "" else top.joinToString(" • ")
     }
 
+    private fun buildDirectArrivalRoute(
+        startLat: Double,
+        startLon: Double,
+        endLat: Double,
+        endLon: Double,
+        profile: RouteProfile,
+        directMeters: Double
+    ): OfflineRouteResult {
+        val roundedMeters = kotlin.math.round(directMeters).toInt().coerceAtLeast(0)
+        val origin = LatLong(startLat, startLon)
+        val destination = LatLong(endLat, endLon)
+        return OfflineRouteResult(
+            profile = profile,
+            origin = origin,
+            destination = destination,
+            routePoints = listOf(origin, destination),
+            offRoadTailPoints = emptyList(),
+            offRoadTailMeters = 0.0,
+            totalDistanceMeters = directMeters,
+            totalTimeMillis = 0L,
+            steps = listOf(
+                RouteStep(
+                    index = 0,
+                    sign = Instruction.FINISH,
+                    instructionText = if (roundedMeters <= 12) {
+                        "Ya estás en tu destino"
+                    } else {
+                        "Ya estás junto a tu destino (a $roundedMeters m)"
+                    },
+                    streetName = "",
+                    distanceMeters = directMeters,
+                    timeMillis = 0L,
+                    lat = endLat,
+                    lon = endLon
+                )
+            ),
+            corridorSummary = ""
+        )
+    }
+
     suspend fun buildOfflineSearchIndex(
         onProgress: (Float, Int) -> Unit,
         onBatch: suspend (List<com.example.data.local.OfflinePlaceFtsEntity>) -> Unit
@@ -803,6 +876,9 @@ class OfflineMapDataManager(private val context: Context) {
     companion object {
         private const val QUERY_POINT_CLEARANCE_METERS = 6.0
         private const val MAX_BLOCK_ZONES_PER_REQUEST = 40
+        private const val SAME_DESTINATION_RADIUS_METERS = 35.0
+        private const val BLOCK_LOOP_DIRECT_THRESHOLD_METERS = 55.0
+        private const val BLOCK_LOOP_ROUTE_THRESHOLD_METERS = 220.0
 
         /**
          * GraphHopper throws IllegalArgumentException if any block_area circle contains the origin

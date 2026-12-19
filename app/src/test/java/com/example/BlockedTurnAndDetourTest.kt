@@ -159,6 +159,25 @@ class BlockedTurnAndDetourTest {
                 lastAcceptedFixElapsedMs = 10_000L
             )
         )
+
+        // Indoor stationary spikes (8 km/h = 2.2 m/s, 44 km/h = 12.2 m/s) must stay 0 km/h
+        val filter = OfflineLocationTracker.GpsMotionFilter()
+        val s0 = filter.update(13.70500, -89.24000, 18f, 0f, true, 1.5f, LocationManager.GPS_PROVIDER, 1_000L)
+        assertEquals(0f, s0, 1e-3f)
+        // Single indoor bounce claiming 44 km/h with huge speed uncertainty or zero real departure distance -> 0
+        val spike1 = filter.update(13.70502, -89.24000, 18f, 12.2f, true, 8.0f, LocationManager.GPS_PROVIDER, 2_000L)
+        assertEquals(0f, spike1, 1e-3f)
+        // Single fix without consecutive movement even if speedAccuracy small -> still 0 until confirmed
+        val spike2 = filter.update(13.70503, -89.24001, 14f, 2.3f, true, 1.5f, LocationManager.GPS_PROVIDER, 3_000L)
+        assertEquals(0f, spike2, 1e-3f)
+        // Network provider synthetic speed is always rejected
+        val netSpike = filter.update(13.70550, -89.24000, 25f, 15.0f, true, 1.0f, LocationManager.NETWORK_PROVIDER, 4_000L)
+        assertEquals(0f, netSpike, 1e-3f)
+        // Real sustained driving across consecutive fixes unlocks speed
+        val move1 = filter.update(13.70560, -89.24000, 8f, 8.0f, true, 1.0f, LocationManager.GPS_PROVIDER, 5_000L)
+        assertEquals(0f, move1, 1e-3f)
+        val move2 = filter.update(13.70570, -89.24000, 8f, 8.2f, true, 1.0f, LocationManager.GPS_PROVIDER, 6_000L)
+        assertTrue("Expected real driving speed > 6 m/s after sustained movement, got $move2", move2 > 6.0f)
     }
 
 
@@ -297,6 +316,23 @@ class BlockedTurnAndDetourTest {
             }
         }
         assertTrue("Expected at least one unpaved/track edge in El Salvador graph", checkedUnpavedPenalty)
+
+        // Nearby destination within 20m on same one-way street must NOT generate a 400m block loop
+        val sameCurbRes = manager.calculateAlternativeRoutes(
+            startLat = 13.70480,
+            startLon = -89.24050,
+            endLat = 13.70492,
+            endLon = -89.24055,
+            profile = RouteProfile.CAR,
+            originBearingDegrees = null
+        )
+        assertTrue("Same-curb route failed: ${sameCurbRes.exceptionOrNull()}", sameCurbRes.isSuccess)
+        val sameCurb = sameCurbRes.getOrThrow().first()
+        assertTrue(
+            "Expected direct arrival (<40m) instead of block loop, got ${sameCurb.totalDistanceMeters}m",
+            sameCurb.totalDistanceMeters < 40.0
+        )
+        assertEquals(0L, sameCurb.totalTimeMillis)
 
         manager.close()
     }

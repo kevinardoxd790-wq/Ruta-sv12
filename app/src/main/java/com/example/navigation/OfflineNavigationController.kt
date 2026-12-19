@@ -111,6 +111,7 @@ class OfflineNavigationController private constructor(context: Context) {
     private var backupSyncJob: Job? = null
     private var manualThemeOverridePeriodIsNight: Boolean? = null
     private var isAutoRerouting: Boolean = false
+    private var consecutiveOffRouteFixes: Int = 0
     private var hasShownArrivalShareForCurrentTrip: Boolean = false
     private var lastRerouteElapsedMs: Long = 0L
     private var lastLocationStartElapsedMs: Long = 0L
@@ -296,21 +297,27 @@ class OfflineNavigationController private constructor(context: Context) {
                     )
 
                     val dest = updatedNav.destination
-                    if (updatedNav.isNavigating &&
+                    val offRouteDist = snap?.distanceToRouteMeters ?: 0.0
+                    val isGenuineOffRouteFix = updatedNav.isNavigating &&
                         route != null &&
                         dest != null &&
                         updatedNav.manualOrigin == null &&
                         updatedNav.initState is OfflineInitState.Ready &&
                         snap != null &&
                         !snap.isNearOffRoadTail &&
-                        snap.distanceToRouteMeters > OFF_ROUTE_REROUTE_THRESHOLD_METERS &&
+                        offRouteDist > OFF_ROUTE_REROUTE_THRESHOLD_METERS &&
                         pos.accuracyMeters <= MAX_ACCURACY_FOR_REROUTE_METERS
-                    ) {
+
+                    if (isGenuineOffRouteFix) {
+                        consecutiveOffRouteFixes++
                         val distToDest = OfflineLocationTracker.haversineMeters(
-                            pos.latitude, pos.longitude, dest.latitude, dest.longitude
+                            pos.latitude, pos.longitude, dest!!.latitude, dest.longitude
                         )
                         val now = SystemClock.elapsedRealtime()
-                        if (distToDest > 50.0 &&
+                        val confirmedOffRoute = consecutiveOffRouteFixes >= 2 ||
+                            (offRouteDist > 140.0 && pos.accuracyMeters <= 25f)
+                        if (confirmedOffRoute &&
+                            distToDest > 50.0 &&
                             !isAutoRerouting &&
                             (now - lastRerouteElapsedMs) >= SILENT_REROUTE_COOLDOWN_MS
                         ) {
@@ -318,6 +325,8 @@ class OfflineNavigationController private constructor(context: Context) {
                             rerouteDest = dest
                             rerouteProfile = updatedNav.selectedProfile
                         }
+                    } else {
+                        consecutiveOffRouteFixes = 0
                     }
 
                     val arrivalDest = updatedNav.destination
@@ -575,6 +584,7 @@ class OfflineNavigationController private constructor(context: Context) {
                     )
                 }
             } finally {
+                consecutiveOffRouteFixes = 0
                 isAutoRerouting = false
             }
         }
@@ -1018,6 +1028,7 @@ class OfflineNavigationController private constructor(context: Context) {
             val destLabel = updated.destination?.label ?: "Ruta offline"
             silentlyPersistCachedRoute(chosen, destLabel)
         }
+        consecutiveOffRouteFixes = 0
         voiceNavigator.resetRouteState()
     }
 
@@ -1031,6 +1042,7 @@ class OfflineNavigationController private constructor(context: Context) {
 
     fun startNavigation() {
         val route = _uiState.value.routeResult ?: return
+        consecutiveOffRouteFixes = 0
         val cursor = _uiState.value.cursorPosition
         val focusLat = cursor?.latitude ?: _uiState.value.gpsPosition?.latitude ?: route.origin.latitude
         val focusLon = cursor?.longitude ?: _uiState.value.gpsPosition?.longitude ?: route.origin.longitude
@@ -1075,6 +1087,7 @@ class OfflineNavigationController private constructor(context: Context) {
     }
 
     fun stopNavigation() {
+        consecutiveOffRouteFixes = 0
         voiceNavigator.resetRouteState()
         latestTileHazards = emptyList()
         _uiState.update { it.copy(isNavigating = false, activeRoadAlert = null) }
@@ -1086,6 +1099,7 @@ class OfflineNavigationController private constructor(context: Context) {
         arrivalPromptTimerJob = null
         hasShownArrivalShareForCurrentTrip = false
         isAutoRerouting = false
+        consecutiveOffRouteFixes = 0
         latestTileHazards = emptyList()
         voiceNavigator.resetRouteState()
         _uiState.update {
@@ -1623,7 +1637,7 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val PREFS_NAME = "rutasv_offline_prefs"
         private const val KEY_POI_INDEX_VERSION = "offline_poi_index_version"
         private const val CURRENT_POI_INDEX_VERSION = 3
-        private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version"
+        private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version_r2"
         const val APP_RELEASE_VERSION = "1.11"
 
         internal fun shouldShowReleaseNotesOnLaunch(
@@ -1644,7 +1658,7 @@ class OfflineNavigationController private constructor(context: Context) {
                 .apply()
         }
         private const val OFF_ROUTE_REROUTE_THRESHOLD_METERS = 65.0
-        private const val MAX_ACCURACY_FOR_REROUTE_METERS = 55f
+        private const val MAX_ACCURACY_FOR_REROUTE_METERS = 38f
         private const val SILENT_REROUTE_COOLDOWN_MS = 7000L
         private const val MIN_SPEED_FOR_HEADING_MPS = 3.5f
         private const val RECENT_HEADING_MEMORY_MS = 12_000L

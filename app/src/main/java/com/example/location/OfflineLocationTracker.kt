@@ -67,10 +67,11 @@ object OfflineLocationTracker {
         }
         val isGps = provider == LocationManager.GPS_PROVIDER
         if (!isGps) {
-            val gpsIsFresh = lastGpsFixElapsedMs > 0L && (nowElapsedMs - lastGpsFixElapsedMs) <= FRESH_GPS_WINDOW_MS
+            val gpsAgeMs = if (lastGpsFixElapsedMs > 0L) (nowElapsedMs - lastGpsFixElapsedMs) else Long.MAX_VALUE
+            val gpsIsFresh = gpsAgeMs in 0L..FRESH_GPS_WINDOW_MS
             val isFused = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && provider == LocationManager.FUSED_PROVIDER
             if (isFused) {
-                if (gpsIsFresh && accuracyMeters > 30f) return false
+                if (gpsIsFresh && (gpsAgeMs <= 2_500L || accuracyMeters > 15f)) return false
                 if (accuracyMeters > MAX_NETWORK_ACCURACY_METERS) return false
             } else {
                 if (gpsIsFresh) return false
@@ -78,6 +79,147 @@ object OfflineLocationTracker {
             }
         }
         return true
+    }
+
+    internal class GpsMotionFilter {
+        private var hasAnchor = false
+        private var anchorLat = 0.0
+        private var anchorLon = 0.0
+        private var anchorElapsedMs = 0L
+
+        private var hasPrev = false
+        private var prevLat = 0.0
+        private var prevLon = 0.0
+        private var prevElapsedMs = 0L
+
+        private var consecutiveMovingFixes = 0
+        private var filteredSpeedMps = 0f
+
+        fun update(
+            latitude: Double,
+            longitude: Double,
+            accuracyMeters: Float,
+            rawSpeedMps: Float,
+            hasSpeed: Boolean,
+            speedAccuracyMps: Float?,
+            provider: String?,
+            elapsedMs: Long
+        ): Float {
+            if (!hasAnchor || (elapsedMs - anchorElapsedMs) > 15_000L && filteredSpeedMps == 0f) {
+                anchorLat = latitude
+                anchorLon = longitude
+                anchorElapsedMs = elapsedMs
+                hasAnchor = true
+            }
+            val dtStepSec = if (hasPrev) ((elapsedMs - prevElapsedMs) / 1000.0).coerceAtLeast(0.05) else 1.0
+            val stepDistMeters = if (hasPrev) {
+                haversineMeters(prevLat, prevLon, latitude, longitude)
+            } else {
+                0.0
+            }
+            prevLat = latitude
+            prevLon = longitude
+            prevElapsedMs = elapsedMs
+            hasPrev = true
+
+            val isTrustedLocationProvider = provider == LocationManager.GPS_PROVIDER ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && provider == LocationManager.FUSED_PROVIDER)
+            if (!isTrustedLocationProvider) {
+                resetToStationary(latitude, longitude, elapsedMs)
+                return 0f
+            }
+
+            if (!hasSpeed || !rawSpeedMps.isFinite() || rawSpeedMps < DEADBAND_SPEED_MPS) {
+                resetToStationary(latitude, longitude, elapsedMs)
+                return 0f
+            }
+
+            if (!accuracyMeters.isFinite() || accuracyMeters > MAX_SPEED_HORIZONTAL_ACCURACY_METERS) {
+                resetToStationary(latitude, longitude, elapsedMs)
+                return 0f
+            }
+
+            if (speedAccuracyMps != null && speedAccuracyMps.isFinite()) {
+                if (speedAccuracyMps > MAX_SPEED_ACCURACY_MPS || speedAccuracyMps > rawSpeedMps * 0.8f) {
+                    if (filteredSpeedMps == 0f) {
+                        consecutiveMovingFixes = 0
+                        return 0f
+                    }
+                    // When already driving, keep decaying rather than jumping to noisy speed
+                    filteredSpeedMps = (filteredSpeedMps * 0.7f).let { if (it < 1.1f) 0f else it }
+                    return filteredSpeedMps
+                }
+            }
+
+            val distFromAnchor = haversineMeters(anchorLat, anchorLon, latitude, longitude)
+            val anchorDtSec = ((elapsedMs - anchorElapsedMs) / 1000.0).coerceAtLeast(0.1)
+
+            if (filteredSpeedMps == 0f) {
+                // Stationary -> Moving transition guard: stops indoor multipath spikes (e.g., single-fix 8–44 km/h jumps).
+                if (rawSpeedMps < DEPARTURE_CONFIRM_SPEED_MPS) {
+                    consecutiveMovingFixes = 0
+                    return 0f
+                }
+                consecutiveMovingFixes++
+                val requiredDepartureMeters = maxOf(6.5, minOf(accuracyMeters.toDouble(), 24.0) * 0.45)
+                if (consecutiveMovingFixes < 2 || distFromAnchor < requiredDepartureMeters) {
+                    return 0f
+                }
+                // Also verify that recent step wasn't stationary zero-movement while speed spiked
+                if (stepDistMeters < 1.2 && distFromAnchor < 10.0) {
+                    return 0f
+                }
+                filteredSpeedMps = rawSpeedMps.coerceAtMost(MAX_PLAUSIBLE_CAR_SPEED_MPS)
+                anchorLat = latitude
+                anchorLon = longitude
+                anchorElapsedMs = elapsedMs
+                return filteredSpeedMps
+            }
+
+            // Already moving: guard against red-light Doppler lag (high raw speed while pinned within 2.5m for >= 3s)
+            if (anchorDtSec >= 3.0) {
+                val netSpeedFromAnchor = distFromAnchor / anchorDtSec
+                if (netSpeedFromAnchor < 0.75 && rawSpeedMps >= 2.5f) {
+                    resetToStationary(latitude, longitude, elapsedMs)
+                    return 0f
+                }
+                anchorLat = latitude
+                anchorLon = longitude
+                anchorElapsedMs = elapsedMs
+            }
+
+            // Reject impossible 1-second acceleration spikes (> +36 km/h in <= 1.5s)
+            val clampedRaw = rawSpeedMps.coerceAtMost(MAX_PLAUSIBLE_CAR_SPEED_MPS)
+            if (dtStepSec <= 1.5 && (clampedRaw - filteredSpeedMps) > 10.0f) {
+                return filteredSpeedMps
+            }
+
+            val smoothed = filteredSpeedMps * 0.55f + clampedRaw * 0.45f
+            filteredSpeedMps = if (smoothed < 1.1f) {
+                resetToStationary(latitude, longitude, elapsedMs)
+                0f
+            } else {
+                smoothed
+            }
+            return filteredSpeedMps
+        }
+
+        private fun resetToStationary(lat: Double, lon: Double, elapsedMs: Long) {
+            consecutiveMovingFixes = 0
+            filteredSpeedMps = 0f
+            anchorLat = lat
+            anchorLon = lon
+            anchorElapsedMs = elapsedMs
+            hasAnchor = true
+        }
+
+        companion object {
+            private const val DEADBAND_SPEED_MPS = 1.4f // ~5.0 km/h
+            private const val DEPARTURE_CONFIRM_SPEED_MPS = 1.6f // ~5.8 km/h
+            private const val MAX_SPEED_HORIZONTAL_ACCURACY_METERS = 45f
+            private const val MAX_SPEED_ACCURACY_MPS = 5.0f
+            private const val MAX_PLAUSIBLE_CAR_SPEED_MPS = 55.0f // ~198 km/h
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -125,12 +267,30 @@ object OfflineLocationTracker {
         } else {
             0L
         }
+        val motionFilter = GpsMotionFilter()
 
-        fun Location.toGpsPosition(): GpsPosition {
+        fun Location.toGpsPosition(fixElapsedMs: Long): GpsPosition {
             val prev = lastLocation
+            val acc = if (hasAccuracy()) accuracy else 25f
+            val speedAcc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && hasSpeedAccuracy()) {
+                speedAccuracyMetersPerSecond
+            } else {
+                null
+            }
+            val filteredSpeed = motionFilter.update(
+                latitude = latitude,
+                longitude = longitude,
+                accuracyMeters = acc,
+                rawSpeedMps = if (hasSpeed()) speed else 0f,
+                hasSpeed = hasSpeed(),
+                speedAccuracyMps = speedAcc,
+                provider = provider,
+                elapsedMs = fixElapsedMs
+            )
             val computedBearing = when {
-                hasBearing() && bearing != 0f -> bearing
-                prev != null && haversineMeters(prev.latitude, prev.longitude, latitude, longitude) > 1.5 ->
+                filteredSpeed >= 1.5f && hasBearing() && bearing != 0f -> bearing
+                filteredSpeed >= 1.5f && prev != null &&
+                    haversineMeters(prev.latitude, prev.longitude, latitude, longitude) > 3.5 ->
                     com.example.util.RouteGeometry.bearingDegrees(
                         prev.latitude, prev.longitude, latitude, longitude
                     )
@@ -140,16 +300,37 @@ object OfflineLocationTracker {
             return GpsPosition(
                 latitude = latitude,
                 longitude = longitude,
-                accuracyMeters = if (hasAccuracy()) accuracy else 25f,
+                accuracyMeters = acc,
                 bearing = computedBearing,
-                speedMps = if (hasSpeed()) speed else 0f,
+                speedMps = filteredSpeed,
                 provider = provider ?: "gps",
                 timestamp = time
             )
         }
 
         if (bestLast != null) {
-            trySend(bestLast.toGpsPosition())
+            // Cached initial fix starts at 0 km/h (stationary until sustained motion is confirmed)
+            motionFilter.update(
+                latitude = bestLast.latitude,
+                longitude = bestLast.longitude,
+                accuracyMeters = if (bestLast.hasAccuracy()) bestLast.accuracy else 25f,
+                rawSpeedMps = 0f,
+                hasSpeed = false,
+                speedAccuracyMps = null,
+                provider = bestLast.provider,
+                elapsedMs = lastAcceptedFixElapsedMs
+            )
+            trySend(
+                GpsPosition(
+                    latitude = bestLast.latitude,
+                    longitude = bestLast.longitude,
+                    accuracyMeters = if (bestLast.hasAccuracy()) bestLast.accuracy else 25f,
+                    bearing = 0f,
+                    speedMps = 0f,
+                    provider = bestLast.provider ?: "gps",
+                    timestamp = bestLast.time
+                )
+            )
         }
 
         val listener = object : LocationListener {
@@ -175,7 +356,7 @@ object OfflineLocationTracker {
                 if (location.provider == LocationManager.GPS_PROVIDER) {
                     lastGpsFixElapsedMs = nowElapsed
                 }
-                trySend(location.toGpsPosition())
+                trySend(location.toGpsPosition(nowElapsed))
             }
 
             @Deprecated("Deprecated in Java")
