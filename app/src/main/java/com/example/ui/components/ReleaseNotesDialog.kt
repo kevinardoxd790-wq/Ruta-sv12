@@ -21,6 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -78,28 +81,28 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
-            icon = AppIcons.History,
+            icon = Icons.Default.Person,
+            circleColor = Color(0xFF0EA5E9),
+            title = "Contactos bajo demanda",
+            description = "En Más opciones puedes buscar contactos para ir a su dirección o abrir el marcador para llamarlos. El permiso solo se pide si tocas el botón."
+        ),
+        ReleaseFeatureItem(
+            icon = Icons.Default.DateRange,
+            circleColor = Color(0xFF10B981),
+            title = "Calendario local sin internet",
+            description = "Consulta tus eventos de los próximos 7 días, navega directo a su ubicación o agrega uno nuevo. Solo pide permiso cuando presionas Conectar calendario."
+        ),
+        ReleaseFeatureItem(
+            icon = Icons.Default.Search,
             circleColor = Color(0xFF6366F1),
-            title = "Barra deslizable tipo Waze",
-            description = "Desliza hacia arriba el buscador para ver únicamente tu historial de rutas, sin contadores ni datos extra."
+            title = "Panel ¿Adónde vas? renovado",
+            description = "Al deslizar hacia arriba o pulsar el buscador ves accesos rápidos (Casa, Trabajo y guardados), recientes limpios sin contadores y Más opciones."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.GpsFixed,
-            circleColor = Color(0xFF0EA5E9),
-            title = "Velocímetro preciso sin falsos picos",
-            description = "Filtra rebotes del GPS cuando estás quieto o en interiores para mantenerse en 0 km/h, evitando alertas falsas de exceso y giros erróneos."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.MyLocation,
-            circleColor = Color(0xFF10B981),
-            title = "Sin vueltas innecesarias al llegar",
-            description = "Si tu destino está a pocos metros de tu posición actual, evita rodear toda la cuadra y marca llegada directa de inmediato."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.AltRoute,
             circleColor = Color(0xFFF59E0B),
-            title = "Rutas alternas y recálculo estables",
-            description = "Descarta desvíos demasiado lentos o malos y exige dos lecturas seguidas fuera de ruta antes de recalcular automáticamente."
+            title = "Estabilidad de GPS y rutas",
+            description = "Mantiene el velocímetro en 0 km/h cuando estás detenido, evita vueltas innecesarias al llegar y exige dos lecturas fuera de ruta antes de recalcular."
         )
     )
 
