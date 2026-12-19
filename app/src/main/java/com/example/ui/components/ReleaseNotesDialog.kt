@@ -82,22 +82,22 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
-            icon = Icons.Default.Person,
+            icon = AppIcons.MyLocation,
             circleColor = Color(0xFF0099FF),
-            title = "Voz salvadoreña al azar y con emoción",
-            description = "Elige entre voz Normal o Salvadoreño en Configuración, escucha frases guanacas distintas en cada maniobra y pruébala con un toque."
+            title = "Menú ultra fluido y sin saltos",
+            description = "Quitamos el reacomodo al deslizar el menú hacia arriba, bajamos el peso de dibujos y apagamos animaciones mientras los paneles están cerrados."
         ),
         ReleaseFeatureItem(
             icon = Icons.Default.Settings,
-            circleColor = Color(0xFFF59E0B),
-            title = "De vuelta al azul clásico RutaSV",
-            description = "Restauramos el color azul en botones, acentos y novedades manteniendo las tarjetas blancas, tus 6 mascotas y el mapa igualito."
+            circleColor = Color(0xFF0284C7),
+            title = "Voz clásica clara de navegación",
+            description = "Dejamos únicamente la voz clásica limpia y clara para tus giros, desvíos y alertas durante todo el camino."
         ),
         ReleaseFeatureItem(
-            icon = AppIcons.MyLocation,
-            circleColor = Color(0xFF0284C7),
-            title = "App más fluida y sin tirones",
-            description = "Optimizamos el dibujo de mascotas, el panel deslizable y el mapa en reposo para que todo se mueva ligero sin quitar nada."
+            icon = Icons.Default.Person,
+            circleColor = Color(0xFFF59E0B),
+            title = "Toques salvadoreños con más chispa",
+            description = "Tu mascota te saluda en la barra de búsqueda y al llegar con confeti; además agregamos pupusas al comal, volcán El Boquerón, Cafecito y apodos como Pa' la casita y Pa' la chamba."
         )
     )
 

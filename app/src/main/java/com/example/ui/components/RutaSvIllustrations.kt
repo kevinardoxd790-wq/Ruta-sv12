@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -8,39 +9,41 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Chunky, playful, sticker-style animated vector illustrations for RutaSV Offline.
- * Bold rounded ink outlines, warm highlights, and gentle idle animations following
- * the lively feel of friendly navigation apps while keeping RutaSV's own identity.
+ * Chunky, playful, sticker-style vector & bitmap-cached illustrations for RutaSV Offline.
+ * Static icons are rasterized once into an ImageBitmap per size so scrolling, dragging, and
+ * drawers run smoothly without per-frame Path allocations.
  */
 
 private val InkOutline = Color(0xFF111827)
@@ -51,10 +54,42 @@ enum class BuddyMood {
     READY
 }
 
-/**
- * Cheerful chunky RutaSV car-buddy mascot with plump silhouette, bold rounded ink,
- * rosy cheeks, big happy grin, bouncing wheels, and a glowing GPS roof pin.
- */
+@Composable
+private fun rememberCachedCartoonBitmap(
+    cacheKey: Any,
+    size: Dp,
+    drawBlock: DrawScope.() -> Unit
+): ImageBitmap {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val sizePx = with(density) { size.toPx().roundToInt().coerceAtLeast(24) }
+    return remember(cacheKey, sizePx) {
+        val bitmap = ImageBitmap(sizePx, sizePx)
+        val composeCanvas = ComposeCanvas(bitmap)
+        val drawScope = CanvasDrawScope()
+        val pxSize = Size(sizePx.toFloat(), sizePx.toFloat())
+        drawScope.draw(density, layoutDirection, composeCanvas, pxSize) {
+            drawBlock()
+        }
+        bitmap
+    }
+}
+
+@Composable
+private fun CachedCartoonImage(
+    cacheKey: Any,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    drawBlock: DrawScope.() -> Unit
+) {
+    val bitmap = rememberCachedCartoonBitmap(cacheKey, size, drawBlock)
+    Image(
+        bitmap = bitmap,
+        contentDescription = null,
+        modifier = modifier.size(size)
+    )
+}
+
 @Composable
 fun RutaSvBuddyMascot(
     modifier: Modifier = Modifier,
@@ -94,12 +129,11 @@ private fun DrawScope.drawMiniSparkle(
 
 @Composable
 fun HouseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "house_cartoon", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.082f).coerceAtLeast(1.8f)
 
-        // Warm adobe Salvadoran wall
         val walls = Path().apply {
             moveTo(w * 0.16f, h * 0.48f)
             lineTo(w * 0.50f, h * 0.20f)
@@ -108,8 +142,6 @@ fun HouseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
             lineTo(w * 0.16f, h * 0.85f)
             close()
         }
-        drawPath(walls, color = Color(0xFFFFF4DC))
-        // Warm cream wall with cozy coral base trim
         drawPath(walls, color = Color(0xFFFFF7ED))
         drawRect(
             color = Color(0xFF0099FF),
@@ -118,7 +150,6 @@ fun HouseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
         )
         drawPath(walls, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
 
-        // Rounded cozy sky-blue door
         drawRoundRect(
             color = Color(0xFF0099FF),
             topLeft = Offset(w * 0.40f, h * 0.52f),
@@ -134,11 +165,9 @@ fun HouseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
         )
         drawCircle(color = Color(0xFFFDE047), radius = w * 0.025f, center = Offset(w * 0.54f, h * 0.69f))
 
-        // Little bougainvillea dot beside the door
         drawCircle(color = Color(0xFF22C55E), radius = w * 0.06f, center = Offset(w * 0.25f, h * 0.79f))
         drawCircle(color = Color(0xFFEC4899), radius = w * 0.036f, center = Offset(w * 0.23f, h * 0.76f))
 
-        // Terracotta clay-tile roof (tejas)
         val roof = Path().apply {
             moveTo(w * 0.08f, h * 0.50f)
             lineTo(w * 0.50f, h * 0.13f)
@@ -154,7 +183,6 @@ fun HouseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
             color = Color(0xFFD95B26),
             style = Stroke(width = s * 1.45f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
-        // Roof ridge highlight
         drawLine(
             color = Color(0xFFFDBA74),
             start = Offset(w * 0.22f, h * 0.40f),
@@ -167,12 +195,11 @@ fun HouseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 
 @Composable
 fun BriefcaseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "briefcase_cartoon", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.082f).coerceAtLeast(1.8f)
 
-        // Rounded handle
         drawRoundRect(
             color = InkOutline,
             topLeft = Offset(w * 0.34f, h * 0.15f),
@@ -180,14 +207,12 @@ fun BriefcaseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
             cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
             style = Stroke(width = s * 1.0f)
         )
-        // Warm caramel leather body (clean, non-patriotic)
         drawRoundRect(
             color = Color(0xFFD97706),
             topLeft = Offset(w * 0.10f, h * 0.30f),
             size = Size(w * 0.80f, h * 0.55f),
             cornerRadius = CornerRadius(w * 0.16f, w * 0.16f)
         )
-        // Top flap gleam
         drawRoundRect(
             color = Color(0xFFF59E0B),
             topLeft = Offset(w * 0.10f, h * 0.30f),
@@ -208,7 +233,6 @@ fun BriefcaseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
             cornerRadius = CornerRadius(w * 0.16f, w * 0.16f),
             style = Stroke(width = s)
         )
-        // Bright gold badge clasp
         drawRoundRect(
             color = Color(0xFFFACC15),
             topLeft = Offset(w * 0.41f, h * 0.46f),
@@ -227,7 +251,7 @@ fun BriefcaseCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 
 @Composable
 fun BookmarkCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "bookmark_cartoon", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.082f).coerceAtLeast(1.8f)
@@ -241,7 +265,6 @@ fun BookmarkCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
             lineTo(w * 0.19f, h * 0.86f)
             close()
         }
-        // Vibrant coral-orange bookmark ribbon (clean, non-patriotic)
         drawPath(path, color = Color(0xFFFF6B4A))
         drawLine(
             color = Color(0xFFFFE4DC),
@@ -257,7 +280,7 @@ fun BookmarkCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 
 @Composable
 fun FuelCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "fuel_cartoon", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.085f).coerceAtLeast(1.9f)
@@ -271,24 +294,27 @@ fun FuelCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
         drawPath(hose, color = InkOutline, style = Stroke(width = s * 1.0f, cap = StrokeCap.Round))
 
         drawRoundRect(
-            color = Color(0xFF1CC87B),
+            color = Color(0xFF0099FF),
             topLeft = Offset(w * 0.16f, h * 0.16f),
             size = Size(w * 0.50f, h * 0.68f),
             cornerRadius = CornerRadius(w * 0.13f, w * 0.13f)
         )
         drawRoundRect(
-            color = Color(0xFFECFDF5),
-            topLeft = Offset(w * 0.25f, h * 0.26f),
-            size = Size(w * 0.32f, h * 0.22f),
+            color = Color(0xFFE0F2FE),
+            topLeft = Offset(w * 0.24f, h * 0.25f),
+            size = Size(w * 0.34f, h * 0.23f),
             cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
         )
         drawRoundRect(
             color = InkOutline,
-            topLeft = Offset(w * 0.25f, h * 0.26f),
-            size = Size(w * 0.32f, h * 0.22f),
+            topLeft = Offset(w * 0.24f, h * 0.25f),
+            size = Size(w * 0.34f, h * 0.23f),
             cornerRadius = CornerRadius(w * 0.06f, w * 0.06f),
-            style = Stroke(width = s * 0.72f)
+            style = Stroke(width = s * 0.7f)
         )
+        // Cute fuel drop badge on bottom
+        drawCircle(color = Color(0xFFFACC15), radius = w * 0.085f, center = Offset(w * 0.41f, h * 0.64f))
+        drawCircle(color = InkOutline, radius = w * 0.085f, center = Offset(w * 0.41f, h * 0.64f), style = Stroke(width = s * 0.5f))
         drawRoundRect(
             color = InkOutline,
             topLeft = Offset(w * 0.16f, h * 0.16f),
@@ -308,61 +334,148 @@ fun FuelCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 
 @Composable
 fun FoodCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "food_pupusas_comal", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
-        val s = (w * 0.08f).coerceAtLeast(1.8f)
+        val s = (w * 0.075f).coerceAtLeast(1.7f)
 
-        // Steam wisps
-        listOf(0.36f, 0.58f).forEach { x ->
-            drawLine(
+        // Steam wisps rising off the hot comal
+        listOf(0.32f, 0.52f, 0.70f).forEach { x ->
+            val steam = Path().apply {
+                moveTo(w * x, h * 0.28f)
+                quadraticTo(w * (x - 0.05f), h * 0.20f, w * (x + 0.03f), h * 0.12f)
+            }
+            drawPath(
+                steam,
                 color = Color(0xFF94A3B8),
-                start = Offset(w * x, h * 0.24f),
-                end = Offset(w * (x + 0.03f), h * 0.12f),
-                strokeWidth = s * 0.7f,
-                cap = StrokeCap.Round
+                style = Stroke(width = s * 0.72f, cap = StrokeCap.Round)
             )
         }
-        // Plate
+        // Dark clay comal base
         drawOval(
-            color = Color(0xFFE0F2FE),
-            topLeft = Offset(w * 0.09f, h * 0.44f),
-            size = Size(w * 0.82f, h * 0.40f)
+            color = Color(0xFF334155),
+            topLeft = Offset(w * 0.06f, h * 0.46f),
+            size = Size(w * 0.88f, h * 0.40f)
         )
         drawOval(
             color = InkOutline,
-            topLeft = Offset(w * 0.09f, h * 0.44f),
-            size = Size(w * 0.82f, h * 0.40f),
-            style = Stroke(width = s * 0.85f)
+            topLeft = Offset(w * 0.06f, h * 0.46f),
+            size = Size(w * 0.88f, h * 0.40f),
+            style = Stroke(width = s * 0.9f)
         )
-        // Golden Salvadoran pupusa
+        // Two golden pupusas on the comal
         drawOval(
-            color = Color(0xFFF5C06B),
-            topLeft = Offset(w * 0.18f, h * 0.32f),
-            size = Size(w * 0.64f, h * 0.40f)
+            color = Color(0xFFF3B85B),
+            topLeft = Offset(w * 0.14f, h * 0.36f),
+            size = Size(w * 0.48f, h * 0.34f)
         )
         drawOval(
-            color = Color(0xFF92400E).copy(alpha = 0.5f),
-            topLeft = Offset(w * 0.31f, h * 0.41f),
-            size = Size(w * 0.12f, h * 0.07f)
+            color = InkOutline,
+            topLeft = Offset(w * 0.14f, h * 0.36f),
+            size = Size(w * 0.48f, h * 0.34f),
+            style = Stroke(width = s * 0.78f)
+        )
+        drawOval(
+            color = Color(0xFFF5C56F),
+            topLeft = Offset(w * 0.38f, h * 0.42f),
+            size = Size(w * 0.48f, h * 0.34f)
+        )
+        // Melted cheese & toasty grill marks
+        drawOval(
+            color = Color(0xFFFEF08A),
+            topLeft = Offset(w * 0.56f, h * 0.47f),
+            size = Size(w * 0.16f, h * 0.10f)
+        )
+        drawCircle(color = Color(0xFF78350F).copy(alpha = 0.5f), radius = w * 0.03f, center = Offset(w * 0.32f, h * 0.48f))
+        drawCircle(color = Color(0xFF78350F).copy(alpha = 0.5f), radius = w * 0.025f, center = Offset(w * 0.49f, h * 0.59f))
+        drawOval(
+            color = InkOutline,
+            topLeft = Offset(w * 0.38f, h * 0.42f),
+            size = Size(w * 0.48f, h * 0.34f),
+            style = Stroke(width = s * 0.8f)
+        )
+        // Crisp curtido cabbage & salsa roja dollop
+        drawOval(
+            color = Color(0xFFFDE68A),
+            topLeft = Offset(w * 0.22f, h * 0.62f),
+            size = Size(w * 0.22f, h * 0.14f)
         )
         drawOval(
             color = Color(0xFFEF4444),
-            topLeft = Offset(w * 0.52f, h * 0.43f),
-            size = Size(w * 0.16f, h * 0.11f)
+            topLeft = Offset(w * 0.36f, h * 0.59f),
+            size = Size(w * 0.17f, h * 0.12f)
         )
         drawOval(
             color = InkOutline,
-            topLeft = Offset(w * 0.18f, h * 0.32f),
-            size = Size(w * 0.64f, h * 0.40f),
-            style = Stroke(width = s * 0.88f)
+            topLeft = Offset(w * 0.36f, h * 0.59f),
+            size = Size(w * 0.17f, h * 0.12f),
+            style = Stroke(width = s * 0.5f)
+        )
+    }
+}
+
+@Composable
+fun CoffeeCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
+    CachedCartoonImage(cacheKey = "coffee_salvadoran", size = size, modifier = modifier) {
+        val w = this.size.width
+        val h = this.size.height
+        val s = (w * 0.08f).coerceAtLeast(1.7f)
+
+        // Steam curls
+        listOf(0.38f, 0.56f).forEach { x ->
+            val steam = Path().apply {
+                moveTo(w * x, h * 0.30f)
+                quadraticTo(w * (x - 0.06f), h * 0.20f, w * (x + 0.04f), h * 0.11f)
+            }
+            drawPath(steam, color = Color(0xFF94A3B8), style = Stroke(width = s * 0.72f, cap = StrokeCap.Round))
+        }
+        // Handle
+        drawOval(
+            color = InkOutline,
+            topLeft = Offset(w * 0.62f, h * 0.41f),
+            size = Size(w * 0.22f, h * 0.24f),
+            style = Stroke(width = s * 1.0f)
+        )
+        // Saucer
+        drawOval(
+            color = Color(0xFFE0F2FE),
+            topLeft = Offset(w * 0.12f, h * 0.74f),
+            size = Size(w * 0.72f, h * 0.14f)
+        )
+        drawOval(
+            color = InkOutline,
+            topLeft = Offset(w * 0.12f, h * 0.74f),
+            size = Size(w * 0.72f, h * 0.14f),
+            style = Stroke(width = s * 0.75f)
+        )
+        // Cup body
+        val cup = Path().apply {
+            moveTo(w * 0.20f, h * 0.36f)
+            lineTo(w * 0.70f, h * 0.36f)
+            lineTo(w * 0.64f, h * 0.74f)
+            quadraticTo(w * 0.45f, h * 0.80f, w * 0.26f, h * 0.74f)
+            close()
+        }
+        drawPath(cup, color = Color(0xFF0099FF))
+        drawOval(
+            color = Color(0xFF78350F),
+            topLeft = Offset(w * 0.22f, h * 0.33f),
+            size = Size(w * 0.46f, h * 0.10f)
+        )
+        drawPath(cup, color = InkOutline, style = Stroke(width = s * 0.9f, join = StrokeJoin.Round))
+        drawLine(
+            color = Color.White.copy(alpha = 0.6f),
+            start = Offset(w * 0.30f, h * 0.47f),
+            end = Offset(w * 0.33f, h * 0.66f),
+            strokeWidth = s * 0.65f,
+            cap = StrokeCap.Round
         )
     }
 }
 
 @Composable
 fun HospitalCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "hospital_cartoon", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.085f).coerceAtLeast(1.9f)
@@ -397,40 +510,52 @@ fun HospitalCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 
 @Composable
 fun ParkCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "park_boqueron_volcano", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.08f).coerceAtLeast(1.7f)
-        // Iconic Salvadoran green volcano
+        // Fluffy cloud puff drifting over El Boquerón crater
+        drawCircle(color = Color.White, radius = w * 0.085f, center = Offset(w * 0.39f, h * 0.17f))
+        drawCircle(color = Color.White, radius = w * 0.105f, center = Offset(w * 0.48f, h * 0.15f))
+        drawCircle(color = InkOutline, radius = w * 0.105f, center = Offset(w * 0.48f, h * 0.15f), style = Stroke(width = s * 0.5f))
+
+        // Green Salvadoran volcano cone (El Boquerón style)
         val volcano = Path().apply {
-            moveTo(w * 0.08f, h * 0.82f)
-            lineTo(w * 0.37f, h * 0.25f)
-            lineTo(w * 0.53f, h * 0.25f)
-            lineTo(w * 0.80f, h * 0.82f)
+            moveTo(w * 0.07f, h * 0.83f)
+            lineTo(w * 0.35f, h * 0.27f)
+            lineTo(w * 0.54f, h * 0.27f)
+            lineTo(w * 0.82f, h * 0.83f)
             close()
         }
         drawPath(volcano, color = Color(0xFF16A34A))
+        // Lighter sunlit slope
+        val slopeHighlight = Path().apply {
+            moveTo(w * 0.35f, h * 0.27f)
+            lineTo(w * 0.45f, h * 0.27f)
+            lineTo(w * 0.36f, h * 0.83f)
+            lineTo(w * 0.07f, h * 0.83f)
+            close()
+        }
+        drawPath(slopeHighlight, color = Color(0xFF22C55E))
         drawPath(volcano, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
-        // Fluffy cloud puff above crater
-        drawCircle(color = Color.White, radius = w * 0.09f, center = Offset(w * 0.45f, h * 0.16f))
-        drawCircle(color = InkOutline, radius = w * 0.09f, center = Offset(w * 0.45f, h * 0.16f), style = Stroke(width = s * 0.55f))
-        // Pink Maquilishuat tree on the right
+
+        // Pink Maquilishuat blossom tree in the foreground right
         drawLine(
             color = Color(0xFF78350F),
-            start = Offset(w * 0.78f, h * 0.84f),
+            start = Offset(w * 0.78f, h * 0.85f),
             end = Offset(w * 0.78f, h * 0.56f),
             strokeWidth = s * 1.1f,
             cap = StrokeCap.Round
         )
-        drawCircle(color = Color(0xFFF472B6), radius = w * 0.17f, center = Offset(w * 0.78f, h * 0.49f))
-        drawCircle(color = Color(0xFFFBCFE8), radius = w * 0.065f, center = Offset(w * 0.73f, h * 0.44f))
-        drawCircle(color = InkOutline, radius = w * 0.17f, center = Offset(w * 0.78f, h * 0.49f), style = Stroke(width = s * 0.75f))
+        drawCircle(color = Color(0xFFF472B6), radius = w * 0.17f, center = Offset(w * 0.78f, h * 0.50f))
+        drawCircle(color = Color(0xFFFBCFE8), radius = w * 0.065f, center = Offset(w * 0.73f, h * 0.45f))
+        drawCircle(color = InkOutline, radius = w * 0.17f, center = Offset(w * 0.78f, h * 0.50f), style = Stroke(width = s * 0.75f))
     }
 }
 
 @Composable
 fun BankCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "bank_cartoon", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.085f).coerceAtLeast(1.9f)
@@ -455,7 +580,7 @@ fun BankCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 
 @Composable
 fun CalendarCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "calendar_cartoon", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.085f).coerceAtLeast(1.9f)
@@ -502,7 +627,7 @@ fun CalendarCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 
 @Composable
 fun MapPinCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "mappin_cartoon", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.085f).coerceAtLeast(1.9f)
@@ -522,7 +647,7 @@ fun MapPinCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 
 @Composable
 fun ClipboardCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "clipboard_cartoon", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.082f).coerceAtLeast(1.8f)
@@ -580,15 +705,7 @@ fun GearCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp, animate: Bo
     } else {
         0f
     }
-    val cachedPath = remember { Path() }
-    var cachedSize = remember { 0f }
-    Canvas(
-        modifier = modifier
-            .size(size)
-            .graphicsLayer {
-                if (animate) rotationZ = angle
-            }
-    ) {
+    val bitmap = rememberCachedCartoonBitmap("gear_cartoon", size) {
         val w = this.size.width
         val h = this.size.height
         val c = Offset(w / 2f, h / 2f)
@@ -597,9 +714,7 @@ fun GearCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp, animate: Bo
         val teeth = 8
         val outerR = w * 0.42f
         val innerR = w * 0.30f
-        if (cachedSize != w) {
-            cachedSize = w
-            cachedPath.reset()
+        val gearPath = Path().apply {
             for (i in 0 until teeth) {
                 val a1 = ((i * 360f / teeth) - 12f) * PI / 180.0
                 val a2 = ((i * 360f / teeth) + 12f) * PI / 180.0
@@ -613,24 +728,38 @@ fun GearCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp, animate: Bo
                 val p3y = c.y + (innerR * sin(a3)).toFloat()
                 val p4x = c.x + (innerR * cos(a4)).toFloat()
                 val p4y = c.y + (innerR * sin(a4)).toFloat()
-                if (i == 0) cachedPath.moveTo(p1x, p1y) else cachedPath.lineTo(p1x, p1y)
-                cachedPath.lineTo(p2x, p2y)
-                cachedPath.lineTo(p3x, p3y)
-                cachedPath.lineTo(p4x, p4y)
+                if (i == 0) moveTo(p1x, p1y) else lineTo(p1x, p1y)
+                lineTo(p2x, p2y)
+                lineTo(p3x, p3y)
+                lineTo(p4x, p4y)
             }
-            cachedPath.close()
+            close()
         }
-        drawPath(cachedPath, color = Color(0xFF0099FF))
+        drawPath(gearPath, color = Color(0xFF0099FF))
         drawCircle(color = Color(0xFFF59E0B), radius = innerR * 0.88f, center = c)
-        drawPath(cachedPath, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
+        drawPath(gearPath, color = InkOutline, style = Stroke(width = s, join = StrokeJoin.Round))
         drawCircle(color = Color.White, radius = w * 0.145f, center = c)
         drawCircle(color = InkOutline, radius = w * 0.145f, center = c, style = Stroke(width = s * 0.85f))
     }
+    Image(
+        bitmap = bitmap,
+        contentDescription = null,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                if (animate) rotationZ = angle
+            }
+    )
 }
 
 @Composable
-fun VoiceCartoonIcon(enabled: Boolean, modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    val waveAlpha = if (enabled) {
+fun VoiceCartoonIcon(
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    size: Dp = 30.dp,
+    animate: Boolean = true
+) {
+    val waveAlpha = if (enabled && animate) {
         val infinite = rememberInfiniteTransition(label = "voice_wave")
         infinite.animateFloat(
             initialValue = 0.35f,
@@ -703,7 +832,7 @@ fun VoiceCartoonIcon(enabled: Boolean, modifier: Modifier = Modifier, size: Dp =
 
 @Composable
 fun ThemeDayNightCartoonIcon(isNightMode: Boolean, modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    Canvas(modifier = modifier.size(size)) {
+    CachedCartoonImage(cacheKey = "theme_day_night_$isNightMode", size = size, modifier = modifier) {
         val w = this.size.width
         val h = this.size.height
         val s = (w * 0.08f).coerceAtLeast(1.8f)
@@ -731,17 +860,25 @@ fun ThemeDayNightCartoonIcon(isNightMode: Boolean, modifier: Modifier = Modifier
 }
 
 @Composable
-fun CompassCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    val infinite = rememberInfiniteTransition(label = "compass_wiggle")
-    val angle by infinite.animateFloat(
-        initialValue = -12f,
-        targetValue = 12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "needle_angle"
-    )
+fun CompassCartoonIcon(
+    modifier: Modifier = Modifier,
+    size: Dp = 30.dp,
+    animate: Boolean = true
+) {
+    val angle = if (animate) {
+        val infinite = rememberInfiniteTransition(label = "compass_wiggle")
+        infinite.animateFloat(
+            initialValue = -12f,
+            targetValue = 12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "needle_angle"
+        ).value
+    } else {
+        0f
+    }
     val topNeedle = remember { Path() }
     val botNeedle = remember { Path() }
     var cachedW = remember { 0f }
@@ -777,29 +914,97 @@ fun CompassCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
 }
 
 @Composable
-fun SparkleStarCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
-    val infinite = rememberInfiniteTransition(label = "sparkle_spin")
-    val pulse by infinite.animateFloat(
-        initialValue = 0.86f,
-        targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "sparkle_pulse"
-    )
-    Canvas(
-        modifier = modifier
-            .size(size)
-            .graphicsLayer {
-                scaleX = pulse
-                scaleY = pulse
-            }
-    ) {
+fun SparkleStarCartoonIcon(
+    modifier: Modifier = Modifier,
+    size: Dp = 30.dp,
+    animate: Boolean = true
+) {
+    val pulse = if (animate) {
+        val infinite = rememberInfiniteTransition(label = "sparkle_spin")
+        infinite.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.10f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "sparkle_pulse"
+        ).value
+    } else {
+        1.0f
+    }
+    val bitmap = rememberCachedCartoonBitmap("sparkle_star_cartoon", size) {
         val w = this.size.width
         val h = this.size.height
         drawMiniSparkle(Offset(w * 0.45f, h * 0.52f), w * 0.32f, Color(0xFFF59E0B))
         drawMiniSparkle(Offset(w * 0.77f, h * 0.25f), w * 0.16f, Color(0xFF0099FF))
+    }
+    Image(
+        bitmap = bitmap,
+        contentDescription = null,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                if (animate) {
+                    scaleX = pulse
+                    scaleY = pulse
+                }
+            }
+    )
+}
+
+private data class ConfettiSpeck(
+    val xFrac: Float,
+    val startYFrac: Float,
+    val endYFrac: Float,
+    val driftXFrac: Float,
+    val radiusDp: Float,
+    val color: Color
+)
+
+private val ArrivalConfettiSpecks = listOf(
+    ConfettiSpeck(0.10f, 0.25f, 0.08f, -0.04f, 3.2f, Color(0xFF0099FF)),
+    ConfettiSpeck(0.18f, 0.40f, 0.10f, -0.03f, 2.8f, Color(0xFFFACC15)),
+    ConfettiSpeck(0.28f, 0.22f, 0.05f, 0.02f, 3.0f, Color(0xFF22C55E)),
+    ConfettiSpeck(0.42f, 0.30f, 0.06f, -0.02f, 2.6f, Color(0xFFEC4899)),
+    ConfettiSpeck(0.56f, 0.24f, 0.08f, 0.03f, 3.2f, Color(0xFF0099FF)),
+    ConfettiSpeck(0.68f, 0.35f, 0.09f, 0.02f, 2.8f, Color(0xFFF59E0B)),
+    ConfettiSpeck(0.79f, 0.20f, 0.05f, 0.04f, 3.0f, Color(0xFFA855F7)),
+    ConfettiSpeck(0.90f, 0.32f, 0.11f, 0.03f, 2.8f, Color(0xFF22C55E))
+)
+
+/**
+ * One-shot 1.1 s celebratory sparkle burst on arrival (zero continuous CPU usage after finishing).
+ */
+@Composable
+fun ArrivalConfettiBurst(
+    triggerKey: Any,
+    modifier: Modifier = Modifier
+) {
+    val progress = remember(triggerKey) { Animatable(0f) }
+    LaunchedEffect(triggerKey) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 1100, easing = FastOutSlowInEasing)
+        )
+    }
+    if (progress.value < 1f) {
+        Canvas(modifier = modifier) {
+            val t = progress.value
+            val alpha = ((1f - t) * 1.4f).coerceIn(0f, 1f)
+            val w = size.width
+            val h = size.height
+            ArrivalConfettiSpecks.forEach { speck ->
+                val cx = w * (speck.xFrac + speck.driftXFrac * t)
+                val cy = h * (speck.startYFrac + (speck.endYFrac - speck.startYFrac) * t)
+                drawCircle(
+                    color = speck.color.copy(alpha = alpha),
+                    radius = speck.radiusDp.dp.toPx(),
+                    center = Offset(cx, cy)
+                )
+            }
+        }
     }
 }
 

@@ -3,7 +3,6 @@ package com.example.ui
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
-import com.example.audio.VoiceStyle
 import com.example.data.local.OfflinePlaceMatch
 import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
@@ -97,8 +96,7 @@ data class MainUiState(
     val arrivalSharePrompt: ArrivalSharePrompt? = null,
     val showReleaseNotesDialog: Boolean = false,
     val userNickname: String = "",
-    val selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO,
-    val voiceStyle: VoiceStyle = VoiceStyle.SALVADORAN
+    val selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO
 )
 
 data class RouteOverviewBounds(
@@ -217,10 +215,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setUserNickname(nickname: String) = controller.setUserNickname(nickname)
 
     fun setSelectedMascot(mascot: RutaSvMascot) = controller.setSelectedMascot(mascot)
-
-    fun setVoiceStyle(style: VoiceStyle) = controller.setVoiceStyle(style)
-
-    fun previewVoiceStyle() = controller.previewVoiceStyle()
 
     fun saveCurrentDestination(name: String, notes: String, category: String) =
         controller.saveCurrentDestination(name, notes, category)

@@ -281,8 +281,6 @@ class MainActivity : ComponentActivity() {
                                 onOpenSavedPlaces = { navController.navigate(RouteSavedPlaces) },
                                 onToggleNightMode = viewModel::toggleNightMode,
                                 onToggleVoice = viewModel::toggleVoiceGuidance,
-                                onSelectVoiceStyle = viewModel::setVoiceStyle,
-                                onPreviewVoiceStyle = viewModel::previewVoiceStyle,
                                 onToggleProfile = viewModel::toggleRouteProfile,
                                 onImportBackupClick = {
                                     importBackupLauncher.launch(arrayOf("text/plain"))

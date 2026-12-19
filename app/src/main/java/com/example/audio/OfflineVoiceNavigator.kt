@@ -14,41 +14,6 @@ import com.example.map.RouteStep
 import com.graphhopper.util.Instruction
 import java.util.Locale
 import kotlin.math.roundToInt
-import kotlin.random.Random
-
-enum class VoiceStyle(
-    val id: String,
-    val label: String,
-    val subtitle: String
-) {
-    NORMAL(
-        id = "normal",
-        label = "Normal",
-        subtitle = "Indicaciones claras y directas"
-    ),
-    SALVADORAN(
-        id = "salvadoreno",
-        label = "Salvadoreño",
-        subtitle = "Frases al azar con sabor guanaco"
-    );
-
-    companion object {
-        fun fromId(rawId: String?): VoiceStyle {
-            val clean = rawId?.trim()?.lowercase().orEmpty()
-            return entries.firstOrNull { it.id == clean } ?: SALVADORAN
-        }
-    }
-}
-
-enum class SpeechTone(
-    val pitch: Float,
-    val speechRate: Float
-) {
-    CALM(pitch = 1.06f, speechRate = 1.02f),
-    ALERT(pitch = 1.14f, speechRate = 1.07f),
-    EXCITED(pitch = 1.20f, speechRate = 1.09f),
-    CELEBRATE(pitch = 1.24f, speechRate = 1.05f)
-}
 
 private enum class VoiceThreshold {
     START_SEGMENT,
@@ -65,17 +30,9 @@ private data class NavProgressSnapshot(
     val isVoiceEnabled: Boolean
 )
 
-private data class PendingSpeechDispatch(
-    val text: String,
-    val utteranceId: String,
-    val tone: SpeechTone
-)
-
 internal interface VoiceSpeechBackend {
     fun setOnUtteranceFinished(listener: (String) -> Unit)
     fun speak(text: String, utteranceId: String): Boolean
-    fun speak(text: String, utteranceId: String, tone: SpeechTone): Boolean =
-        speak(text, utteranceId)
     fun isSpeaking(): Boolean
     fun stop()
     fun shutdown()
@@ -89,7 +46,7 @@ private class AndroidTtsSpeechBackend(context: Context) : VoiceSpeechBackend {
     private var tts: TextToSpeech? = null
     @Volatile
     private var isReady: Boolean = false
-    private var pendingUtterance: PendingSpeechDispatch? = null
+    private var pendingUtterance: Pair<String, String>? = null
     private var focusRequest: AudioFocusRequest? = null
     @Volatile
     private var onFinishedListener: ((String) -> Unit)? = null
@@ -104,9 +61,9 @@ private class AndroidTtsSpeechBackend(context: Context) : VoiceSpeechBackend {
                         pendingUtterance.also { pendingUtterance = null }
                     }
                     if (queued != null) {
-                        val started = speakNow(queued.text, queued.utteranceId, queued.tone)
+                        val started = speakNow(queued.first, queued.second)
                         if (!started) {
-                            onFinishedListener?.invoke(queued.utteranceId)
+                            onFinishedListener?.invoke(queued.second)
                         }
                     }
                 } else {
@@ -114,7 +71,7 @@ private class AndroidTtsSpeechBackend(context: Context) : VoiceSpeechBackend {
                         pendingUtterance.also { pendingUtterance = null }
                     }
                     if (failed != null) {
-                        onFinishedListener?.invoke(failed.utteranceId)
+                        onFinishedListener?.invoke(failed.second)
                     }
                 }
             }.apply {
@@ -158,17 +115,14 @@ private class AndroidTtsSpeechBackend(context: Context) : VoiceSpeechBackend {
         onFinishedListener = listener
     }
 
-    override fun speak(text: String, utteranceId: String): Boolean =
-        speak(text, utteranceId, SpeechTone.CALM)
-
-    override fun speak(text: String, utteranceId: String, tone: SpeechTone): Boolean {
+    override fun speak(text: String, utteranceId: String): Boolean {
         if (!isReady) {
             synchronized(this) {
-                pendingUtterance = PendingSpeechDispatch(text, utteranceId, tone)
+                pendingUtterance = text to utteranceId
             }
             return tts != null
         }
-        return speakNow(text, utteranceId, tone)
+        return speakNow(text, utteranceId)
     }
 
     override fun isSpeaking(): Boolean {
@@ -212,17 +166,13 @@ private class AndroidTtsSpeechBackend(context: Context) : VoiceSpeechBackend {
                 break
             }
         }
-        engine.setPitch(SpeechTone.CALM.pitch)
-        engine.setSpeechRate(SpeechTone.CALM.speechRate)
+        engine.setPitch(1.02f)
+        engine.setSpeechRate(1.02f)
     }
 
-    private fun speakNow(text: String, utteranceId: String, tone: SpeechTone): Boolean {
+    private fun speakNow(text: String, utteranceId: String): Boolean {
         val engine = tts ?: return false
         requestAudioFocus()
-        runCatching {
-            engine.setPitch(tone.pitch)
-            engine.setSpeechRate(tone.speechRate)
-        }
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
         }
@@ -275,18 +225,13 @@ private class AndroidTtsSpeechBackend(context: Context) : VoiceSpeechBackend {
 
 class OfflineVoiceNavigator internal constructor(
     private val speechBackend: VoiceSpeechBackend,
-    initialStyle: VoiceStyle = VoiceStyle.NORMAL,
-    private val phraseIndexPicker: (Int) -> Int = { size -> Random.nextInt(size) },
     private val elapsedMsProvider: () -> Long = { SystemClock.elapsedRealtime() }
 ) {
     constructor(context: Context) : this(
-        speechBackend = AndroidTtsSpeechBackend(context.applicationContext),
-        initialStyle = VoiceStyle.SALVADORAN
+        speechBackend = AndroidTtsSpeechBackend(context.applicationContext)
     )
 
     private val lock = Any()
-    private var voiceStyle: VoiceStyle = initialStyle
-    private var lastPickedPhrase: String? = null
     private var lastRouteRef: OfflineRouteResult? = null
     private val announcedByTargetStep = HashMap<Int, MutableSet<VoiceThreshold>>()
     private val lastAlertSpokenAtMs = HashMap<String, Long>()
@@ -304,49 +249,13 @@ class OfflineVoiceNavigator internal constructor(
         }
     }
 
-    fun setVoiceStyle(style: VoiceStyle) {
-        synchronized(lock) {
-            voiceStyle = style
-            lastPickedPhrase = null
-        }
-    }
-
-    fun getVoiceStyle(): VoiceStyle = synchronized(lock) { voiceStyle }
-
-    fun speakSamplePhrase(style: VoiceStyle = getVoiceStyle()) {
-        val (phrase, tone) = synchronized(lock) {
-            voiceStyle = style
-            if (style == VoiceStyle.SALVADORAN) {
-                val chosen = pickRandomLocked(SALVADORAN_SAMPLE_PHRASES)
-                val sampleTone = if (chosen.contains("destino") || chosen.contains("papá")) {
-                    SpeechTone.CELEBRATE
-                } else {
-                    SpeechTone.EXCITED
-                }
-                chosen to sampleTone
-            } else {
-                "En 125 metros, gira a la derecha. Has llegado a tu destino." to SpeechTone.EXCITED
-            }
-        }
-        speechBackend.stop()
-        val dispatch = synchronized(lock) {
-            reserveUtteranceLocked(phrase, tone)
-        }
-        dispatchSpeech(dispatch)
-    }
-
     fun speakRerouteAnnouncement(isVoiceEnabled: Boolean) {
         if (!isVoiceEnabled) return
         val dispatch = synchronized(lock) {
-            val (phrase, tone) = if (voiceStyle == VoiceStyle.SALVADORAN) {
-                pickRandomLocked(SALVADORAN_REROUTE_PHRASES) to SpeechTone.EXCITED
-            } else {
-                "Recalculando ruta." to SpeechTone.ALERT
-            }
             if (isSpeechActiveLocked()) {
                 return@synchronized null
             }
-            reserveUtteranceLocked(phrase, tone)
+            reserveUtteranceLocked("Recalculando ruta.")
         }
         if (dispatch != null) {
             dispatchSpeech(dispatch)
@@ -359,12 +268,7 @@ class OfflineVoiceNavigator internal constructor(
             if (isSpeechActiveLocked()) {
                 return@synchronized null
             }
-            val (phrase, tone) = if (voiceStyle == VoiceStyle.SALVADORAN) {
-                "¡Va, ese cruce lo quitamos! Ya te tiré otro desvío." to SpeechTone.EXCITED
-            } else {
-                "Desvío listo, recalculando ruta." to SpeechTone.ALERT
-            }
-            reserveUtteranceLocked(phrase, tone)
+            reserveUtteranceLocked("Desvío listo, recalculando ruta.")
         }
         if (dispatch != null) {
             dispatchSpeech(dispatch)
@@ -378,7 +282,7 @@ class OfflineVoiceNavigator internal constructor(
         isNavigating: Boolean,
         isVoiceEnabled: Boolean
     ) {
-        val dispatch: PendingSpeechDispatch? = synchronized(lock) {
+        val dispatch: Pair<String, String>? = synchronized(lock) {
             if (!isVoiceEnabled || !isNavigating || route == null || route.steps.isEmpty()) {
                 latestSnapshot = null
                 return@synchronized null
@@ -417,7 +321,7 @@ class OfflineVoiceNavigator internal constructor(
         isVoiceEnabled: Boolean
     ) {
         if (!isVoiceEnabled || phrase.isBlank()) return
-        val dispatch: PendingSpeechDispatch? = synchronized(lock) {
+        val dispatch: Pair<String, String>? = synchronized(lock) {
             if (isSpeechActiveLocked()) {
                 return@synchronized null
             }
@@ -431,8 +335,7 @@ class OfflineVoiceNavigator internal constructor(
             }
             lastAlertSpokenAtMs[alertKey] = now
             lastAnyAlertSpokenAtMs = now
-            val tone = if (voiceStyle == VoiceStyle.SALVADORAN) SpeechTone.ALERT else SpeechTone.CALM
-            reserveUtteranceLocked(phrase, tone)
+            reserveUtteranceLocked(phrase)
         }
         if (dispatch != null) {
             dispatchSpeech(dispatch)
@@ -465,38 +368,30 @@ class OfflineVoiceNavigator internal constructor(
     }
 
     fun shutdown() {
-        synchronized(lock) {
-            lastRouteRef = null
-            announcedByTargetStep.clear()
-            lastAlertSpokenAtMs.clear()
-            lastAnyAlertSpokenAtMs = 0L
-            pendingNewRouteAnnouncement = false
-            latestSnapshot = null
-            activeUtteranceId = null
-            activeUtteranceStartedAtMs = 0L
-        }
+        resetRouteState()
         speechBackend.shutdown()
     }
 
     private fun handleUtteranceFinished(completedId: String) {
-        val nextDispatch: PendingSpeechDispatch? = synchronized(lock) {
-            if (activeUtteranceId != completedId) {
+        val nextDispatch: Pair<String, String>? = synchronized(lock) {
+            if (activeUtteranceId == completedId) {
+                activeUtteranceId = null
+                activeUtteranceStartedAtMs = 0L
+            } else if (activeUtteranceId != null && isSpeechActiveLocked()) {
                 return@synchronized null
             }
-            activeUtteranceId = null
-            activeUtteranceStartedAtMs = 0L
             evaluateAndReserveSpeechLocked()
         }
-
         if (nextDispatch != null) {
             dispatchSpeech(nextDispatch)
         }
     }
 
     private fun isSpeechActiveLocked(): Boolean {
-        val activeId = activeUtteranceId ?: return false
-        if (activeId.isEmpty()) return false
-        val elapsed = elapsedMsProvider() - activeUtteranceStartedAtMs
+        val id = activeUtteranceId ?: return false
+        if (id.isEmpty()) return false
+        if (speechBackend.isSpeaking()) return true
+        val elapsed = (elapsedMsProvider() - activeUtteranceStartedAtMs).coerceAtLeast(0L)
         if (elapsed > STALE_SPEECH_GRACE_MS && !speechBackend.isSpeaking()) {
             activeUtteranceId = null
             activeUtteranceStartedAtMs = 0L
@@ -505,7 +400,7 @@ class OfflineVoiceNavigator internal constructor(
         return true
     }
 
-    private fun evaluateAndReserveSpeechLocked(): PendingSpeechDispatch? {
+    private fun evaluateAndReserveSpeechLocked(): Pair<String, String>? {
         val snap = latestSnapshot ?: return null
         if (!snap.isVoiceEnabled || !snap.isNavigating || snap.route.steps.isEmpty()) {
             return null
@@ -517,7 +412,6 @@ class OfflineVoiceNavigator internal constructor(
         val targetStep = route.steps[targetIndex]
         val currentStep = route.steps[clampedActive]
         val distance = snap.distanceToTurnMeters
-        val isSalvadorean = voiceStyle == VoiceStyle.SALVADORAN
 
         val spokenSet = announcedByTargetStep.getOrPut(targetIndex) { mutableSetOf() }
 
@@ -527,27 +421,12 @@ class OfflineVoiceNavigator internal constructor(
             spokenSet.add(VoiceThreshold.FAR_350)
             spokenSet.add(VoiceThreshold.NEAR_120)
             pendingNewRouteAnnouncement = false
-            return if (isSalvadorean) {
-                if (targetStep.sign == Instruction.FINISH) {
-                    reserveUtteranceLocked(
-                        pickRandomLocked(SALVADORAN_ARRIVAL_PHRASES),
-                        SpeechTone.CELEBRATE
-                    )
-                } else {
-                    reserveUtteranceLocked(
-                        buildSalvadoranImmediatePhraseLocked(targetStep),
-                        SpeechTone.ALERT
-                    )
-                }
+            val phrase = if (targetStep.sign == Instruction.FINISH) {
+                "Has llegado a tu destino."
             } else {
-                val phrase = if (targetStep.sign == Instruction.FINISH) {
-                    "Has llegado a tu destino."
-                } else {
-                    buildNormalManeuverPhrase(targetStep, now = true)
-                }
-                val tone = if (targetStep.sign == Instruction.FINISH) SpeechTone.CELEBRATE else SpeechTone.ALERT
-                reserveUtteranceLocked(phrase, tone)
+                buildManeuverPhrase(targetStep, now = true)
             }
+            return reserveUtteranceLocked(phrase)
         }
 
         // 2. Near cue (75 m .. 160 m)
@@ -558,17 +437,12 @@ class OfflineVoiceNavigator internal constructor(
             spokenSet.add(VoiceThreshold.FAR_350)
             pendingNewRouteAnnouncement = false
             val rounded = roundMetersForSpeech(distance)
-            return if (isSalvadorean) {
-                val (phrase, tone) = buildSalvadoranUpcomingPhraseLocked(targetStep, rounded)
-                reserveUtteranceLocked(phrase, tone)
+            val phrase = if (targetStep.sign == Instruction.FINISH) {
+                "En $rounded, llegarás a tu destino."
             } else {
-                val phrase = if (targetStep.sign == Instruction.FINISH) {
-                    "En $rounded, llegarás a tu destino."
-                } else {
-                    "En $rounded, ${buildNormalManeuverPhrase(targetStep, now = false)}"
-                }
-                reserveUtteranceLocked(phrase, SpeechTone.ALERT)
+                "En $rounded, ${buildManeuverPhrase(targetStep, now = false)}"
             }
+            return reserveUtteranceLocked(phrase)
         }
 
         // 3. Far cue (260 m .. 430 m)
@@ -579,26 +453,14 @@ class OfflineVoiceNavigator internal constructor(
             val wasNewRoute = pendingNewRouteAnnouncement
             pendingNewRouteAnnouncement = false
             val rounded = roundMetersForSpeech(distance)
-            return if (isSalvadorean) {
-                if (wasNewRoute) {
-                    reserveUtteranceLocked(
-                        buildSalvadoranNewRoutePhraseLocked(currentStep, targetStep, rounded),
-                        SpeechTone.EXCITED
-                    )
-                } else {
-                    val (phrase, tone) = buildSalvadoranUpcomingPhraseLocked(targetStep, rounded)
-                    reserveUtteranceLocked(phrase, tone)
-                }
+            val phrase = if (wasNewRoute) {
+                buildNewRoutePhrase(currentStep, targetStep, rounded)
+            } else if (targetStep.sign == Instruction.FINISH) {
+                "En $rounded, llegarás a tu destino."
             } else {
-                val phrase = if (wasNewRoute) {
-                    buildNormalNewRoutePhrase(currentStep, targetStep, rounded)
-                } else if (targetStep.sign == Instruction.FINISH) {
-                    "En $rounded, llegarás a tu destino."
-                } else {
-                    "En $rounded, ${buildNormalManeuverPhrase(targetStep, now = false)}"
-                }
-                reserveUtteranceLocked(phrase, if (wasNewRoute) SpeechTone.EXCITED else SpeechTone.CALM)
+                "En $rounded, ${buildManeuverPhrase(targetStep, now = false)}"
             }
+            return reserveUtteranceLocked(phrase)
         }
 
         // 4. Segment start / route start cue when > 180 m ahead
@@ -607,46 +469,33 @@ class OfflineVoiceNavigator internal constructor(
             pendingNewRouteAnnouncement = false
             val rounded = roundMetersForSpeech(distance)
             val street = currentStep.streetName.takeIf { it.isNotBlank() }
-            return if (isSalvadorean) {
-                if (wasNewRoute) {
-                    reserveUtteranceLocked(
-                        buildSalvadoranNewRoutePhraseLocked(currentStep, targetStep, rounded),
-                        SpeechTone.EXCITED
-                    )
-                } else {
-                    reserveUtteranceLocked(
-                        buildSalvadoranStraightPhraseLocked(street, rounded),
-                        SpeechTone.CALM
-                    )
-                }
+            val phrase = if (wasNewRoute) {
+                buildNewRoutePhrase(currentStep, targetStep, rounded)
+            } else if (street != null) {
+                "Continúa recto por $street durante $rounded."
             } else {
-                val phrase = if (wasNewRoute) {
-                    buildNormalNewRoutePhrase(currentStep, targetStep, rounded)
-                } else if (street != null) {
-                    "Continúa recto por $street durante $rounded."
-                } else {
-                    "Continúa recto durante $rounded."
-                }
-                reserveUtteranceLocked(phrase, if (wasNewRoute) SpeechTone.EXCITED else SpeechTone.CALM)
+                "Continúa recto durante $rounded."
             }
+            return reserveUtteranceLocked(phrase)
         }
 
         return null
     }
 
-    private fun reserveUtteranceLocked(text: String, tone: SpeechTone): PendingSpeechDispatch {
+    private fun reserveUtteranceLocked(text: String): Pair<String, String> {
         utteranceSequence += 1L
         val utteranceId = "rutasv_$utteranceSequence"
         activeUtteranceId = utteranceId
         activeUtteranceStartedAtMs = elapsedMsProvider()
-        return PendingSpeechDispatch(text = text, utteranceId = utteranceId, tone = tone)
+        return text to utteranceId
     }
 
-    private fun dispatchSpeech(dispatch: PendingSpeechDispatch) {
-        val started = speechBackend.speak(dispatch.text, dispatch.utteranceId, dispatch.tone)
+    private fun dispatchSpeech(dispatch: Pair<String, String>) {
+        val (text, utteranceId) = dispatch
+        val started = speechBackend.speak(text, utteranceId)
         if (!started) {
             synchronized(lock) {
-                if (activeUtteranceId == dispatch.utteranceId) {
+                if (activeUtteranceId == utteranceId) {
                     activeUtteranceId = null
                     activeUtteranceStartedAtMs = 0L
                 }
@@ -654,181 +503,7 @@ class OfflineVoiceNavigator internal constructor(
         }
     }
 
-    private fun pickRandomLocked(options: List<String>): String {
-        if (options.size <= 1) {
-            val single = options.firstOrNull().orEmpty()
-            lastPickedPhrase = single
-            return single
-        }
-        var idx = phraseIndexPicker(options.size).coerceIn(0, options.lastIndex)
-        if (options[idx] == lastPickedPhrase) {
-            idx = (idx + 1) % options.size
-        }
-        val chosen = options[idx]
-        lastPickedPhrase = chosen
-        return chosen
-    }
-
-    private fun buildSalvadoranNewRoutePhraseLocked(
-        currentStep: RouteStep,
-        targetStep: RouteStep,
-        rounded: String
-    ): String {
-        val opener = pickRandomLocked(SALVADORAN_ROUTE_START_PHRASES)
-        val street = currentStep.streetName.takeIf { it.isNotBlank() }
-        val tail = if (targetStep.sign == Instruction.FINISH) {
-            if (street != null) "Dale por $street durante $rounded directo a tu destino."
-            else "Dale $rounded directo hacia tu destino."
-        } else {
-            val nextTurn = buildSalvadoranUpcomingClause(targetStep)
-            if (street != null) "Agarrá por $street durante $rounded, luego $nextTurn"
-            else "Dale recto $rounded y luego $nextTurn"
-        }
-        return "$opener $tail"
-    }
-
-    private fun buildSalvadoranStraightPhraseLocked(street: String?, rounded: String): String {
-        val options = if (street != null) {
-            listOf(
-                "¡Seguí recto por $street, no te me desviés! Faltan $rounded.",
-                "¡Dale derecho por $street un buen tramo, vas cabal! Son $rounded."
-            )
-        } else {
-            listOf(
-                "¡Seguí recto, no te me desviés! Faltan $rounded.",
-                "¡Dale derecho un buen tramo, vas cabal! Son $rounded."
-            )
-        }
-        return pickRandomLocked(options)
-    }
-
-    private fun buildSalvadoranUpcomingPhraseLocked(
-        step: RouteStep,
-        rounded: String
-    ): Pair<String, SpeechTone> {
-        if (step.sign == Instruction.FINISH) {
-            val options = listOf(
-                "¡Ya casi llegamos! En $rounded es tu destino.",
-                "¡Falta poquito! En $rounded llegás a tu destino."
-            )
-            return pickRandomLocked(options) to SpeechTone.EXCITED
-        }
-        val street = step.streetName.takeIf { it.isNotBlank() }
-        val onto = if (street != null) " hacia $street" else ""
-        val options = when (step.sign) {
-            Instruction.TURN_SLIGHT_LEFT, Instruction.TURN_LEFT, Instruction.TURN_SHARP_LEFT -> {
-                val side = when (step.sign) {
-                    Instruction.TURN_SLIGHT_LEFT -> "levemente a la izquierda"
-                    Instruction.TURN_SHARP_LEFT -> "cerrado a la izquierda"
-                    else -> "a la izquierda"
-                }
-                listOf(
-                    "En $rounded, doblá $side$onto.",
-                    "¡Aguas! Preparate para agarrar $side$onto en $rounded.",
-                    "¡Ojo! En $rounded tirate $side$onto."
-                )
-            }
-            Instruction.TURN_SLIGHT_RIGHT, Instruction.TURN_RIGHT, Instruction.TURN_SHARP_RIGHT -> {
-                val side = when (step.sign) {
-                    Instruction.TURN_SLIGHT_RIGHT -> "levemente a la derecha"
-                    Instruction.TURN_SHARP_RIGHT -> "cerrado a la derecha"
-                    else -> "a la derecha"
-                }
-                listOf(
-                    "En $rounded, doblá $side$onto.",
-                    "¡Aguas! Preparate para agarrar $side$onto en $rounded.",
-                    "¡Ojo! En $rounded tirate $side$onto."
-                )
-            }
-            Instruction.KEEP_LEFT -> listOf(
-                "¡Ojo! En $rounded, mantenete a la izquierda$onto.",
-                "¡Aguas! Preparate para agarrar el lado izquierdo$onto en $rounded."
-            )
-            Instruction.KEEP_RIGHT -> listOf(
-                "¡Ojo! En $rounded, mantenete a la derecha$onto.",
-                "¡Aguas! Preparate para agarrar el lado derecho$onto en $rounded."
-            )
-            Instruction.USE_ROUNDABOUT -> listOf(
-                "¡Ahí viene la rotonda en $rounded, ojo a la salida!$onto",
-                "En $rounded entrás al redondel, ¡salite donde toca!$onto"
-            )
-            Instruction.LEAVE_ROUNDABOUT -> listOf(
-                "En $rounded salite de la rotonda$onto.",
-                "¡Preparate! En $rounded es la salida del redondel$onto."
-            )
-            Instruction.U_TURN_LEFT, Instruction.U_TURN_RIGHT, Instruction.U_TURN_UNKNOWN -> listOf(
-                "¡Aguas! En $rounded, donde podás, ¡date vuelta en U!$onto",
-                "En $rounded toca darse la vuelta, hacete un retorno con cuidado$onto."
-            )
-            else -> listOf(
-                "¡Seguí recto por $rounded$onto, no te me desviés!",
-                "¡Dale derecho por $rounded$onto, vas cabal!"
-            )
-        }
-        return pickRandomLocked(options) to SpeechTone.ALERT
-    }
-
-    private fun buildSalvadoranImmediatePhraseLocked(step: RouteStep): String {
-        val street = step.streetName.takeIf { it.isNotBlank() }
-        val onto = if (street != null) " hacia $street" else ""
-        val options = when (step.sign) {
-            Instruction.TURN_SLIGHT_LEFT, Instruction.TURN_LEFT, Instruction.TURN_SHARP_LEFT -> listOf(
-                "¡Ya mero! Tirate a la izquierda$onto.",
-                "¡Aquí mero! Doblá a la izquierda$onto.",
-                "¡Ahora sí! Agarrá a la izquierda$onto."
-            )
-            Instruction.TURN_SLIGHT_RIGHT, Instruction.TURN_RIGHT, Instruction.TURN_SHARP_RIGHT -> listOf(
-                "¡Ya mero! Tirate a la derecha$onto.",
-                "¡Aquí mero! Doblá a la derecha$onto.",
-                "¡Ahora sí! Agarrá a la derecha$onto."
-            )
-            Instruction.KEEP_LEFT -> listOf(
-                "¡Aquí mero! Mantenete a la izquierda$onto.",
-                "¡Ya mero! Pegate a la izquierda$onto."
-            )
-            Instruction.KEEP_RIGHT -> listOf(
-                "¡Aquí mero! Mantenete a la derecha$onto.",
-                "¡Ya mero! Pegate a la derecha$onto."
-            )
-            Instruction.USE_ROUNDABOUT -> listOf(
-                "¡Ahí viene la rotonda, ojo a la salida!$onto",
-                "¡Entrá despacio al redondel y salite donde toca!$onto"
-            )
-            Instruction.LEAVE_ROUNDABOUT -> listOf(
-                "¡Aquí mero es la salida de la rotonda$onto!",
-                "¡Ya mero! Salite del redondel$onto."
-            )
-            Instruction.U_TURN_LEFT, Instruction.U_TURN_RIGHT, Instruction.U_TURN_UNKNOWN -> listOf(
-                "¡Ahí donde podás, date vuelta en U!$onto",
-                "¡Toca darse la vuelta! Hacete un retorno con cuidado$onto."
-            )
-            else -> listOf(
-                "¡Seguí recto$onto, no te me desviés!",
-                "¡Dale derecho$onto, vas cabal!"
-            )
-        }
-        return pickRandomLocked(options)
-    }
-
-    private fun buildSalvadoranUpcomingClause(step: RouteStep): String {
-        val street = step.streetName.takeIf { it.isNotBlank() }
-        val onto = if (street != null) " hacia $street" else ""
-        return when (step.sign) {
-            Instruction.TURN_SLIGHT_LEFT, Instruction.TURN_LEFT, Instruction.TURN_SHARP_LEFT ->
-                "doblás a la izquierda$onto."
-            Instruction.TURN_SLIGHT_RIGHT, Instruction.TURN_RIGHT, Instruction.TURN_SHARP_RIGHT ->
-                "doblás a la derecha$onto."
-            Instruction.KEEP_LEFT -> "te mantenés a la izquierda$onto."
-            Instruction.KEEP_RIGHT -> "te mantenés a la derecha$onto."
-            Instruction.USE_ROUNDABOUT -> "entrás al redondel$onto."
-            Instruction.LEAVE_ROUNDABOUT -> "salís de la rotonda$onto."
-            Instruction.U_TURN_LEFT, Instruction.U_TURN_RIGHT, Instruction.U_TURN_UNKNOWN ->
-                "te das vuelta en U$onto."
-            else -> "seguís recto$onto."
-        }
-    }
-
-    private fun buildNormalNewRoutePhrase(
+    private fun buildNewRoutePhrase(
         currentStep: RouteStep,
         targetStep: RouteStep,
         rounded: String
@@ -842,11 +517,11 @@ class OfflineVoiceNavigator internal constructor(
         return if (targetStep.sign == Instruction.FINISH) {
             "$firstAction hacia tu destino."
         } else {
-            "$firstAction, luego ${buildNormalManeuverPhrase(targetStep, now = false)}"
+            "$firstAction, luego ${buildManeuverPhrase(targetStep, now = false)}"
         }
     }
 
-    private fun buildNormalManeuverPhrase(step: RouteStep, now: Boolean): String {
+    private fun buildManeuverPhrase(step: RouteStep, now: Boolean): String {
         val street = step.streetName.takeIf { it.isNotBlank() }
         val onto = if (street != null) " hacia $street" else ""
         val verb = when (step.sign) {
@@ -883,32 +558,6 @@ class OfflineVoiceNavigator internal constructor(
         private const val FAR_CUE_MIN_METERS = 260.0
         private const val FAR_CUE_MAX_METERS = 430.0
         private const val START_CUE_MIN_METERS = 180.0
-
-        internal val SALVADORAN_ROUTE_START_PHRASES = listOf(
-            "¡Ponele coco, que este volado ya empezó!",
-            "¡Vámonos con todo, fijate en el mapa y dale con cuidado!",
-            "¡Ya estuvo, arrancamos pues! Ojo al camino."
-        )
-
-        internal val SALVADORAN_REROUTE_PHRASES = listOf(
-            "¡Híjole, te pasaste! Aguantame que te busco otro camino.",
-            "¡No pasa nada, ya le damos otro rumbo a este volado!",
-            "¡Te pasaste del cruce! Tranquilo, ya te busco otra ruta."
-        )
-
-        internal val SALVADORAN_ARRIVAL_PHRASES = listOf(
-            "¡Ya llegaste, papá! Misión cumplida.",
-            "¡Cabalito, aquí mero es tu destino!",
-            "¡Buena onda, llegamos sin novedad!"
-        )
-
-        internal val SALVADORAN_SAMPLE_PHRASES = listOf(
-            "¡Ponele coco, que este volado ya empezó!",
-            "¡Aguas! Preparate para agarrar a la derecha en 125 metros.",
-            "¡Híjole, te pasaste! Aguantame que te busco otro camino.",
-            "¡Ya llegaste, papá! Misión cumplida.",
-            "¡Cabalito, aquí mero es tu destino!"
-        )
 
         fun roundMetersForSpeech(meters: Double): String {
             return when {

@@ -76,6 +76,12 @@ fun RutaSvCategoryTilesRow(
         ) { FoodCartoonIcon(size = 28.dp) }
 
         RutaSvCategoryTile(
+            label = "Cafecito",
+            testTagName = "category_coffee_tile",
+            onClick = { onSearchCategory("Cafe") }
+        ) { CoffeeCartoonIcon(size = 28.dp) }
+
+        RutaSvCategoryTile(
             label = "Salud",
             testTagName = "category_health_tile",
             onClick = { onSearchCategory("Salud") }
@@ -193,7 +199,7 @@ fun RutaSvQuickDashboardGrid(
         ) {
             RutaSvDashboardTile(
                 label = "Casa",
-                subtitle = "Ir rápido",
+                subtitle = "Pa' la casita",
                 testTagName = "quick_home_button",
                 onClick = { onQuickHomeOrWork(false) },
                 modifier = Modifier.weight(1f)
@@ -201,7 +207,7 @@ fun RutaSvQuickDashboardGrid(
 
             RutaSvDashboardTile(
                 label = "Trabajo",
-                subtitle = "Tu ruta diaria",
+                subtitle = "Pa' la chamba",
                 testTagName = "quick_work_button",
                 onClick = { onQuickHomeOrWork(true) },
                 modifier = Modifier.weight(1f)
@@ -461,7 +467,7 @@ fun LazyListScope.rutaSvSearchHomeSections(
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = if (userNickname.isNotBlank()) "¿A dónde rodamos, $userNickname?" else "¿A dónde rodamos hoy?",
+                        text = if (userNickname.isNotBlank()) "¿A dónde vamos, $userNickname?" else "¿A dónde vamos hoy?",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
