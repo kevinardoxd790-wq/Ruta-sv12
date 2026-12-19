@@ -164,9 +164,11 @@ fun MapsforgeMapView(
 
     val markerBitmaps = remember(context) {
         MarkerBitmaps(
-            destination = createPinBitmap(context, 0xFFEF4444.toInt(), 0xFFFFFFFF.toInt()),
+            destination = createCheckeredDestinationPinBitmap(context),
             origin = createPinBitmap(context, 0xFF0099FF.toInt(), 0xFFFFFFFF.toInt()),
-            saved = createSavedDotBitmap(context),
+            saved = createBookmarkPinBitmap(context),
+            savedHome = createHousePinBitmap(context),
+            savedWork = createBriefcasePinBitmap(context),
             vehicle = createWazeStraightArrowBitmap(context),
             trafficSignal = createTrafficSignalBitmap(context)
         )
@@ -314,11 +316,20 @@ fun MapsforgeMapView(
 
         var insertIdx = 2.coerceAtMost(layers.size())
         for (place in savedPlaces) {
+            val isHome = place.category.equals("Casa", ignoreCase = true) ||
+                place.name.equals("Casa", ignoreCase = true)
+            val isWork = place.category.equals("Trabajo", ignoreCase = true) ||
+                place.name.equals("Trabajo", ignoreCase = true)
+            val iconBitmap = when {
+                isHome -> markerBitmaps.savedHome
+                isWork -> markerBitmaps.savedWork
+                else -> markerBitmaps.saved
+            }
             val marker = Marker(
                 LatLong(place.latitude, place.longitude),
-                markerBitmaps.saved,
+                iconBitmap,
                 0,
-                0
+                -iconBitmap.height / 2
             )
             holder.savedPlaceMarkers.add(marker)
             layers.add(insertIdx, marker)
@@ -1449,6 +1460,8 @@ private data class MarkerBitmaps(
     val destination: org.mapsforge.core.graphics.Bitmap,
     val origin: org.mapsforge.core.graphics.Bitmap,
     val saved: org.mapsforge.core.graphics.Bitmap,
+    val savedHome: org.mapsforge.core.graphics.Bitmap,
+    val savedWork: org.mapsforge.core.graphics.Bitmap,
     val vehicle: org.mapsforge.core.graphics.Bitmap,
     val trafficSignal: org.mapsforge.core.graphics.Bitmap
 )
@@ -1562,16 +1575,193 @@ private fun createPinBitmap(
     return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
 }
 
-private fun createSavedDotBitmap(context: Context): org.mapsforge.core.graphics.Bitmap {
+private fun createCheckeredDestinationPinBitmap(context: Context): org.mapsforge.core.graphics.Bitmap {
     val density = context.resources.displayMetrics.density
-    val size = (20 * density).toInt().coerceAtLeast(28)
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val width = (40 * density).toInt().coerceAtLeast(54)
+    val height = (48 * density).toInt().coerceAtLeast(64)
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
-    val c = size / 2f
-    canvas.drawCircle(c, c, size * 0.40f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
-    canvas.drawCircle(c, c, size * 0.28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0099FF.toInt() })
+
+    val cx = width / 2f
+    val r = width * 0.37f
+    val cy = r + 3.5f * density
+
+    // Soft ground shadow
+    canvas.drawCircle(cx, height - 3.5f * density, r * 0.42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x44000000
+    })
+
+    // White teardrop outer pin
+    val tail = Path().apply {
+        addCircle(cx, cy, r + 2.5f * density, Path.Direction.CW)
+        moveTo(cx - r * 0.60f, cy + r * 0.66f)
+        lineTo(cx, height - 4f * density)
+        lineTo(cx + r * 0.60f, cy + r * 0.66f)
+        close()
+    }
+    canvas.drawPath(tail, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.FILL
+    })
+    canvas.drawPath(tail, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF142133.toInt()
+        strokeWidth = 1.6f * density
+        strokeJoin = Paint.Join.ROUND
+        style = Paint.Style.STROKE
+    })
+
+    // Clipped checkered flag circle inside
+    canvas.save()
+    val clipPath = Path().apply { addCircle(cx, cy, r - 0.5f * density, Path.Direction.CW) }
+    canvas.clipPath(clipPath)
+    val cells = 4
+    val cellSize = (r * 2f) / cells
+    val startX = cx - r
+    val startY = cy - r
+    val darkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF142133.toInt() }
+    val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
+    for (row in 0 until cells) {
+        for (col in 0 until cells) {
+            canvas.drawRect(
+                startX + col * cellSize,
+                startY + row * cellSize,
+                startX + (col + 1) * cellSize,
+                startY + (row + 1) * cellSize,
+                if ((row + col) % 2 == 0) darkPaint else lightPaint
+            )
+        }
+    }
+    canvas.restore()
+
+    // Crisp rim around checkered face
+    canvas.drawCircle(cx, cy, r - 0.5f * density, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF142133.toInt()
+        strokeWidth = 1.6f * density
+        style = Paint.Style.STROKE
+    })
     return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
 }
+
+private fun createIllustratedSavedPinBitmap(
+    context: Context,
+    ringColor: Int,
+    drawIcon: (Canvas, Float, Float, Float, Float) -> Unit
+): org.mapsforge.core.graphics.Bitmap {
+    val density = context.resources.displayMetrics.density
+    val width = (36 * density).toInt().coerceAtLeast(48)
+    val height = (44 * density).toInt().coerceAtLeast(58)
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val cx = width / 2f
+    val r = width * 0.38f
+    val cy = r + 3f * density
+
+    canvas.drawCircle(cx, height - 3f * density, r * 0.38f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x38000000
+    })
+
+    val pin = Path().apply {
+        addCircle(cx, cy, r, Path.Direction.CW)
+        moveTo(cx - r * 0.56f, cy + r * 0.62f)
+        lineTo(cx, height - 3.5f * density)
+        lineTo(cx + r * 0.56f, cy + r * 0.62f)
+        close()
+    }
+    canvas.drawPath(pin, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
+    canvas.drawPath(pin, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFCBD5E1.toInt()
+        strokeWidth = 1.4f * density
+        style = Paint.Style.STROKE
+    })
+    canvas.drawCircle(cx, cy, r * 0.80f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ringColor
+        strokeWidth = 2.4f * density
+        style = Paint.Style.STROKE
+    })
+    drawIcon(canvas, cx, cy, r * 0.56f, density)
+    return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
+}
+
+private fun createHousePinBitmap(context: Context): org.mapsforge.core.graphics.Bitmap =
+    createIllustratedSavedPinBitmap(context, 0xFF38BDF8.toInt()) { canvas, cx, cy, s, density ->
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF142133.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f * density
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+        val walls = Path().apply {
+            moveTo(cx - s * 0.72f, cy + s * 0.02f)
+            lineTo(cx, cy - s * 0.62f)
+            lineTo(cx + s * 0.72f, cy + s * 0.02f)
+            lineTo(cx + s * 0.72f, cy + s * 0.82f)
+            lineTo(cx - s * 0.72f, cy + s * 0.82f)
+            close()
+        }
+        canvas.drawPath(walls, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFEDD5.toInt() })
+        canvas.drawPath(walls, ink)
+        canvas.drawRect(
+            cx - s * 0.22f, cy + s * 0.26f, cx + s * 0.22f, cy + s * 0.82f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFB923C.toInt() }
+        )
+        val roof = Path().apply {
+            moveTo(cx - s * 0.96f, cy + s * 0.06f)
+            lineTo(cx, cy - s * 0.78f)
+            lineTo(cx + s * 0.96f, cy + s * 0.06f)
+        }
+        canvas.drawPath(roof, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFEF4444.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 3.0f * density
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        })
+    }
+
+private fun createBriefcasePinBitmap(context: Context): org.mapsforge.core.graphics.Bitmap =
+    createIllustratedSavedPinBitmap(context, 0xFFF59E0B.toInt()) { canvas, cx, cy, s, density ->
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF142133.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f * density
+        }
+        canvas.drawRoundRect(
+            android.graphics.RectF(cx - s * 0.36f, cy - s * 0.74f, cx + s * 0.36f, cy - s * 0.24f),
+            2f * density, 2f * density, ink
+        )
+        val body = android.graphics.RectF(cx - s * 0.88f, cy - s * 0.36f, cx + s * 0.88f, cy + s * 0.76f)
+        canvas.drawRoundRect(body, 2.5f * density, 2.5f * density, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFD97706.toInt()
+        })
+        canvas.drawRoundRect(
+            android.graphics.RectF(cx - s * 0.88f, cy - s * 0.36f, cx + s * 0.88f, cy + s * 0.14f),
+            2.5f * density, 2.5f * density, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF59E0B.toInt() }
+        )
+        canvas.drawRoundRect(body, 2.5f * density, 2.5f * density, ink)
+        canvas.drawCircle(cx, cy + s * 0.12f, s * 0.18f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFEF08A.toInt()
+        })
+    }
+
+private fun createBookmarkPinBitmap(context: Context): org.mapsforge.core.graphics.Bitmap =
+    createIllustratedSavedPinBitmap(context, 0xFFFF7A1A.toInt()) { canvas, cx, cy, s, density ->
+        val path = Path().apply {
+            moveTo(cx - s * 0.56f, cy - s * 0.76f)
+            lineTo(cx + s * 0.56f, cy - s * 0.76f)
+            lineTo(cx + s * 0.56f, cy + s * 0.80f)
+            lineTo(cx, cy + s * 0.38f)
+            lineTo(cx - s * 0.56f, cy + s * 0.80f)
+            close()
+        }
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFF7A1A.toInt() })
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF142133.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f * density
+            strokeJoin = Paint.Join.ROUND
+        })
+    }
 
 private fun createTrafficSignalBitmap(context: Context): org.mapsforge.core.graphics.Bitmap {
     val density = context.resources.displayMetrics.density

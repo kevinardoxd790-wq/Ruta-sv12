@@ -83,26 +83,26 @@ fun ReleaseNotesDialog(
         ReleaseFeatureItem(
             icon = Icons.Default.Person,
             circleColor = Color(0xFF0EA5E9),
-            title = "Contactos bajo demanda",
-            description = "En Más opciones puedes buscar contactos para ir a su dirección o abrir el marcador para llamarlos. El permiso solo se pide si tocas el botón."
+            title = "Tu nombre o apodo",
+            description = "Ahora puedes personalizar tu saludo en el menú lateral con tu nombre o un apodo guardado solo en tu teléfono."
         ),
         ReleaseFeatureItem(
-            icon = Icons.Default.DateRange,
+            icon = AppIcons.MyLocation,
             circleColor = Color(0xFF10B981),
-            title = "Calendario local sin internet",
-            description = "Consulta tus eventos de los próximos 7 días, navega directo a su ubicación o agrega uno nuevo. Solo pide permiso cuando presionas Conectar calendario."
+            title = "Zonas verdes en el mapa",
+            description = "Parques, bosques y áreas naturales ahora se ven en tonos verdes suaves, manteniendo todas las calles en blanco para leerlas mejor."
         ),
         ReleaseFeatureItem(
             icon = Icons.Default.Search,
-            circleColor = Color(0xFF6366F1),
-            title = "Panel ¿Adónde vas? renovado",
-            description = "Al deslizar hacia arriba o pulsar el buscador ves accesos rápidos (Casa, Trabajo y guardados), recientes limpios sin contadores y Más opciones."
+            circleColor = Color(0xFFF59E0B),
+            title = "Categorías rápidas offline",
+            description = "Tarjetas de Guardados, Combustible, Comida, Salud, Parques y Bancos que buscan lugares reales de El Salvador sin internet."
         ),
         ReleaseFeatureItem(
-            icon = AppIcons.GpsFixed,
-            circleColor = Color(0xFFF59E0B),
-            title = "Estabilidad de GPS y rutas",
-            description = "Mantiene el velocímetro en 0 km/h cuando estás detenido, evita vueltas innecesarias al llegar y exige dos lecturas fuera de ruta antes de recalcular."
+            icon = AppIcons.Flag,
+            circleColor = Color(0xFF6366F1),
+            title = "Pines ilustrados en el mapa",
+            description = "Casa, Trabajo, favoritos y meta ahora tienen pines con dibujito (casita, maletín, marcador y bandera a cuadros)."
         )
     )
 

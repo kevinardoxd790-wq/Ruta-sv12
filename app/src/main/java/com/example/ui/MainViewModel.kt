@@ -93,7 +93,8 @@ data class MainUiState(
     val isIndexingOfflinePlaces: Boolean = false,
     val indexedPlacesCount: Int = 0,
     val arrivalSharePrompt: ArrivalSharePrompt? = null,
-    val showReleaseNotesDialog: Boolean = false
+    val showReleaseNotesDialog: Boolean = false,
+    val userNickname: String = ""
 )
 
 data class RouteOverviewBounds(
@@ -208,6 +209,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissReleaseNotesDialog() = controller.dismissReleaseNotesDialog()
 
     fun openReleaseNotesDialog() = controller.openReleaseNotesDialog()
+
+    fun setUserNickname(nickname: String) = controller.setUserNickname(nickname)
 
     fun saveCurrentDestination(name: String, notes: String, category: String) =
         controller.saveCurrentDestination(name, notes, category)

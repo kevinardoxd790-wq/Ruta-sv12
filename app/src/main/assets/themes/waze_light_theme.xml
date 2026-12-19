@@ -6,23 +6,59 @@
     map-background="#FFFFFF"
     map-background-outside="#F1F5F9">
 
-    <!-- Minimalist Pure-White Waze-inspired Render Theme (100% Offline) -->
-    <!-- Clean white land with zero colorful blocks; subtle water, crisp road outlines, black names -->
+    <!-- Fresh Waze-inspired Render Theme with green zones & pure white roads (100% Offline) -->
 
-    <!-- Subtle pale tint only for lakes/sea/rivers so coastlines & lakes remain legible -->
+    <!-- Lakes, sea & rivers -->
     <rule e="way" k="natural" v="sea|water">
-        <area fill="#F0F5FA" />
+        <area fill="#DCEEFF" />
     </rule>
     <rule e="way" k="waterway" v="riverbank|dock">
-        <area fill="#F0F5FA" />
+        <area fill="#DCEEFF" />
     </rule>
     <rule e="way" k="waterway" v="river|canal">
-        <line stroke="#E2ECF5" stroke-width="1.4" stroke-linecap="round" />
+        <line stroke="#BDDDFC" stroke-width="1.5" stroke-linecap="round" />
+    </rule>
+
+    <!-- Protected areas, national parks & nature reserves (soft light green backdrop) -->
+    <rule e="way" k="boundary" v="national_park|protected_area" zoom-min="7">
+        <area fill="#D9F4DA" stroke="#7ED692" stroke-width="0.8" stroke-dasharray="5,4" />
+    </rule>
+    <rule e="way" k="leisure" v="nature_reserve" zoom-min="8">
+        <area fill="#CCF0CF" />
+    </rule>
+
+    <!-- Green zones: forests, woods, parks, gardens, grass, meadows, orchards, sports pitches -->
+    <rule e="way" k="natural" v="wetland" zoom-min="10">
+        <area fill="#C8ECE2" />
+    </rule>
+    <rule e="way" k="landuse" v="farmland|orchard|vineyard|plant_nursery" zoom-min="10">
+        <area fill="#E1F5DC" />
+    </rule>
+    <rule e="way" k="landuse" v="grass|meadow|village_green|recreation_ground|allotments|cemetery|greenfield" zoom-min="10">
+        <area fill="#CEEECE" />
+    </rule>
+    <rule e="way" k="natural" v="grassland|heath|scrub" zoom-min="10">
+        <area fill="#C9ECCA" />
+    </rule>
+    <rule e="way" k="landuse" v="forest" zoom-min="8">
+        <area fill="#B6E5BA" />
+    </rule>
+    <rule e="way" k="natural" v="wood" zoom-min="8">
+        <area fill="#B6E5BA" />
+    </rule>
+    <rule e="way" k="leisure" v="park|garden|golf_course|playground|recreation_ground|common" zoom-min="10">
+        <area fill="#BDEAB8" stroke="#96D692" stroke-width="0.5" />
+    </rule>
+    <rule e="way" k="leisure" v="pitch|stadium|track|sports_centre" zoom-min="12">
+        <area fill="#B7E7C4" stroke="#8BD1A1" stroke-width="0.5" />
+    </rule>
+    <rule e="way" k="natural" v="tree_row" zoom-min="14">
+        <line stroke="#94D69A" stroke-width="2.0" stroke-linecap="round" />
     </rule>
 
     <!-- Ultra-subtle building footprints at close zoom only, staying pure white -->
     <rule e="way" k="building" v="*" zoom-min="15">
-        <area fill="#FFFFFF" stroke="#E8EDF3" stroke-width="0.45" />
+        <area fill="#FFFFFF" stroke="#E5ECF3" stroke-width="0.45" />
     </rule>
 
     <!-- Subtle bridge & tunnel casings from OSM -->

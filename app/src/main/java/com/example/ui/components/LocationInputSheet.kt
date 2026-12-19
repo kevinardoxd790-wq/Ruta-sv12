@@ -97,7 +97,8 @@ fun LocationInputSheet(
     onOpenSavedPlaces: () -> Unit,
     onPasteLinkClick: () -> Unit,
     onOpenContacts: () -> Unit,
-    onOpenCalendar: () -> Unit
+    onOpenCalendar: () -> Unit,
+    userNickname: String = ""
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
@@ -243,6 +244,19 @@ fun LocationInputSheet(
                 }
 
                 Spacer(Modifier.height(14.dp))
+
+                if (query.trim().isEmpty()) {
+                    RutaSvCategoryTilesRow(
+                        onOpenSavedPlaces = {
+                            onDismiss()
+                            onOpenSavedPlaces()
+                        },
+                        onSearchCategory = { categoryQuery ->
+                            onQueryChanged(categoryQuery)
+                        }
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
 
                 // Horizontal quick-access cards (Casa, Trabajo, other saved places)
                 RutaSvQuickPlaceCardsRow(
@@ -425,7 +439,8 @@ fun LocationInputSheet(
                         onOpenSavedPlaces = onOpenSavedPlaces,
                         onOpenContacts = onOpenContacts,
                         onOpenCalendar = onOpenCalendar,
-                        keyPrefix = "sheet"
+                        keyPrefix = "sheet",
+                        userNickname = userNickname
                     )
                 } else {
                     if (filteredSaved.isNotEmpty()) {

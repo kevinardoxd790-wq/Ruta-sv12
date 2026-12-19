@@ -127,6 +127,7 @@ class OfflineNavigationController private constructor(context: Context) {
     private var latestTileHazards: List<OsmHazardPoint> = emptyList()
 
     init {
+        _uiState.update { it.copy(userNickname = loadUserNickname(appContext)) }
         startBackupSync()
         startAutoThemeScheduleObserver()
         preloadTrafficSignals()
@@ -1554,6 +1555,17 @@ class OfflineNavigationController private constructor(context: Context) {
         }
     }
 
+    fun setUserNickname(rawNickname: String) {
+        val clean = sanitizeUserNickname(rawNickname)
+        saveUserNickname(appContext, clean)
+        _uiState.update {
+            it.copy(
+                userNickname = clean,
+                pendingMessage = if (clean.isNotEmpty()) "¡Listo, $clean!" else "Usando saludo predeterminado."
+            )
+        }
+    }
+
     fun saveCurrentDestination(name: String, notes: String, category: String) {
         val dest = _uiState.value.destination ?: return
         val finalName = name.trim().ifEmpty { dest.label }
@@ -1638,7 +1650,29 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val KEY_POI_INDEX_VERSION = "offline_poi_index_version"
         private const val CURRENT_POI_INDEX_VERSION = 3
         private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version_r2"
-        const val APP_RELEASE_VERSION = "1.13"
+        private const val KEY_USER_NICKNAME = "user_nickname"
+        private const val MAX_NICKNAME_LENGTH = 24
+        const val APP_RELEASE_VERSION = "1.15"
+
+        internal fun sanitizeUserNickname(raw: String): String =
+            raw.replace("\n", " ")
+                .replace("\r", " ")
+                .trim()
+                .replace(Regex("\\s+"), " ")
+                .take(MAX_NICKNAME_LENGTH)
+
+        internal fun loadUserNickname(context: Context): String {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return sanitizeUserNickname(prefs.getString(KEY_USER_NICKNAME, "").orEmpty())
+        }
+
+        internal fun saveUserNickname(context: Context, nickname: String) {
+            val clean = sanitizeUserNickname(nickname)
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_USER_NICKNAME, clean)
+                .apply()
+        }
 
         internal fun shouldShowReleaseNotesOnLaunch(
             context: Context,

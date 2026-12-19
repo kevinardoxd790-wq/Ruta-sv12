@@ -60,7 +60,12 @@ import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SearchedLocationEntity
 import com.example.ui.MainViewModel
+import com.example.ui.components.BookmarkCartoonIcon
+import com.example.ui.components.BriefcaseCartoonIcon
+import com.example.ui.components.BuddyMood
+import com.example.ui.components.HouseCartoonIcon
 import com.example.ui.components.KeepScreenOnEffect
+import com.example.ui.components.RutaSvBuddyMascot
 import com.example.ui.theme.AppIcons
 import com.example.util.CoordinateParseResult
 import com.example.util.CoordinateParser
@@ -160,11 +165,9 @@ fun SavedPlacesScreen(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            AppIcons.Bookmark,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                            modifier = Modifier.size(64.dp)
+                        RutaSvBuddyMascot(
+                            size = 86.dp,
+                            mood = BuddyMood.WAVING
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
@@ -200,6 +203,16 @@ fun SavedPlacesScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        val isHome = place.category.equals("Casa", ignoreCase = true) ||
+                                            place.name.equals("Casa", ignoreCase = true)
+                                        val isWork = place.category.equals("Trabajo", ignoreCase = true) ||
+                                            place.name.equals("Trabajo", ignoreCase = true)
+                                        when {
+                                            isHome -> HouseCartoonIcon(size = 26.dp)
+                                            isWork -> BriefcaseCartoonIcon(size = 26.dp)
+                                            else -> BookmarkCartoonIcon(size = 24.dp)
+                                        }
+                                        Spacer(Modifier.width(8.dp))
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
                                             color = MaterialTheme.colorScheme.secondaryContainer
@@ -267,11 +280,9 @@ fun SavedPlacesScreen(
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(
-                                AppIcons.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                                modifier = Modifier.size(64.dp)
+                            RutaSvBuddyMascot(
+                                size = 86.dp,
+                                mood = BuddyMood.HAPPY
                             )
                             Spacer(Modifier.height(14.dp))
                             Text(

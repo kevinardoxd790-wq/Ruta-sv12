@@ -628,14 +628,29 @@ class BlockedTurnAndDetourTest {
     }
 
     @Test
-    fun releaseNotesVersionIs113AndPersistsDismissal() {
+    fun releaseNotesVersionIs115AndPersistsDismissal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.13", OfflineNavigationController.APP_RELEASE_VERSION)
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.13"))
+        assertEquals("1.15", OfflineNavigationController.APP_RELEASE_VERSION)
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.15"))
 
-        OfflineNavigationController.markReleaseNotesSeen(app, "1.13")
-        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.13"))
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.14"))
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.15")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.15"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.16"))
+    }
+
+    @Test
+    fun userNicknameSanitizationAndPersistenceWorksLocally() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals("", OfflineNavigationController.loadUserNickname(app))
+
+        OfflineNavigationController.saveUserNickname(app, "  Kevin   El\nCapitan  ")
+        assertEquals("Kevin El Capitan", OfflineNavigationController.loadUserNickname(app))
+
+        OfflineNavigationController.saveUserNickname(app, "NombreMuyLargoDeMasDeVeinticuatroCaracteres")
+        assertEquals(24, OfflineNavigationController.loadUserNickname(app).length)
+
+        OfflineNavigationController.saveUserNickname(app, "   ")
+        assertEquals("", OfflineNavigationController.loadUserNickname(app))
     }
 
     @Test
@@ -713,43 +728,43 @@ class BlockedTurnAndDetourTest {
     @Test
     fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.13", GitHubAppUpdater.getInstalledVersionName(app))
+        assertEquals("1.15", GitHubAppUpdater.getInstalledVersionName(app))
 
-        assertEquals("1.13", GitHubAppUpdater.normalizeVersionTag("v1.13"))
+        assertEquals("1.15", GitHubAppUpdater.normalizeVersionTag("v1.15"))
         assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
 
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.13", "1.0.9"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.13", "1.12"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.14", "1.13"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.13.1", "1.13"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.13"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.13", "1.13"))
-        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.12", "1.13"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.15", "1.0.9"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.15", "1.14"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.16", "1.15"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.15.1", "1.15"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.15"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.15", "1.15"))
+        assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.14", "1.15"))
 
         val validJson = """
             {
-              "tag_name": "v1.14",
+              "tag_name": "v1.16",
               "draft": false,
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.14/checksums.txt"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.16/checksums.txt"
                 },
                 {
                   "name": "RutaSV-Offline-release.apk",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.14/RutaSV-Offline-release.apk"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.16/RutaSV-Offline-release.apk"
                 }
               ]
             }
         """.trimIndent()
         val parsed = GitHubAppUpdater.parseLatestReleaseJson(validJson)
         assertNotNull(parsed)
-        assertEquals("1.14", parsed!!.remoteVersion)
+        assertEquals("1.16", parsed!!.remoteVersion)
         assertEquals(
-            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.14/RutaSV-Offline-release.apk",
+            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.16/RutaSV-Offline-release.apk",
             parsed.apkDownloadUrl
         )
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.13"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.15"))
 
         // Untrusted non-GitHub or HTTP URL must be rejected
         val untrustedJson = """

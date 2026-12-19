@@ -6,15 +6,46 @@
     map-background="#0B1220"
     map-background-outside="#060A12">
 
-    <!-- Minimalist Night Waze-inspired Render Theme (100% Offline) -->
+    <!-- Waze-inspired Night Render Theme with calm green zones (100% Offline) -->
     <rule e="way" k="natural" v="sea|water">
-        <area fill="#0F1B30" />
+        <area fill="#0F1F38" />
     </rule>
     <rule e="way" k="waterway" v="riverbank|dock">
-        <area fill="#0F1B30" />
+        <area fill="#0F1F38" />
     </rule>
     <rule e="way" k="waterway" v="river|canal">
-        <line stroke="#13233D" stroke-width="1.4" stroke-linecap="round" />
+        <line stroke="#152B4D" stroke-width="1.5" stroke-linecap="round" />
+    </rule>
+
+    <rule e="way" k="boundary" v="national_park|protected_area" zoom-min="7">
+        <area fill="#0D2520" stroke="#1E5242" stroke-width="0.7" stroke-dasharray="5,4" />
+    </rule>
+    <rule e="way" k="leisure" v="nature_reserve" zoom-min="8">
+        <area fill="#0F2A22" />
+    </rule>
+    <rule e="way" k="natural" v="wetland" zoom-min="10">
+        <area fill="#0E2929" />
+    </rule>
+    <rule e="way" k="landuse" v="farmland|orchard|vineyard|plant_nursery" zoom-min="10">
+        <area fill="#0E221B" />
+    </rule>
+    <rule e="way" k="landuse" v="grass|meadow|village_green|recreation_ground|allotments|cemetery|greenfield" zoom-min="10">
+        <area fill="#10291F" />
+    </rule>
+    <rule e="way" k="natural" v="grassland|heath|scrub" zoom-min="10">
+        <area fill="#102B20" />
+    </rule>
+    <rule e="way" k="landuse" v="forest" zoom-min="8">
+        <area fill="#113022" />
+    </rule>
+    <rule e="way" k="natural" v="wood" zoom-min="8">
+        <area fill="#113022" />
+    </rule>
+    <rule e="way" k="leisure" v="park|garden|golf_course|playground|recreation_ground|common" zoom-min="10">
+        <area fill="#133827" stroke="#1D4F38" stroke-width="0.5" />
+    </rule>
+    <rule e="way" k="leisure" v="pitch|stadium|track|sports_centre" zoom-min="12">
+        <area fill="#143D2C" stroke="#225941" stroke-width="0.5" />
     </rule>
 
     <rule e="way" k="building" v="*" zoom-min="15">

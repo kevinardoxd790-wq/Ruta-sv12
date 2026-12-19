@@ -119,14 +119,25 @@ import com.example.ui.CrosshairTarget
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppInfoDialog
+import com.example.ui.components.BookmarkCartoonIcon
+import com.example.ui.components.BuddyMood
 import com.example.ui.components.CalendarEventsDialog
+import com.example.ui.components.ClipboardCartoonIcon
+import com.example.ui.components.CompassCartoonIcon
 import com.example.ui.components.ContactsPickerDialog
 import com.example.ui.components.KeepScreenOnEffect
 import com.example.ui.components.LocationInputSheet
+import com.example.ui.components.MapPinCartoonIcon
 import com.example.ui.components.MapsforgeMapView
+import com.example.ui.components.NicknameEditorDialog
+import com.example.ui.components.ParkCartoonIcon
+import com.example.ui.components.PlayfulMenuIcon
 import com.example.ui.components.ReleaseNotesDialog
+import com.example.ui.components.RutaSvBuddyMascot
+import com.example.ui.components.RutaSvCategoryTilesRow
 import com.example.ui.components.RutaSvQuickPlaceCardsRow
 import com.example.ui.components.SavePlaceDialog
+import com.example.ui.components.SparkleStarCartoonIcon
 import com.example.ui.components.rutaSvSearchHomeSections
 import com.example.ui.theme.AppIcons
 import com.example.update.AppUpdateUiState
@@ -193,6 +204,7 @@ fun MapScreen(
     onDismissArrivalShare: () -> Unit,
     onDismissReleaseNotes: () -> Unit,
     onOpenReleaseNotes: () -> Unit,
+    onSaveUserNickname: (String) -> Unit = {},
     updateUiState: AppUpdateUiState = AppUpdateUiState.Hidden,
     isCheckingUpdate: Boolean = false,
     manualUpdateStatusText: String? = null,
@@ -209,6 +221,7 @@ fun MapScreen(
     var zoomCommandNonce by remember { mutableIntStateOf(0) }
     var zoomDelta by remember { mutableIntStateOf(0) }
     var showAppInfoDialog by remember { mutableStateOf(false) }
+    var showNicknameDialog by remember { mutableStateOf(false) }
     var showContactsDialog by remember { mutableStateOf(false) }
     var showCalendarDialog by remember { mutableStateOf(false) }
     val uiScope = rememberCoroutineScope()
@@ -408,9 +421,8 @@ fun MapScreen(
                                 .fillMaxSize()
                                 .testTag("waze_menu_button")
                         ) {
-                            Icon(
-                                Icons.Default.Menu,
-                                contentDescription = "Menú principal",
+                            PlayfulMenuIcon(
+                                showBadgeDot = updateUiState is AppUpdateUiState.Available,
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -960,11 +972,16 @@ fun MapScreen(
                             onOpenSavedPlace = onOpenSavedPlace,
                             onOpenCrosshair = onToggleCrosshairMode,
                             onOpenSavedPlaces = onOpenSavedPlaces,
+                            onSearchCategory = { categoryQuery ->
+                                onSearchQueryChanged(categoryQuery)
+                                onShowSearchSheet(true)
+                            },
                             onOpenContacts = ::requestOpenContacts,
                             onOpenCalendar = ::requestOpenCalendar,
                             onOpenHistoryItem = onOpenHistoryItem,
                             onDeleteHistoryItem = onDeleteHistoryItem,
-                            onClearHistory = onClearRouteHistory
+                            onClearHistory = onClearRouteHistory,
+                            userNickname = uiState.userNickname
                         )
                     }
                 }
@@ -986,6 +1003,11 @@ fun MapScreen(
                     showAppInfoDialog = true
                 },
                 onOpenReleaseNotes = onOpenReleaseNotes,
+                userNickname = uiState.userNickname,
+                onEditNickname = {
+                    onShowMenuSheet(false)
+                    showNicknameDialog = true
+                },
                 onImportBackupClick = {
                     onShowMenuSheet(false)
                     onImportBackupClick()
@@ -1058,7 +1080,8 @@ fun MapScreen(
             onOpenCalendar = {
                 onShowSearchSheet(false)
                 requestOpenCalendar()
-            }
+            },
+            userNickname = uiState.userNickname
         )
     }
 
@@ -1094,6 +1117,17 @@ fun MapScreen(
         AppInfoDialog(
             versionName = OfflineNavigationController.APP_RELEASE_VERSION,
             onDismiss = { showAppInfoDialog = false }
+        )
+    }
+
+    if (showNicknameDialog) {
+        NicknameEditorDialog(
+            currentNickname = uiState.userNickname,
+            onDismiss = { showNicknameDialog = false },
+            onSave = { newName ->
+                onSaveUserNickname(newName)
+                showNicknameDialog = false
+            }
         )
     }
 
@@ -1980,11 +2014,13 @@ private fun WazeSearchBottomSheet(
     onOpenSavedPlace: (SavedPlaceEntity) -> Unit,
     onOpenCrosshair: () -> Unit,
     onOpenSavedPlaces: () -> Unit,
+    onSearchCategory: (String) -> Unit,
     onOpenContacts: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
     onDeleteHistoryItem: (Int) -> Unit,
-    onClearHistory: () -> Unit
+    onClearHistory: () -> Unit,
+    userNickname: String = ""
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -2135,6 +2171,19 @@ private fun WazeSearchBottomSheet(
                         .padding(top = 14.dp)
                         .testTag("waze_pullup_history_panel")
                 ) {
+                    RutaSvCategoryTilesRow(
+                        onOpenSavedPlaces = {
+                            settleSheet(false)
+                            onOpenSavedPlaces()
+                        },
+                        onSearchCategory = { categoryQuery ->
+                            settleSheet(false)
+                            onSearchCategory(categoryQuery)
+                        }
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
                     RutaSvQuickPlaceCardsRow(
                         savedPlaces = savedPlaces,
                         onQuickHomeOrWork = { isWork ->
@@ -2189,7 +2238,8 @@ private fun WazeSearchBottomSheet(
                                 settleSheet(false)
                                 onOpenCalendar()
                             },
-                            keyPrefix = "pullup"
+                            keyPrefix = "pullup",
+                            userNickname = userNickname
                         )
                     }
                 }
@@ -2206,6 +2256,8 @@ private fun WazeVerticalMenuDrawer(
     onOpenCrosshair: () -> Unit,
     onOpenAppInfo: () -> Unit,
     onOpenReleaseNotes: () -> Unit,
+    userNickname: String,
+    onEditNickname: () -> Unit,
     onImportBackupClick: () -> Unit,
     updateUiState: AppUpdateUiState,
     isCheckingUpdate: Boolean,
@@ -2268,31 +2320,9 @@ private fun WazeVerticalMenuDrawer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(end = 8.dp, top = 8.dp),
+                        horizontalArrangement = Arrangement.End
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            val context = LocalContext.current
-                            val sigShort = remember(context) {
-                                GitHubAppUpdater.getInstalledSignatureShortHex(context)
-                            }
-                            Text(
-                                text = "RutaSV Offline",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (sigShort.isNotBlank()) {
-                                    "100% sin internet • v${OfflineNavigationController.APP_RELEASE_VERSION} • Firma $sigShort"
-                                } else {
-                                    "100% sin internet • Versión ${OfflineNavigationController.APP_RELEASE_VERSION}"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier
@@ -2302,58 +2332,117 @@ private fun WazeVerticalMenuDrawer(
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Cerrar menú",
-                                tint = MaterialTheme.colorScheme.onSurface
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+                    // Friendly animated RutaSV buddy header (inspired by Screenshot 1, zero Santa)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RutaSvBuddyMascot(
+                            size = 64.dp,
+                            mood = BuddyMood.WAVING,
+                            bodyColor = Color(0xFF67E8F9)
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            val context = LocalContext.current
+                            val sigShort = remember(context) {
+                                GitHubAppUpdater.getInstalledSignatureShortHex(context)
+                            }
+                            Text(
+                                text = if (userNickname.isNotBlank()) "¡Hola, $userNickname!" else "¡Hola, viajero!",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(onClick = onEditNickname)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("menu_edit_nickname_button")
+                            ) {
+                                Text(
+                                    text = if (userNickname.isNotBlank()) "Editar apodo" else "Poner mi nombre",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = if (sigShort.isNotBlank()) {
+                                    "Offline • v${OfflineNavigationController.APP_RELEASE_VERSION} • $sigShort"
+                                } else {
+                                    "100% offline • v${OfflineNavigationController.APP_RELEASE_VERSION}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
 
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        MenuActionRow(
-                            icon = AppIcons.Bookmark,
+                        IllustratedMenuActionRow(
                             title = "Guardados",
                             subtitle = "Lugares y destinos guardados",
                             onClick = onOpenSavedPlaces,
                             testTagName = "menu_saved_places_button"
-                        )
-                        MenuActionRow(
-                            icon = AppIcons.AddLocationAlt,
+                        ) { BookmarkCartoonIcon(size = 26.dp) }
+
+                        IllustratedMenuActionRow(
                             title = "Fijar pin en el mapa",
                             subtitle = "Elige un punto exacto tocando el mapa",
                             onClick = onOpenCrosshair,
                             testTagName = "menu_crosshair_button"
-                        )
-                        MenuActionRow(
-                            icon = AppIcons.History,
+                        ) { MapPinCartoonIcon(size = 26.dp) }
+
+                        IllustratedMenuActionRow(
                             title = "Cargar datos",
                             subtitle = "Restaura tus lugares y rutas guardadas",
                             onClick = onImportBackupClick
-                        )
-                        MenuActionRow(
-                            icon = Icons.Default.Info,
+                        ) { ClipboardCartoonIcon(size = 26.dp) }
+
+                        IllustratedMenuActionRow(
                             title = "¿Qué hace la app?",
                             subtitle = "Explicación de funciones y guía rápida",
                             onClick = onOpenAppInfo,
                             testTagName = "menu_app_info_button"
-                        )
-                        MenuActionRow(
-                            icon = AppIcons.OfflinePin,
-                            title = "Novedades (Versión ${OfflineNavigationController.APP_RELEASE_VERSION})",
-                            subtitle = "Ver el resumen de lo que se cambió hoy",
+                        ) { CompassCartoonIcon(size = 26.dp) }
+
+                        IllustratedMenuActionRow(
+                            title = "Novedades (v${OfflineNavigationController.APP_RELEASE_VERSION})",
+                            subtitle = "Ver el resumen de lo que cambió",
+                            showBadgeDot = true,
                             onClick = onOpenReleaseNotes
-                        )
+                        ) { SparkleStarCartoonIcon(size = 26.dp) }
+
+                        Spacer(Modifier.height(6.dp))
 
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -2435,6 +2524,37 @@ private fun WazeVerticalMenuDrawer(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    // Clean bottom footer (no Santa directions)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ParkCartoonIcon(size = 26.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "RutaSV Offline",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "El Salvador • 100% sin internet",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -2593,6 +2713,65 @@ private fun MenuActionRow(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun IllustratedMenuActionRow(
+    title: String,
+    subtitle: String,
+    showBadgeDot: Boolean = false,
+    testTagName: String? = null,
+    onClick: () -> Unit,
+    leadingIllustration: @Composable () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (testTagName != null) Modifier.testTag(testTagName) else Modifier)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.size(34.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            leadingIllustration()
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (showBadgeDot) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFEF4444))
+                    )
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -2845,11 +3024,9 @@ private fun PreparingOfflineOverlay(stepLabel: String, progress: Float) {
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(
-                    AppIcons.OfflinePin,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(52.dp)
+                RutaSvBuddyMascot(
+                    size = 84.dp,
+                    mood = BuddyMood.READY
                 )
                 Spacer(Modifier.height(14.dp))
                 Text(

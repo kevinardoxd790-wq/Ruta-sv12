@@ -199,6 +199,7 @@ class MainActivity : ComponentActivity() {
                                 onDismissArrivalShare = viewModel::dismissArrivalShare,
                                 onDismissReleaseNotes = viewModel::dismissReleaseNotesDialog,
                                 onOpenReleaseNotes = viewModel::openReleaseNotesDialog,
+                                onSaveUserNickname = viewModel::setUserNickname,
                                 updateUiState = updateUiState,
                                 isCheckingUpdate = isCheckingUpdate,
                                 manualUpdateStatusText = manualUpdateStatusText,
