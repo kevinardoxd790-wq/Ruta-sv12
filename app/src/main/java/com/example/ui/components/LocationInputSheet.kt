@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
@@ -35,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -47,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -69,6 +72,8 @@ import com.example.util.GoogleMapsLinkResolver
 @Composable
 fun LocationInputSheet(
     savedPlaces: List<SavedPlaceEntity>,
+    homePlace: SavedPlaceEntity?,
+    workPlace: SavedPlaceEntity?,
     searchedLocations: List<SearchedLocationEntity>,
     routeHistory: List<RouteHistoryEntity>,
     query: String,
@@ -82,8 +87,17 @@ fun LocationInputSheet(
     onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
     onDeleteSearchedLocation: (Int) -> Unit,
     onDeleteHistoryItem: (Int) -> Unit,
+    onClearHistory: () -> Unit,
     onSelectOrigin: (lat: Double, lon: Double, label: String?) -> Unit,
-    onUseGpsOrigin: () -> Unit
+    onUseGpsOrigin: () -> Unit,
+    onQuickHomeOrWork: (Boolean) -> Unit,
+    onStartSelectHomeOrWork: (Boolean) -> Unit,
+    onOpenSavedPlace: (SavedPlaceEntity) -> Unit,
+    onOpenCrosshair: () -> Unit,
+    onOpenSavedPlaces: () -> Unit,
+    onPasteLinkClick: () -> Unit,
+    onOpenContacts: () -> Unit,
+    onOpenCalendar: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val clipboard = LocalClipboardManager.current
@@ -122,128 +136,122 @@ fun LocationInputSheet(
         ElSalvadorPlaces.search(query)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        KeepScreenOnEffect()
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp)
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "¿Adónde vas?",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = when {
-                            isIndexingOfflinePlaces ->
-                                "Cargando plazas, negocios y calles offline ($indexedPlacesCount)…"
-                            indexedPlacesCount > 0 ->
-                                "100% offline • $indexedPlacesCount plazas, locales y calles"
-                            else ->
-                                "Búsqueda 100% offline de El Salvador"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("close_search_sheet_button")
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Cerrar búsqueda")
-                }
-            }
-
-            if (isIndexingOfflinePlaces) {
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChanged,
+            KeepScreenOnEffect()
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("location_input_field"),
-                placeholder = {
-                    Text("Buscar plaza, tienda, colonia, calle o link Maps…")
-                },
-                leadingIcon = {
-                    Icon(Icons.Default.Search, contentDescription = null)
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChanged("") }) {
-                            Icon(Icons.Default.Close, contentDescription = "Limpiar texto")
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 20.dp)
+            ) {
+                // Pill-shaped editable search bar matching the collapsed/expanded Waze-style sheet
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = "¿Adónde vas?",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = onQueryChanged,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.titleMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("location_input_field")
+                            )
+                        }
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = { onQueryChanged("") },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Limpiar texto",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    val text = clipboard.getText()?.text
+                                    if (!text.isNullOrBlank()) {
+                                        onQueryChanged(text)
+                                    } else {
+                                        onPasteLinkClick()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("paste_clipboard_button")
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.ContentPaste,
+                                    contentDescription = "Pegar enlace o coordenadas",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
-                },
-                singleLine = false,
-                maxLines = 3,
-                shape = RoundedCornerShape(24.dp)
-            )
-
-            Spacer(Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = {
-                        val text = clipboard.getText()?.text
-                        if (!text.isNullOrBlank()) {
-                            onQueryChanged(text)
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("paste_clipboard_button")
-                ) {
-                    Icon(AppIcons.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Pegar ubicación", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        onUseGpsOrigin()
-                        onDismiss()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                        .testTag("use_gps_origin_button")
-                ) {
-                    Icon(AppIcons.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Inicio: Mi GPS", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (isIndexingOfflinePlaces) {
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                    )
                 }
-            }
 
-            Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
+
+                // Horizontal quick-access cards (Casa, Trabajo, other saved places)
+                RutaSvQuickPlaceCardsRow(
+                    savedPlaces = savedPlaces,
+                    onQuickHomeOrWork = onQuickHomeOrWork,
+                    onOpenSavedPlace = onOpenSavedPlace
+                )
+
+                Spacer(Modifier.height(12.dp))
 
             // Instant Coordinate Recognition Card with local naming
             when (val currentResult = parseResult) {
@@ -393,183 +401,156 @@ fun LocationInputSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .heightIn(max = 480.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (filteredSaved.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "TUS LUGARES GUARDADOS",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    }
-                    items(filteredSaved, key = { "saved_${it.id}" }) { place ->
-                        PlaceSuggestionRow(
-                            title = place.name,
-                            subtitle = "${place.category} • ${CoordinateParser.formatCoordinates(place.latitude, place.longitude)}",
-                            distanceLabel = null,
-                            leadingIcon = AppIcons.Bookmark,
-                            highlighted = true,
-                            onClick = {
-                                onSelectDestination(place.latitude, place.longitude, place.name)
+                if (query.trim().isEmpty()) {
+                    rutaSvSearchHomeSections(
+                        routeHistory = routeHistory,
+                        homePlace = homePlace,
+                        workPlace = workPlace,
+                        onOpenHistoryItem = onOpenHistoryItem,
+                        onDeleteHistoryItem = onDeleteHistoryItem,
+                        onClearHistory = onClearHistory,
+                        onStartSelectHomeOrWork = onStartSelectHomeOrWork,
+                        onOpenCrosshair = onOpenCrosshair,
+                        onPasteLinkClick = {
+                            val text = clipboard.getText()?.text
+                            if (!text.isNullOrBlank()) {
+                                onQueryChanged(text)
+                            } else {
+                                onPasteLinkClick()
                             }
-                        )
-                    }
-                    item { HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp)) }
-                }
-
-                if (filteredRecentSearches.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "BÚSQUEDAS EN ESTE TELÉFONO",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    }
-                    items(filteredRecentSearches, key = { "recent_search_${it.id}" }) { searched ->
-                        PlaceSuggestionRow(
-                            title = searched.name,
-                            subtitle = "${searched.category} • ${searched.subtitle}",
-                            distanceLabel = null,
-                            leadingIcon = AppIcons.History,
-                            highlighted = false,
-                            onClick = {
-                                onSelectSearchedDestination(
-                                    searched.latitude,
-                                    searched.longitude,
-                                    searched.name,
-                                    searched.category,
-                                    searched.subtitle,
-                                    query.ifBlank { searched.searchQuery }
-                                )
-                            },
-                            onDeleteClick = { onDeleteSearchedLocation(searched.id) }
-                        )
-                    }
-                    item { HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp)) }
-                }
-
-                if (query.trim().length < 2 && recentHistory.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "HISTORIAL DE RUTAS",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    }
-                    items(recentHistory, key = { "hist_sheet_${it.id}" }) { hist ->
-                        PlaceSuggestionRow(
-                            title = hist.destinationLabel,
-                            subtitle = "",
-                            distanceLabel = null,
-                            leadingIcon = AppIcons.History,
-                            highlighted = false,
-                            onClick = { onOpenHistoryItem(hist) },
-                            onDeleteClick = { onDeleteHistoryItem(hist.id) }
-                        )
-                    }
-                    item { HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp)) }
-                }
-
-                if (query.trim().length >= 2) {
-                    item {
-                        Text(
-                            text = "LUGARES Y CALLES EN EL SALVADOR (OFFLINE)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    }
-                    if (offlineSearchResults.isNotEmpty()) {
-                        items(
-                            items = offlineSearchResults,
-                            key = { "fts_${it.name}_${it.latitude}_${it.longitude}_${it.category}" }
-                        ) { match ->
-                            val distText = match.distanceMeters?.let { "a ${MainViewModel.formatDistance(it)}" }
-                            PlaceSuggestionRow(
-                                title = match.name,
-                                subtitle = "${match.category} • ${match.subtitle}",
-                                distanceLabel = distText,
-                                leadingIcon = Icons.Default.LocationOn,
-                                highlighted = false,
-                                onClick = {
-                                    onSelectSearchedDestination(
-                                        match.latitude,
-                                        match.longitude,
-                                        match.name,
-                                        match.category,
-                                        match.subtitle,
-                                        query
-                                    )
-                                }
-                            )
-                        }
-                    } else if (filteredGazetteer.isNotEmpty()) {
-                        items(filteredGazetteer, key = { "sv_${it.id}" }) { place ->
-                            PlaceSuggestionRow(
-                                title = place.name,
-                                subtitle = "${place.type} • ${place.department}",
-                                distanceLabel = null,
-                                leadingIcon = Icons.Default.LocationOn,
-                                highlighted = false,
-                                onClick = {
-                                    onSelectSearchedDestination(
-                                        place.latitude,
-                                        place.longitude,
-                                        place.name,
-                                        place.type,
-                                        place.department,
-                                        query
-                                    )
-                                }
-                            )
-                        }
-                    } else if (parseResult !is CoordinateParseResult.Success) {
+                        },
+                        onOpenSavedPlaces = onOpenSavedPlaces,
+                        onOpenContacts = onOpenContacts,
+                        onOpenCalendar = onOpenCalendar,
+                        keyPrefix = "sheet"
+                    )
+                } else {
+                    if (filteredSaved.isNotEmpty()) {
                         item {
                             Text(
-                                text = if (isIndexingOfflinePlaces) {
-                                    "Terminando de indexar el mapa offline… intenta de nuevo en unos segundos."
-                                } else {
-                                    "No se encontró ese nombre en el mapa offline. Prueba otro nombre de calle, edificio o pega coordenadas."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                text = "TUS LUGARES GUARDADOS",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.padding(vertical = 4.dp)
                             )
                         }
-                    }
-                } else {
-                    item {
-                        Text(
-                            text = "MUNICIPIOS, PLAYAS Y PUNTOS DE EL SALVADOR",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
+                        items(filteredSaved, key = { "saved_${it.id}" }) { place ->
+                            PlaceSuggestionRow(
+                                title = place.name,
+                                subtitle = "${place.category} • ${CoordinateParser.formatCoordinates(place.latitude, place.longitude)}",
+                                distanceLabel = null,
+                                leadingIcon = AppIcons.Bookmark,
+                                highlighted = true,
+                                onClick = {
+                                    onSelectDestination(place.latitude, place.longitude, place.name)
+                                }
+                            )
+                        }
+                        item { HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp)) }
                     }
 
-                    items(filteredGazetteer, key = { "sv_${it.id}" }) { place ->
-                        PlaceSuggestionRow(
-                            title = place.name,
-                            subtitle = "${place.type} • ${place.department}",
-                            distanceLabel = null,
-                            leadingIcon = Icons.Default.LocationOn,
-                            highlighted = false,
-                            onClick = {
-                                onSelectSearchedDestination(
-                                    place.latitude,
-                                    place.longitude,
-                                    place.name,
-                                    place.type,
-                                    place.department,
-                                    place.name
+                    if (filteredRecentSearches.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "BÚSQUEDAS EN ESTE TELÉFONO",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+                        items(filteredRecentSearches, key = { "recent_search_${it.id}" }) { searched ->
+                            PlaceSuggestionRow(
+                                title = searched.name,
+                                subtitle = "${searched.category} • ${searched.subtitle}",
+                                distanceLabel = null,
+                                leadingIcon = AppIcons.History,
+                                highlighted = false,
+                                onClick = {
+                                    onSelectSearchedDestination(
+                                        searched.latitude,
+                                        searched.longitude,
+                                        searched.name,
+                                        searched.category,
+                                        searched.subtitle,
+                                        query.ifBlank { searched.searchQuery }
+                                    )
+                                },
+                                onDeleteClick = { onDeleteSearchedLocation(searched.id) }
+                            )
+                        }
+                        item { HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp)) }
+                    }
+
+                    if (query.trim().length >= 2) {
+                        item {
+                            Text(
+                                text = "LUGARES Y CALLES EN EL SALVADOR (OFFLINE)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+                        if (offlineSearchResults.isNotEmpty()) {
+                            items(
+                                items = offlineSearchResults,
+                                key = { "fts_${it.name}_${it.latitude}_${it.longitude}_${it.category}" }
+                            ) { match ->
+                                val distText = match.distanceMeters?.let { "a ${MainViewModel.formatDistance(it)}" }
+                                PlaceSuggestionRow(
+                                    title = match.name,
+                                    subtitle = "${match.category} • ${match.subtitle}",
+                                    distanceLabel = distText,
+                                    leadingIcon = Icons.Default.LocationOn,
+                                    highlighted = false,
+                                    onClick = {
+                                        onSelectSearchedDestination(
+                                            match.latitude,
+                                            match.longitude,
+                                            match.name,
+                                            match.category,
+                                            match.subtitle,
+                                            query
+                                        )
+                                    }
                                 )
                             }
-                        )
+                        } else if (filteredGazetteer.isNotEmpty()) {
+                            items(filteredGazetteer, key = { "sv_${it.id}" }) { place ->
+                                PlaceSuggestionRow(
+                                    title = place.name,
+                                    subtitle = "${place.type} • ${place.department}",
+                                    distanceLabel = null,
+                                    leadingIcon = Icons.Default.LocationOn,
+                                    highlighted = false,
+                                    onClick = {
+                                        onSelectSearchedDestination(
+                                            place.latitude,
+                                            place.longitude,
+                                            place.name,
+                                            place.type,
+                                            place.department,
+                                            query
+                                        )
+                                    }
+                                )
+                            }
+                        } else if (parseResult !is CoordinateParseResult.Success) {
+                            item {
+                                Text(
+                                    text = if (isIndexingOfflinePlaces) {
+                                        "Terminando de indexar el mapa offline… intenta de nuevo en unos segundos."
+                                    } else {
+                                        "No se encontró ese nombre en el mapa offline. Prueba otro nombre de calle, edificio o pega coordenadas."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

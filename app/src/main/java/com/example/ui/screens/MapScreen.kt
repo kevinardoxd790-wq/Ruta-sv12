@@ -2,9 +2,11 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -23,6 +25,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -116,15 +119,21 @@ import com.example.ui.CrosshairTarget
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppInfoDialog
+import com.example.ui.components.CalendarEventsDialog
+import com.example.ui.components.ContactsPickerDialog
 import com.example.ui.components.KeepScreenOnEffect
 import com.example.ui.components.LocationInputSheet
 import com.example.ui.components.MapsforgeMapView
 import com.example.ui.components.ReleaseNotesDialog
+import com.example.ui.components.RutaSvQuickPlaceCardsRow
 import com.example.ui.components.SavePlaceDialog
+import com.example.ui.components.rutaSvSearchHomeSections
 import com.example.ui.theme.AppIcons
 import com.example.update.AppUpdateUiState
 import com.example.update.GitHubAppUpdater
+import com.example.util.CoordinateParseResult
 import com.example.util.CoordinateParser
+import com.example.util.GoogleMapsLinkResolver
 import com.example.util.LocationShareFormatter
 import com.graphhopper.util.Instruction
 import java.text.SimpleDateFormat
@@ -200,6 +209,9 @@ fun MapScreen(
     var zoomCommandNonce by remember { mutableIntStateOf(0) }
     var zoomDelta by remember { mutableIntStateOf(0) }
     var showAppInfoDialog by remember { mutableStateOf(false) }
+    var showContactsDialog by remember { mutableStateOf(false) }
+    var showCalendarDialog by remember { mutableStateOf(false) }
+    val uiScope = rememberCoroutineScope()
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -207,6 +219,70 @@ fun MapScreen(
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         onPermissionResult(granted)
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showContactsDialog = true
+        } else {
+            uiScope.launch {
+                snackbarHostState.showSnackbar("Activa el permiso de Contactos para buscar o llamar desde aquí.")
+            }
+        }
+    }
+
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showCalendarDialog = true
+        } else {
+            uiScope.launch {
+                snackbarHostState.showSnackbar("Activa el permiso de Calendario para ver tus próximos eventos.")
+            }
+        }
+    }
+
+    fun requestOpenContacts() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            showContactsDialog = true
+        } else {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+
+    fun requestOpenCalendar() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CALENDAR
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            showCalendarDialog = true
+        } else {
+            calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+        }
+    }
+
+    fun openExternalAddressOrLocation(label: String, rawLocation: String) {
+        val trimmed = rawLocation.trim()
+        uiScope.launch {
+            val parsed = when (val p = CoordinateParser.parse(trimmed)) {
+                is CoordinateParseResult.Success -> p
+                else -> GoogleMapsLinkResolver.resolve(trimmed)
+            }
+            if (parsed is CoordinateParseResult.Success) {
+                onSelectDestination(parsed.latitude, parsed.longitude, parsed.label ?: label)
+            } else {
+                onSearchQueryChanged(trimmed)
+                onShowSearchSheet(true)
+            }
+        }
     }
 
     LaunchedEffect(uiState.pendingMessage) {
@@ -236,7 +312,8 @@ fun MapScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { _ ->
-        Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val maxSearchSheetHeight = (maxHeight * 0.78f).coerceIn(320.dp, 680.dp)
             when (val init = uiState.initState) {
                 is OfflineInitState.Ready -> {
                     MapsforgeMapView(
@@ -863,7 +940,11 @@ fun MapScreen(
                         }
 
                         WazeSearchBottomSheet(
+                            savedPlaces = savedPlaces,
+                            homePlace = homePlace,
+                            workPlace = workPlace,
                             routeHistory = routeHistory,
+                            maxDrawerHeightDp = maxSearchSheetHeight,
                             onExpandedChanged = { isHistorySheetExpanded = it },
                             onOpenSearch = { onShowSearchSheet(true) },
                             onPasteLinkClick = {
@@ -874,6 +955,13 @@ fun MapScreen(
                                     onShowSearchSheet(true)
                                 }
                             },
+                            onQuickHomeOrWork = onHomeOrWorkQuickClick,
+                            onStartSelectHomeOrWork = onStartSelectHomeOrWork,
+                            onOpenSavedPlace = onOpenSavedPlace,
+                            onOpenCrosshair = onToggleCrosshairMode,
+                            onOpenSavedPlaces = onOpenSavedPlaces,
+                            onOpenContacts = ::requestOpenContacts,
+                            onOpenCalendar = ::requestOpenCalendar,
                             onOpenHistoryItem = onOpenHistoryItem,
                             onDeleteHistoryItem = onDeleteHistoryItem,
                             onClearHistory = onClearRouteHistory
@@ -914,6 +1002,8 @@ fun MapScreen(
     if (uiState.showSearchSheet) {
         LocationInputSheet(
             savedPlaces = savedPlaces,
+            homePlace = homePlace,
+            workPlace = workPlace,
             searchedLocations = searchedLocations,
             routeHistory = routeHistory,
             query = uiState.searchQuery,
@@ -929,10 +1019,66 @@ fun MapScreen(
             onOpenHistoryItem = onOpenHistoryItem,
             onDeleteSearchedLocation = onDeleteSearchedLocation,
             onDeleteHistoryItem = onDeleteHistoryItem,
+            onClearHistory = onClearRouteHistory,
             onSelectOrigin = { lat, lon, label ->
                 onSelectOrigin(lat, lon, label)
             },
-            onUseGpsOrigin = onUseGpsOrigin
+            onUseGpsOrigin = onUseGpsOrigin,
+            onQuickHomeOrWork = { isWork ->
+                onShowSearchSheet(false)
+                onHomeOrWorkQuickClick(isWork)
+            },
+            onStartSelectHomeOrWork = { isWork ->
+                onShowSearchSheet(false)
+                onStartSelectHomeOrWork(isWork)
+            },
+            onOpenSavedPlace = { place ->
+                onShowSearchSheet(false)
+                onOpenSavedPlace(place)
+            },
+            onOpenCrosshair = {
+                onShowSearchSheet(false)
+                onToggleCrosshairMode()
+            },
+            onOpenSavedPlaces = {
+                onShowSearchSheet(false)
+                onOpenSavedPlaces()
+            },
+            onPasteLinkClick = {
+                val clip = clipboard.getText()?.text
+                if (!clip.isNullOrBlank()) {
+                    onShowSearchSheet(false)
+                    onPasteIncomingText(clip)
+                }
+            },
+            onOpenContacts = {
+                onShowSearchSheet(false)
+                requestOpenContacts()
+            },
+            onOpenCalendar = {
+                onShowSearchSheet(false)
+                requestOpenCalendar()
+            }
+        )
+    }
+
+    if (showContactsDialog) {
+        ContactsPickerDialog(
+            onDismiss = { showContactsDialog = false },
+            onSelectAddressOrName = { contactName, address ->
+                showContactsDialog = false
+                openExternalAddressOrLocation(contactName, address)
+            }
+        )
+    }
+
+    if (showCalendarDialog) {
+        CalendarEventsDialog(
+            onDismiss = { showCalendarDialog = false },
+            onSelectEventLocation = { eventTitle, location ->
+                showCalendarDialog = false
+                openExternalAddressOrLocation(eventTitle, location)
+            }
         )
     }
 
@@ -1821,18 +1967,30 @@ private fun WazeRouteOptionsBottomSheet(
 
 @Composable
 private fun WazeSearchBottomSheet(
+    savedPlaces: List<SavedPlaceEntity>,
+    homePlace: SavedPlaceEntity?,
+    workPlace: SavedPlaceEntity?,
     routeHistory: List<RouteHistoryEntity>,
+    maxDrawerHeightDp: androidx.compose.ui.unit.Dp,
     onExpandedChanged: (Boolean) -> Unit,
     onOpenSearch: () -> Unit,
     onPasteLinkClick: () -> Unit,
+    onQuickHomeOrWork: (Boolean) -> Unit,
+    onStartSelectHomeOrWork: (Boolean) -> Unit,
+    onOpenSavedPlace: (SavedPlaceEntity) -> Unit,
+    onOpenCrosshair: () -> Unit,
+    onOpenSavedPlaces: () -> Unit,
+    onOpenContacts: () -> Unit,
+    onOpenCalendar: () -> Unit,
     onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
     onDeleteHistoryItem: (Int) -> Unit,
     onClearHistory: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val maxDrawerHeightDp = 340.dp
-    val maxDrawerHeightPx = remember(density) { with(density) { maxDrawerHeightDp.toPx() } }
+    val maxDrawerHeightPx = remember(density, maxDrawerHeightDp) {
+        with(density) { maxDrawerHeightDp.toPx() }
+    }
     val expansionFraction = remember { Animatable(0f) }
 
     val isExpanded = expansionFraction.value > 0.15f
@@ -1883,7 +2041,7 @@ private fun WazeSearchBottomSheet(
                 .padding(bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Draggable Waze header: pull handle + search bar
+            // Draggable RutaSV header: pull handle + search bar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1894,7 +2052,7 @@ private fun WazeSearchBottomSheet(
                             val shouldExpand = when {
                                 velocity < -550f -> true
                                 velocity > 550f -> false
-                                else -> expansionFraction.value >= 0.32f
+                                else -> expansionFraction.value >= 0.28f
                             }
                             settleSheet(shouldExpand)
                         }
@@ -1923,7 +2081,7 @@ private fun WazeSearchBottomSheet(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
+                    shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1932,7 +2090,7 @@ private fun WazeSearchBottomSheet(
                             .fillMaxWidth()
                             .clickable(onClick = onOpenSearch)
                             .minimumInteractiveComponentSize()
-                            .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                            .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
                             .testTag("open_search_bar"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1968,120 +2126,71 @@ private fun WazeSearchBottomSheet(
                 }
             }
 
-            // Pull-up drawer showing ONLY route history destinations (no counts, no extra shortcuts)
+            // Expanded Waze-structured content styled for RutaSV Offline
             if (expansionFraction.value > 0.01f) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(drawerHeightDp)
-                        .padding(top = 12.dp)
+                        .padding(top = 14.dp)
                         .testTag("waze_pullup_history_panel")
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    RutaSvQuickPlaceCardsRow(
+                        savedPlaces = savedPlaces,
+                        onQuickHomeOrWork = { isWork ->
+                            settleSheet(false)
+                            onQuickHomeOrWork(isWork)
+                        },
+                        onOpenSavedPlace = { place ->
+                            settleSheet(false)
+                            onOpenSavedPlace(place)
+                        }
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
-                        Text(
-                            text = "Historial de rutas",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                        rutaSvSearchHomeSections(
+                            routeHistory = routeHistory,
+                            homePlace = homePlace,
+                            workPlace = workPlace,
+                            onOpenHistoryItem = { item ->
+                                settleSheet(false)
+                                onOpenHistoryItem(item)
+                            },
+                            onDeleteHistoryItem = onDeleteHistoryItem,
+                            onClearHistory = onClearHistory,
+                            onStartSelectHomeOrWork = { isWork ->
+                                settleSheet(false)
+                                onStartSelectHomeOrWork(isWork)
+                            },
+                            onOpenCrosshair = {
+                                settleSheet(false)
+                                onOpenCrosshair()
+                            },
+                            onPasteLinkClick = {
+                                settleSheet(false)
+                                onPasteLinkClick()
+                            },
+                            onOpenSavedPlaces = {
+                                settleSheet(false)
+                                onOpenSavedPlaces()
+                            },
+                            onOpenContacts = {
+                                settleSheet(false)
+                                onOpenContacts()
+                            },
+                            onOpenCalendar = {
+                                settleSheet(false)
+                                onOpenCalendar()
+                            },
+                            keyPrefix = "pullup"
                         )
-                        if (routeHistory.isNotEmpty()) {
-                            TextButton(
-                                onClick = onClearHistory,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("clear_pullup_history_button")
-                            ) {
-                                Text("Limpiar")
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
-
-                    if (routeHistory.isEmpty()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(
-                                AppIcons.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                modifier = Modifier.size(40.dp)
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = "Aún no tienes rutas en tu historial",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            items(routeHistory, key = { "pullup_rh_${it.id}" }) { item ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            settleSheet(false)
-                                            onOpenHistoryItem(item)
-                                        }
-                                        .minimumInteractiveComponentSize()
-                                        .padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            AppIcons.History,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        text = item.destinationLabel,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = { onDeleteHistoryItem(item.id) },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Icon(
-                                            AppIcons.DeleteOutline,
-                                            contentDescription = "Eliminar del historial",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
