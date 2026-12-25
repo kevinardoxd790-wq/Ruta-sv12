@@ -24,13 +24,36 @@ interface CachedRouteDao {
     @Query("DELETE FROM cached_routes WHERE cacheKey = :cacheKey")
     suspend fun deleteByKey(cacheKey: String)
 
+    @Query("SELECT * FROM cached_routes WHERE cacheKey LIKE :prefix ORDER BY updatedAt DESC")
+    suspend fun getUserDrivenRoutes(prefix: String = "USER:%"): List<CachedRouteEntity>
+
     @Query(
         """
         DELETE FROM cached_routes
-        WHERE id NOT IN (SELECT id FROM cached_routes ORDER BY updatedAt DESC LIMIT :keepCount)
+        WHERE cacheKey NOT LIKE 'USER:%'
+          AND id NOT IN (
+              SELECT id FROM cached_routes
+              WHERE cacheKey NOT LIKE 'USER:%'
+              ORDER BY updatedAt DESC
+              LIMIT :keepCount
+          )
         """
     )
     suspend fun trimOldest(keepCount: Int = 80)
+
+    @Query(
+        """
+        DELETE FROM cached_routes
+        WHERE cacheKey LIKE 'USER:%'
+          AND id NOT IN (
+              SELECT id FROM cached_routes
+              WHERE cacheKey LIKE 'USER:%'
+              ORDER BY updatedAt DESC
+              LIMIT :keepCount
+          )
+        """
+    )
+    suspend fun trimUserDrivenOldest(keepCount: Int = 60)
 
     @Query("DELETE FROM cached_routes")
     suspend fun clearAll()

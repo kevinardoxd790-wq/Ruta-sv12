@@ -150,6 +150,9 @@ import com.example.ui.components.RutaSvQuickDashboardGrid
 import com.example.ui.components.RutaSvQuickPlaceCardsRow
 import com.example.ui.components.SavePlaceDialog
 import com.example.ui.components.SparkleStarCartoonIcon
+import com.example.ui.components.MotoCartoonIcon
+import com.example.ui.components.RutaSvDockTab
+import com.example.ui.components.RutaSvFloatingDock
 import com.example.ui.components.rutaSvSearchHomeSections
 import com.example.ui.theme.AppIcons
 import com.example.update.AppUpdateUiState
@@ -218,6 +221,9 @@ fun MapScreen(
     onDismissReleaseNotes: () -> Unit,
     onOpenReleaseNotes: () -> Unit,
     onSaveUserNickname: (String) -> Unit = {},
+    onStartAddStopOnMap: () -> Unit = {},
+    onAddIntermediateStop: (Double, Double, String?) -> Unit = { _, _, _ -> },
+    onRemoveIntermediateStop: (Int) -> Unit = {},
     updateUiState: AppUpdateUiState = AppUpdateUiState.Hidden,
     isCheckingUpdate: Boolean = false,
     manualUpdateStatusText: String? = null,
@@ -360,6 +366,10 @@ fun MapScreen(
                         zoomCommandNonce = zoomCommandNonce,
                         zoomDelta = zoomDelta,
                         isCrosshairMode = uiState.isCrosshairMode,
+                        vehicleStyle = uiState.vehicleMarkerStyle,
+                        vehicleColorArgb = uiState.vehicleMarkerColor.argb,
+                        selectedMascot = uiState.selectedMascot,
+                        intermediateStops = uiState.intermediateStops,
                         onLongPressCoordinate = { lat, lon ->
                             onSelectDestination(lat, lon, null)
                         },
@@ -426,14 +436,13 @@ fun MapScreen(
                         tonalElevation = 0.dp,
                         shadowElevation = 5.dp,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.size(48.dp)
+                        color = MaterialTheme.colorScheme.surface
                     ) {
                         IconButton(
                             onClick = { onShowMenuSheet(true) },
                             modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("waze_menu_button")
+                                .minimumInteractiveComponentSize()
+                                .testTag("menu_button")
                         ) {
                             PlayfulMenuIcon(
                                 showBadgeDot = updateUiState is AppUpdateUiState.Available,
@@ -604,6 +613,28 @@ fun MapScreen(
                             tonalElevation = 0.dp,
                             shadowElevation = 5.dp,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            color = if (!uiState.isVoiceEnabled) MaterialTheme.colorScheme.errorContainer
+                            else MaterialTheme.colorScheme.surface
+                        ) {
+                            IconButton(
+                                onClick = onToggleVoice,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("browse_voice_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isVoiceEnabled) AppIcons.VolumeUp else AppIcons.VolumeOff,
+                                    contentDescription = if (uiState.isVoiceEnabled) "Silenciar voz" else "Activar voz",
+                                    tint = if (!uiState.isVoiceEnabled) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 5.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             color = MaterialTheme.colorScheme.surface
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -695,6 +726,9 @@ fun MapScreen(
                                 onUseGpsForHomeOrWork = { isWork ->
                                     onSaveCurrentGpsHomeOrWork(isWork)
                                 },
+                                onConfirmStop = {
+                                    onAddIntermediateStop(mapCenterLat, mapCenterLon, null)
+                                },
                                 onCancel = onToggleCrosshairMode
                             )
                         }
@@ -710,6 +744,8 @@ fun MapScreen(
                             onOpenMenu = { onShowMenuSheet(true) },
                             onToggleProfile = onToggleProfile,
                             onShowSteps = { onShowStepsSheet(true) },
+                            onAddStopOnMap = onStartAddStopOnMap,
+                            onRemoveStop = onRemoveIntermediateStop,
                             onUseSanSalvadorOrigin = onUseSanSalvadorOrigin,
                             onPickOriginOnMap = onToggleCrosshairMode,
                             onCancelRoute = onClearRoute
@@ -719,12 +755,12 @@ fun MapScreen(
                     isDrivingNavigation -> {
                         // Waze Drive HUD row above compact bottom bar: Speedometer + Speed Limit (left) + Street pill (center) + Exit (right)
                         val speedKmh = ((uiState.gpsPosition?.speedMps ?: 0f) * 3.6f).roundToInt().coerceAtLeast(0)
-                        val speedLimitKmh = if (uiState.selectedProfile == RouteProfile.CAR) {
+                        val speedLimitKmh = if (uiState.selectedProfile.isMotorized) {
                             uiState.currentSpeedLimitKmh
                         } else {
                             null
                         }
-                        val isOverspeeding = speedLimitKmh != null && speedKmh > speedLimitKmh + 5
+                        val isOverspeeding = speedLimitKmh != null && speedKmh > speedLimitKmh + uiState.speedAlertOffsetKmh
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -907,10 +943,28 @@ fun MapScreen(
                                 onOpenHistoryItem = onOpenHistoryItem,
                                 onDeleteHistoryItem = onDeleteHistoryItem,
                                 onClearHistory = onClearRouteHistory,
+                                onOpenHistoryQuick = { onShowHistorySheet(true) },
                                 userNickname = uiState.userNickname,
                                 selectedMascot = uiState.selectedMascot,
-                                modifier = Modifier.align(Alignment.BottomCenter)
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = if (isHistorySheetExpanded) 0.dp else 72.dp)
                             )
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = !isHistorySheetExpanded,
+                                enter = fadeIn(animationSpec = tween(durationMillis = 120)),
+                                exit = fadeOut(animationSpec = tween(durationMillis = 120)),
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            ) {
+                                RutaSvFloatingDock(
+                                    activeTab = RutaSvDockTab.MAPA,
+                                    onSelectMap = {},
+                                    onSelectRoutesHistory = { onShowHistorySheet(true) },
+                                    onSelectFavorites = onOpenSavedPlaces,
+                                    onSelectSettings = onOpenSettings
+                                )
+                            }
 
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = !isHistorySheetExpanded,
@@ -919,7 +973,7 @@ fun MapScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
-                                    .padding(bottom = 114.dp)
+                                    .padding(bottom = 178.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -980,19 +1034,27 @@ fun MapScreen(
                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(
-                                                imageVector = if (uiState.selectedProfile == RouteProfile.CAR) {
-                                                    AppIcons.DirectionsCar
-                                                } else {
-                                                    AppIcons.DirectionsWalk
-                                                },
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            when (uiState.selectedProfile) {
+                                                RouteProfile.CAR -> Icon(
+                                                    imageVector = AppIcons.DirectionsCar,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                RouteProfile.MOTO -> MotoCartoonIcon(
+                                                    size = 18.dp,
+                                                    tint = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                                RouteProfile.FOOT -> Icon(
+                                                    imageVector = AppIcons.DirectionsWalk,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                             Spacer(Modifier.width(6.dp))
                                             Text(
-                                                text = if (uiState.selectedProfile == RouteProfile.CAR) "Vehículo" else "A pie",
+                                                text = uiState.selectedProfile.label,
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onPrimary
@@ -1544,6 +1606,8 @@ private fun WazeRoutePreviewSheet(
     onOpenMenu: () -> Unit,
     onToggleProfile: () -> Unit,
     onShowSteps: () -> Unit,
+    onAddStopOnMap: () -> Unit = {},
+    onRemoveStop: (Int) -> Unit = {},
     onUseSanSalvadorOrigin: () -> Unit,
     onPickOriginOnMap: () -> Unit,
     onCancelRoute: () -> Unit
@@ -1750,18 +1814,26 @@ private fun WazeRoutePreviewSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = if (uiState.selectedProfile == RouteProfile.CAR) {
-                                                AppIcons.DirectionsCar
-                                            } else {
-                                                AppIcons.DirectionsWalk
-                                            },
-                                            contentDescription = "Cambiar vehículo o a pie",
-                                            tint = scheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        when (uiState.selectedProfile) {
+                                            RouteProfile.CAR -> Icon(
+                                                imageVector = AppIcons.DirectionsCar,
+                                                contentDescription = "Cambiar modo",
+                                                tint = scheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            RouteProfile.MOTO -> MotoCartoonIcon(
+                                                size = 16.dp,
+                                                tint = scheme.primary
+                                            )
+                                            RouteProfile.FOOT -> Icon(
+                                                imageVector = AppIcons.DirectionsWalk,
+                                                contentDescription = "Cambiar modo",
+                                                tint = scheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                         Text(
-                                            text = if (uiState.selectedProfile == RouteProfile.CAR) "Carro" else "A pie",
+                                            text = uiState.selectedProfile.label,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = scheme.onSurface
@@ -1795,6 +1867,80 @@ private fun WazeRoutePreviewSheet(
                                             color = scheme.onSurface
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    // Intermediate Stops quick row (+ Agregar parada / removable chips)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        uiState.intermediateStops.forEachIndexed { idx, stop ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onRemoveStop(idx) }
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("remove_stop_chip_$idx")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}. ${stop.label}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Quitar parada",
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (uiState.intermediateStops.size < OfflineNavigationController.MAX_INTERMEDIATE_STOPS) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = scheme.surfaceVariant.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, scheme.outline.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(onClick = onAddStopOnMap)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("add_intermediate_stop_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = "Agregar parada",
+                                        tint = scheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Agregar parada",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = scheme.primary
+                                    )
                                 }
                             }
                         }
@@ -1997,26 +2143,26 @@ private fun WazeRouteOptionsBottomSheet(
             MenuActionRow(
                 icon = AppIcons.BookmarkBorder,
                 title = "Guardar lugar offline",
-                subtitle = "Guarda como Casa, Trabajo o punto favorito",
+                subtitle = "Guarda como Casita, Chamba o favorito",
                 onClick = onSavePlace
             )
             MenuActionRow(
-                icon = if (uiState.selectedProfile == RouteProfile.CAR) {
-                    AppIcons.DirectionsWalk
-                } else {
-                    AppIcons.DirectionsCar
+                icon = when (uiState.selectedProfile) {
+                    RouteProfile.CAR -> AppIcons.DirectionsCar
+                    RouteProfile.MOTO -> AppIcons.DirectionsCar
+                    RouteProfile.FOOT -> AppIcons.DirectionsWalk
                 },
-                title = if (uiState.selectedProfile == RouteProfile.CAR) {
-                    "Cambiar a ruta A pie"
-                } else {
-                    "Cambiar a ruta en Carro / Moto"
+                title = when (uiState.selectedProfile) {
+                    RouteProfile.CAR -> "Cambiar a Moto"
+                    RouteProfile.MOTO -> "Cambiar a A pie"
+                    RouteProfile.FOOT -> "Cambiar a Carro"
                 },
                 subtitle = "Modo actual: ${uiState.selectedProfile.label}",
                 onClick = {
-                    val next = if (uiState.selectedProfile == RouteProfile.CAR) {
-                        RouteProfile.FOOT
-                    } else {
-                        RouteProfile.CAR
+                    val next = when (uiState.selectedProfile) {
+                        RouteProfile.CAR -> RouteProfile.MOTO
+                        RouteProfile.MOTO -> RouteProfile.FOOT
+                        RouteProfile.FOOT -> RouteProfile.CAR
                     }
                     onSelectProfile(next)
                 }
@@ -2066,6 +2212,7 @@ private fun WazeSearchBottomSheet(
     onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
     onDeleteHistoryItem: (Int) -> Unit,
     onClearHistory: () -> Unit,
+    onOpenHistoryQuick: () -> Unit = {},
     userNickname: String = "",
     selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO,
     modifier: Modifier = Modifier
@@ -2226,6 +2373,18 @@ private fun WazeSearchBottomSheet(
                                     scaleX = miniMascotScale.value
                                     scaleY = miniMascotScale.value
                                 }
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenHistoryQuick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("quick_history_button")
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.History,
+                                contentDescription = "Historial de rutas",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         IconButton(
@@ -2524,7 +2683,7 @@ private fun WazeVerticalMenuDrawer(
                     ) {
                         IllustratedMenuActionRow(
                             title = "Configuración",
-                            subtitle = "Apodo, casa, trabajo y ajustes",
+                            subtitle = "Apodo, casita, chamba y ajustes",
                             onClick = onOpenSettings,
                             testTagName = "menu_settings_button"
                         ) { GearCartoonIcon(size = 28.dp, animate = visible) }
@@ -2912,10 +3071,12 @@ private fun CrosshairPickerBar(
     onSetOrigin: () -> Unit,
     onConfirmHomeOrWork: (Boolean) -> Unit,
     onUseGpsForHomeOrWork: (Boolean) -> Unit,
+    onConfirmStop: () -> Unit = {},
     onCancel: () -> Unit
 ) {
     val isSettingHome = target == CrosshairTarget.SET_HOME
     val isSettingWork = target == CrosshairTarget.SET_WORK
+    val isSettingStop = target == CrosshairTarget.SET_STOP
     Card(
         shape = RoundedCornerShape(24.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
@@ -2932,8 +3093,9 @@ private fun CrosshairPickerBar(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when (target) {
-                            CrosshairTarget.SET_HOME -> "Fija tu Casa en el mapa"
-                            CrosshairTarget.SET_WORK -> "Fija tu Trabajo en el mapa"
+                            CrosshairTarget.SET_HOME -> "Fija tu Casita en el mapa"
+                            CrosshairTarget.SET_WORK -> "Fija tu Chamba en el mapa"
+                            CrosshairTarget.SET_STOP -> "Elige tu parada intermedia"
                             CrosshairTarget.PICK_POINT -> "Apunta la mira al destino"
                         },
                         style = MaterialTheme.typography.titleSmall,
@@ -2970,7 +3132,7 @@ private fun CrosshairPickerBar(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isSettingWork) "Guardar Trabajo" else "Guardar Casa")
+                            Text(if (isSettingWork) "Guardar Chamba" else "Guardar Casita")
                         }
                         OutlinedButton(
                             onClick = { onUseGpsForHomeOrWork(isSettingWork) },
@@ -2982,6 +3144,21 @@ private fun CrosshairPickerBar(
                             Icon(AppIcons.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Mi GPS")
+                        }
+                    }
+
+                    isSettingStop -> {
+                        Button(
+                            onClick = onConfirmStop,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("crosshair_confirm_stop_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Agregar parada aquí")
                         }
                     }
 

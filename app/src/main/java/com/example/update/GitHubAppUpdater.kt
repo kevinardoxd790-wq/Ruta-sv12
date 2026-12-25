@@ -74,6 +74,79 @@ object GitHubAppUpdater {
     private val SAFE_FILENAME_REGEX = Regex("[^A-Za-z0-9._-]")
     private const val MIN_VALID_APK_BYTES = 100_000L
 
+    private const val PREFS_NAME = "rutasv_offline_prefs"
+    private const val KEY_LAST_AUTO_CHECK_WALL_MS = "last_github_update_check_wall_ms"
+    private const val KEY_PENDING_DL_ID = "pending_update_download_id"
+    private const val KEY_PENDING_DL_PATH = "pending_update_apk_path"
+    private const val KEY_PENDING_DL_VERSION = "pending_update_version"
+    private const val KEY_PENDING_DL_URL = "pending_update_url"
+    private const val KEY_PENDING_DL_FILENAME = "pending_update_filename"
+    const val AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L
+
+    data class PendingApkDownload(
+        val downloadId: Long,
+        val apkFile: File,
+        val update: GitHubReleaseUpdate
+    )
+
+    fun shouldRunAutoCheck(context: Context, nowWallMs: Long = System.currentTimeMillis()): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastCheck = prefs.getLong(KEY_LAST_AUTO_CHECK_WALL_MS, 0L)
+        if (lastCheck <= 0L) return true
+        val elapsed = nowWallMs - lastCheck
+        return elapsed < 0L || elapsed >= AUTO_CHECK_INTERVAL_MS
+    }
+
+    fun markAutoCheckPerformed(context: Context, nowWallMs: Long = System.currentTimeMillis()) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_AUTO_CHECK_WALL_MS, nowWallMs)
+            .apply()
+    }
+
+    fun savePendingDownload(context: Context, downloadId: Long, apkFile: File, update: GitHubReleaseUpdate) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_PENDING_DL_ID, downloadId)
+            .putString(KEY_PENDING_DL_PATH, apkFile.absolutePath)
+            .putString(KEY_PENDING_DL_VERSION, update.remoteVersion)
+            .putString(KEY_PENDING_DL_URL, update.apkDownloadUrl)
+            .putString(KEY_PENDING_DL_FILENAME, update.apkFileName)
+            .apply()
+    }
+
+    fun loadPendingDownload(context: Context): PendingApkDownload? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val id = prefs.getLong(KEY_PENDING_DL_ID, -1L)
+        if (id <= 0L) return null
+        val path = prefs.getString(KEY_PENDING_DL_PATH, null).orEmpty()
+        val version = prefs.getString(KEY_PENDING_DL_VERSION, null).orEmpty()
+        val url = prefs.getString(KEY_PENDING_DL_URL, null).orEmpty()
+        val fileName = prefs.getString(KEY_PENDING_DL_FILENAME, null).orEmpty()
+        if (path.isBlank() || version.isBlank() || url.isBlank() || fileName.isBlank()) return null
+        if (!isAllowedGitHubApkUrl(url)) return null
+        return PendingApkDownload(
+            downloadId = id,
+            apkFile = File(path),
+            update = GitHubReleaseUpdate(
+                remoteVersion = version,
+                apkDownloadUrl = url,
+                apkFileName = fileName
+            )
+        )
+    }
+
+    fun clearPendingDownload(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_PENDING_DL_ID)
+            .remove(KEY_PENDING_DL_PATH)
+            .remove(KEY_PENDING_DL_VERSION)
+            .remove(KEY_PENDING_DL_URL)
+            .remove(KEY_PENDING_DL_FILENAME)
+            .apply()
+    }
+
     suspend fun checkForAvailableUpdate(context: Context): GitHubReleaseUpdate? =
         (checkForUpdateWithResult(context) as? ManualUpdateCheckResult.UpdateAvailable)?.update
 
@@ -82,6 +155,9 @@ object GitHubAppUpdater {
             runCatching {
                 val installedVersion = getInstalledVersionName(context)
                 val latestResponse = fetchGitHubJson(RELEASES_LATEST_URL)
+                if (latestResponse.rateLimited) {
+                    return@runCatching ManualUpdateCheckResult.NetworkError
+                }
                 var candidate = latestResponse.body?.let { parseLatestReleaseJson(it) }
 
                 // Fallback to recent releases list if /releases/latest has a non-numeric tag or no APK
@@ -108,7 +184,8 @@ object GitHubAppUpdater {
 
     private data class GitHubHttpResult(
         val success: Boolean,
-        val body: String?
+        val body: String?,
+        val rateLimited: Boolean = false
     )
 
     private fun fetchGitHubJson(urlStr: String): GitHubHttpResult {
@@ -122,10 +199,16 @@ object GitHubAppUpdater {
         }
         return try {
             val code = connection.responseCode
-            if (code in 200..299) {
-                GitHubHttpResult(true, connection.inputStream.bufferedReader().use { it.readText() })
-            } else {
-                GitHubHttpResult(false, null)
+            when {
+                code in 200..299 -> {
+                    GitHubHttpResult(true, connection.inputStream.bufferedReader().use { it.readText() })
+                }
+                code == 403 || code == 429 -> {
+                    GitHubHttpResult(success = false, body = null, rateLimited = true)
+                }
+                else -> {
+                    GitHubHttpResult(success = false, body = null)
+                }
             }
         } finally {
             connection.disconnect()
@@ -419,8 +502,9 @@ object GitHubAppUpdater {
                         if (!rawUri.isNullOrBlank()) {
                             runCatching {
                                 val parsed = Uri.parse(rawUri)
-                                if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
-                                    File(parsed.path!!)
+                                val path = parsed.path
+                                if (parsed.scheme == "file" && !path.isNullOrBlank()) {
+                                    File(path)
                                 } else null
                             }.getOrNull()
                         } else null

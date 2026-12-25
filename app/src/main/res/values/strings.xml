@@ -4,7 +4,8 @@
     <string name="search_hint">Pegar ubicación, link o buscar lugar…</string>
     <string name="preparing_map_title">Preparando mapa de El Salvador</string>
     <string name="preparing_map_subtitle">Extrayendo calles, cantones y red de rutas offline a la memoria interna…</string>
-    <string name="mode_car">Carro / Moto</string>
+    <string name="mode_car">Carro</string>
+    <string name="mode_moto">Moto</string>
     <string name="mode_foot">A pie</string>
     <string name="btn_calculate_route">Calcular ruta</string>
     <string name="btn_start_navigation">Iniciar guía</string>
@@ -25,7 +26,7 @@
     <string name="arrival_share_title">Compartir ubicación</string>
     <string name="arrival_share_yes">Sí, compartir</string>
     <string name="arrival_share_no">No compartir</string>
-    <string name="release_notes_badge">NOVEDADES • VERSIÓN 1.20</string>
+    <string name="release_notes_badge">NOVEDADES • VERSIÓN 1.21</string>
     <string name="release_notes_title">Actualización de RutaSV Offline</string>
     <string name="release_notes_confirm">Entendido, continuar</string>
     <string name="update_available_title">Nueva versión disponible</string>
@@ -44,4 +45,8 @@
     <string name="update_downgrade_body">El archivo descargado corresponde a una versión interna menor o igual a la que ya tienes instalada.</string>
     <string name="update_open_releases">Abrir Releases</string>
     <string name="update_close_action">Cerrar</string>
+    <string name="shortcut_casita_short">Casita</string>
+    <string name="shortcut_casita_long">Ir pa\' la casita</string>
+    <string name="shortcut_chamba_short">Chamba</string>
+    <string name="shortcut_chamba_long">Ir pa\' la chamba</string>
 </resources>

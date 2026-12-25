@@ -82,22 +82,22 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
-            icon = AppIcons.MyLocation,
+            icon = AppIcons.Explore,
             circleColor = Color(0xFF0099FF),
-            title = "Menú ultra fluido y sin saltos",
-            description = "Quitamos el reacomodo al deslizar el menú hacia arriba, bajamos el peso de dibujos y apagamos animaciones mientras los paneles están cerrados."
+            title = "Barra inferior y nuevo tablero de ajustes",
+            description = "Cambia rápido entre Mapa, Rutas, Favoritos y Ajustes. En Mi Tablero ves tu resumen mensual offline y tus accesos de Casita y Chamba."
         ),
         ReleaseFeatureItem(
-            icon = Icons.Default.Settings,
+            icon = AppIcons.Directions,
             circleColor = Color(0xFF0284C7),
-            title = "Voz clásica clara de navegación",
-            description = "Dejamos únicamente la voz clásica limpia y clara para tus giros, desvíos y alertas durante todo el camino."
+            title = "Modo Moto, paradas y búsqueda rápida",
+            description = "Ahora puedes elegir Moto, agregar hasta 3 paradas intermedias, buscar pupuserías y farmacias, activar aviso de velocidad y usar atajos directos a Casita y Chamba."
         ),
         ReleaseFeatureItem(
             icon = Icons.Default.Person,
             circleColor = Color(0xFFF59E0B),
-            title = "Toques salvadoreños con más chispa",
-            description = "Tu mascota te saluda en la barra de búsqueda y al llegar con confeti; además agregamos pupusas al comal, volcán El Boquerón, Cafecito y apodos como Pa' la casita y Pa' la chamba."
+            title = "Tu vehículo, tu mascota y menú clásico",
+            description = "Personaliza el estilo y color de tu marcador en el mapa, cambia voz o modo día/noche con un toque y conserva la barra lateral clásica de siempre."
         )
     )
 

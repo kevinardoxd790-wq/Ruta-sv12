@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,17 +28,14 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -48,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -55,18 +55,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.map.RouteProfile
 import com.example.navigation.OfflineNavigationController
 import com.example.ui.MainUiState
+import com.example.ui.SpeedAlertOptions
+import com.example.ui.VehicleMarkerColor
+import com.example.ui.VehicleMarkerStyle
 import com.example.ui.components.BookmarkCartoonIcon
 import com.example.ui.components.BriefcaseCartoonIcon
 import com.example.ui.components.BuddyMood
+import com.example.ui.components.CarCartoonIcon
 import com.example.ui.components.ClipboardCartoonIcon
 import com.example.ui.components.CompassCartoonIcon
 import com.example.ui.components.HouseCartoonIcon
 import com.example.ui.components.KeepScreenOnEffect
 import com.example.ui.components.MapPinCartoonIcon
+import com.example.ui.components.MotoCartoonIcon
 import com.example.ui.components.NicknameEditorDialog
 import com.example.ui.components.RutaSvBuddyMascot
 import com.example.ui.components.RutaSvMascot
@@ -76,18 +82,26 @@ import com.example.ui.components.VoiceCartoonIcon
 import com.example.ui.theme.AppIcons
 import com.example.update.AppUpdateUiState
 import com.example.util.CoordinateParser
+import com.example.util.TripStatsCalculator
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     uiState: MainUiState,
     savedPlaces: List<SavedPlaceEntity>,
+    routeHistory: List<RouteHistoryEntity> = emptyList(),
     updateUiState: AppUpdateUiState,
     isCheckingUpdate: Boolean,
     manualUpdateStatusText: String?,
     onBack: () -> Unit,
     onSaveUserNickname: (String) -> Unit,
     onSelectMascot: (RutaSvMascot) -> Unit,
+    onSelectVehicleStyle: (VehicleMarkerStyle) -> Unit = {},
+    onSelectVehicleColor: (VehicleMarkerColor) -> Unit = {},
+    onSetSpeedAlertEnabled: (Boolean) -> Unit = {},
+    onSetSpeedAlertOffsetKmh: (Int) -> Unit = {},
+    onSelectProfile: (RouteProfile) -> Unit = {},
+    onGoHomeOrWork: (isWork: Boolean) -> Unit = {},
     onSelectHomeOrWorkOnMap: (isWork: Boolean) -> Unit,
     onUseGpsForHomeOrWork: (isWork: Boolean) -> Unit,
     onDeletePlace: (Int) -> Unit,
@@ -107,15 +121,18 @@ fun SettingsScreen(
     val homePlace = remember(savedPlaces) {
         savedPlaces.firstOrNull {
             it.category.equals("Casa", ignoreCase = true) ||
-                it.name.equals("Casa", ignoreCase = true)
+                it.name.equals("Casa", ignoreCase = true) ||
+                it.name.equals("Casita", ignoreCase = true)
         }
     }
     val workPlace = remember(savedPlaces) {
         savedPlaces.firstOrNull {
             it.category.equals("Trabajo", ignoreCase = true) ||
-                it.name.equals("Trabajo", ignoreCase = true)
+                it.name.equals("Trabajo", ignoreCase = true) ||
+                it.name.equals("Chamba", ignoreCase = true)
         }
     }
+    val tripSummary = remember(routeHistory) { TripStatsCalculator.compute(routeHistory) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -126,7 +143,7 @@ fun SettingsScreen(
                 ),
                 title = {
                     Text(
-                        text = "Configuración",
+                        text = "Mi Tablero",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -159,32 +176,33 @@ fun SettingsScreen(
                     .widthIn(max = 600.dp)
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // 1. Profile & Nickname card
-                item(key = "settings_profile_card") {
+                // BENTO 1: Profile & Greeting Pill
+                item(key = "bento_profile") {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(26.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                         shadowElevation = 2.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
+                            .clip(RoundedCornerShape(26.dp))
                             .clickable { showNicknameDialog = true }
                             .testTag("settings_profile_card")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RutaSvBuddyMascot(
-                                size = 80.dp,
-                                mood = BuddyMood.WAVING
+                                size = 72.dp,
+                                mood = BuddyMood.WAVING,
+                                mascot = uiState.selectedMascot
                             )
-                            Spacer(Modifier.width(14.dp))
+                            Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (uiState.userNickname.isNotBlank()) {
@@ -193,32 +211,28 @@ fun SettingsScreen(
                                         "¡Hola, viajero!"
                                     },
                                     style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (uiState.userNickname.isNotBlank()) {
-                                        "Toca para cambiar tu nombre o apodo"
-                                    } else {
-                                        "Pon tu nombre o un apodo local"
-                                    },
+                                    text = "Toca para cambiar tu apodo • 100% offline",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(44.dp)
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(42.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Edit,
                                         contentDescription = "Editar apodo",
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
@@ -226,23 +240,233 @@ fun SettingsScreen(
                     }
                 }
 
-                // 1b. Salvadoran Mascot Picker
-                item(key = "settings_mascot_picker") {
-                    SettingsSectionTitle("Elige tu mascota")
-                    Spacer(Modifier.height(8.dp))
+                // BENTO 2: Large Trip Summary Card (Offline stats)
+                item(key = "bento_trip_summary") {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(26.dp),
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bento_trip_summary_card")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(
+                                            MaterialTheme.colorScheme.primary,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.80f)
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 20.dp, vertical = 18.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Tus viajes este mes",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.White.copy(alpha = 0.22f)
+                                    ) {
+                                        Text(
+                                            text = "Solo en tu cel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    StatMetricBlock(
+                                        value = TripStatsCalculator.formatKm(tripSummary.monthKm),
+                                        label = "Recorridos",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatMetricBlock(
+                                        value = "${tripSummary.monthTrips}",
+                                        label = if (tripSummary.monthTrips == 1) "Viaje" else "Viajes",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatMetricBlock(
+                                        value = "${tripSummary.totalTrips}",
+                                        label = "Total",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                Text(
+                                    text = if (tripSummary.favoriteDestination != null) {
+                                        "Más visitado: ${tripSummary.favoriteDestination} (${tripSummary.favoriteDestinationCount}x)"
+                                    } else {
+                                        "Calcula tu primera ruta para ver tus estadísticas aquí."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.90f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // BENTO 3: Two medium side-by-side cards — Casita & Chamba
+                item(key = "bento_casita_chamba") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        BentoQuickPlaceCard(
+                            title = "Casita",
+                            place = homePlace,
+                            isWork = false,
+                            icon = { HouseCartoonIcon(size = 34.dp) },
+                            onGo = { onGoHomeOrWork(false) },
+                            onPickOnMap = { onSelectHomeOrWorkOnMap(false) },
+                            onUseGps = { onUseGpsForHomeOrWork(false) },
+                            onDelete = homePlace?.let { p -> { onDeletePlace(p.id) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                        BentoQuickPlaceCard(
+                            title = "Chamba",
+                            place = workPlace,
+                            isWork = true,
+                            icon = { BriefcaseCartoonIcon(size = 34.dp) },
+                            onGo = { onGoHomeOrWork(true) },
+                            onPickOnMap = { onSelectHomeOrWorkOnMap(true) },
+                            onUseGps = { onUseGpsForHomeOrWork(true) },
+                            onDelete = workPlace?.let { p -> { onDeletePlace(p.id) } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // BENTO 4: Interactive Vehicle Icon, Color & Mascot Card
+                item(key = "bento_vehicle_mascot") {
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                         shadowElevation = 2.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            Text(
+                                text = "Tu vehículo y mascota en el mapa",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            // Vehicle style selector
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val accentColor = Color(uiState.vehicleMarkerColor.argb)
+                                VehicleMarkerStyle.entries.forEach { style ->
+                                    val selected = uiState.vehicleMarkerStyle == style
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        border = BorderStroke(
+                                            if (selected) 2.dp else 1.dp,
+                                            if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable { onSelectVehicleStyle(style) }
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("vehicle_style_${style.id}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            when (style) {
+                                                VehicleMarkerStyle.ARROW -> Icon(
+                                                    imageVector = AppIcons.Directions,
+                                                    contentDescription = style.label,
+                                                    tint = accentColor,
+                                                    modifier = Modifier.size(26.dp)
+                                                )
+                                                VehicleMarkerStyle.CAR -> CarCartoonIcon(size = 26.dp, tint = accentColor)
+                                                VehicleMarkerStyle.MOTO -> MotoCartoonIcon(size = 26.dp, tint = accentColor)
+                                                VehicleMarkerStyle.MASCOT -> RutaSvBuddyMascot(
+                                                    size = 28.dp,
+                                                    mood = BuddyMood.READY,
+                                                    mascot = uiState.selectedMascot,
+                                                    interactive = false,
+                                                    animate = false
+                                                )
+                                            }
+                                            Text(
+                                                text = style.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Color dots row
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                VehicleMarkerColor.entries.forEach { preset ->
+                                    val selected = uiState.vehicleMarkerColor == preset
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(preset.argb),
+                                        border = BorderStroke(
+                                            width = if (selected) 3.5.dp else 1.5.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.onSurface
+                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onSelectVehicleColor(preset) }
+                                            .testTag("vehicle_color_${preset.id}")
+                                    ) {}
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+
+                            // Salvadoran Mascot compact picker row
                             val pairs = RutaSvMascot.entries.chunked(2)
                             pairs.forEach { rowItems ->
                                 Row(
@@ -253,18 +477,12 @@ fun SettingsScreen(
                                         val selected = uiState.selectedMascot == mascot
                                         Surface(
                                             shape = RoundedCornerShape(16.dp),
-                                            color = if (selected) {
-                                                MaterialTheme.colorScheme.primaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                                            },
+                                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                             border = BorderStroke(
-                                                width = if (selected) 2.2.dp else 1.dp,
-                                                color = if (selected) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.outline
-                                                }
+                                                if (selected) 2.dp else 1.dp,
+                                                if (selected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -273,38 +491,236 @@ fun SettingsScreen(
                                                 .minimumInteractiveComponentSize()
                                                 .testTag("settings_mascot_${mascot.id}")
                                         ) {
-                                            Column(
+                                            Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 8.dp, vertical = 12.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 RutaSvBuddyMascot(
-                                                    size = 90.dp,
+                                                    size = 42.dp,
                                                     mood = if (selected) BuddyMood.READY else BuddyMood.HAPPY,
                                                     mascot = mascot,
                                                     interactive = false,
                                                     animate = selected
                                                 )
-                                                Text(
-                                                    text = mascot.label,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (selected) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
-                                                    },
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = mascot.label,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = mascot.subtitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // BENTO 5: Quick Travel Mode (Carro / Moto / A pie)
+                item(key = "bento_travel_mode") {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Modo de viaje",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                RouteProfile.entries.forEach { profile ->
+                                    val selected = uiState.selectedProfile == profile
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        border = BorderStroke(
+                                            if (selected) 2.dp else 1.dp,
+                                            if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable { onSelectProfile(profile) }
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("settings_profile_${profile.name.lowercase()}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            when (profile) {
+                                                RouteProfile.CAR -> Icon(
+                                                    imageVector = AppIcons.DirectionsCar,
+                                                    contentDescription = profile.label,
+                                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                                RouteProfile.MOTO -> MotoCartoonIcon(
+                                                    size = 24.dp,
+                                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                RouteProfile.FOOT -> Icon(
+                                                    imageVector = AppIcons.DirectionsWalk,
+                                                    contentDescription = profile.label,
+                                                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = profile.label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // BENTO 6: Side-by-side quick toggles (Día/Noche & Voz) + Speed Alert Card
+                item(key = "bento_quick_toggles") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        BentoToggleTile(
+                            title = "Voz",
+                            subtitle = if (uiState.isVoiceEnabled) "Activa" else "Silenciada",
+                            checked = uiState.isVoiceEnabled,
+                            icon = { VoiceCartoonIcon(enabled = uiState.isVoiceEnabled, size = 28.dp) },
+                            onToggle = onToggleVoice,
+                            testTagName = "settings_voice_switch",
+                            modifier = Modifier.weight(1f)
+                        )
+                        BentoToggleTile(
+                            title = "Mapa",
+                            subtitle = if (uiState.isNightMode) "Noche" else "Día",
+                            checked = uiState.isNightMode,
+                            icon = { ThemeDayNightCartoonIcon(isNightMode = uiState.isNightMode, size = 28.dp) },
+                            onToggle = onToggleNightMode,
+                            testTagName = "settings_night_mode_switch",
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // BENTO 7: Configurable Speed Alert Card
+                item(key = "bento_speed_alert") {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSetSpeedAlertEnabled(!uiState.speedAlertEnabled) }
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_speed_alert_switch"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = AppIcons.Warning,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Aviso de velocidad",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (uiState.speedAlertEnabled) {
+                                            "Pitido suave al pasarte +${uiState.speedAlertOffsetKmh} km/h"
+                                        } else {
+                                            "Solo aviso visual en pantalla"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = uiState.speedAlertEnabled,
+                                    onCheckedChange = onSetSpeedAlertEnabled
+                                )
+                            }
+
+                            if (uiState.speedAlertEnabled) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SpeedAlertOptions.offsetsKmh.forEach { offset ->
+                                        val selected = uiState.speedAlertOffsetKmh == offset
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.surfaceVariant,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable { onSetSpeedAlertOffsetKmh(offset) }
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("speed_offset_$offset")
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(vertical = 8.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
                                                 Text(
-                                                    text = if (selected) "Activa • ${mascot.subtitle}" else mascot.subtitle,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    text = "+$offset km/h",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (selected) Color.White
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         }
@@ -315,44 +731,16 @@ fun SettingsScreen(
                     }
                 }
 
-                // 2. Casa, Trabajo & Saved Places
-                item(key = "settings_places_section") {
-                    SettingsSectionTitle("Tus lugares")
-                    Spacer(Modifier.height(8.dp))
+                // BENTO 8: Block controls (Favoritos, Respaldo, Info, Novedades, Actualizaciones)
+                item(key = "bento_data_section") {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
                         shadowElevation = 2.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            EditableShortcutPlaceBlock(
-                                title = "Casa",
-                                place = homePlace,
-                                isWork = false,
-                                icon = { HouseCartoonIcon(size = 30.dp) },
-                                onPickOnMap = { onSelectHomeOrWorkOnMap(false) },
-                                onUseGps = { onUseGpsForHomeOrWork(false) },
-                                onDelete = homePlace?.let { p -> { onDeletePlace(p.id) } }
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                            EditableShortcutPlaceBlock(
-                                title = "Trabajo",
-                                place = workPlace,
-                                isWork = true,
-                                icon = { BriefcaseCartoonIcon(size = 30.dp) },
-                                onPickOnMap = { onSelectHomeOrWorkOnMap(true) },
-                                onUseGps = { onUseGpsForHomeOrWork(true) },
-                                onDelete = workPlace?.let { p -> { onDeletePlace(p.id) } }
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outline
-                            )
                             SettingsSimpleRow(
                                 title = "Otros lugares guardados",
                                 subtitle = "Ver, agregar o borrar favoritos",
@@ -360,89 +748,10 @@ fun SettingsScreen(
                                 onClick = onOpenSavedPlaces,
                                 testTagName = "settings_open_saved_button"
                             )
-                        }
-                    }
-                }
-
-                // 3. Map & Navigation preferences
-                item(key = "settings_nav_section") {
-                    SettingsSectionTitle("Mapa y guía")
-                    Spacer(Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            SettingsSwitchRow(
-                                title = "Modo noche",
-                                subtitle = if (uiState.isNightMode) "Mapa oscuro activo" else "Mapa blanco con zonas verdes",
-                                checked = uiState.isNightMode,
-                                leading = { ThemeDayNightCartoonIcon(isNightMode = uiState.isNightMode, size = 28.dp) },
-                                onToggle = onToggleNightMode,
-                                testTagName = "settings_night_mode_switch"
-                            )
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outline
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                             )
-                            SettingsSwitchRow(
-                                title = "Voz de navegación",
-                                subtitle = if (uiState.isVoiceEnabled) "Indicaciones por voz activas" else "Guía silenciada",
-                                checked = uiState.isVoiceEnabled,
-                                leading = { VoiceCartoonIcon(enabled = uiState.isVoiceEnabled, size = 28.dp) },
-                                onToggle = onToggleVoice,
-                                testTagName = "settings_voice_switch"
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                            SettingsSimpleRow(
-                                title = "Modo de viaje",
-                                subtitle = if (uiState.selectedProfile == RouteProfile.CAR) "Carro / Moto" else "A pie",
-                                leading = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (uiState.selectedProfile == RouteProfile.CAR) {
-                                                AppIcons.DirectionsCar
-                                            } else {
-                                                AppIcons.DirectionsWalk
-                                            },
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                },
-                                onClick = onToggleProfile,
-                                trailingText = "Cambiar",
-                                testTagName = "settings_vehicle_row"
-                            )
-                        }
-                    }
-                }
-
-                // 4. Data & Updates
-                item(key = "settings_data_section") {
-                    SettingsSectionTitle("Datos y aplicación")
-                    Spacer(Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
                             SettingsSimpleRow(
                                 title = "Cargar respaldo local",
                                 subtitle = "Restaura tus lugares y rutas guardadas",
@@ -451,7 +760,7 @@ fun SettingsScreen(
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outline
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                             )
                             SettingsSimpleRow(
                                 title = "¿Qué hace RutaSV Offline?",
@@ -461,7 +770,7 @@ fun SettingsScreen(
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outline
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                             )
                             SettingsSimpleRow(
                                 title = "Novedades (v${OfflineNavigationController.APP_RELEASE_VERSION})",
@@ -471,7 +780,7 @@ fun SettingsScreen(
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outline
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                             )
                             Row(
                                 modifier = Modifier
@@ -549,138 +858,213 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 6.dp)
-    )
+private fun StatMetricBlock(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White.copy(alpha = 0.16f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.88f),
+                maxLines = 1
+            )
+        }
+    }
 }
 
 @Composable
-private fun EditableShortcutPlaceBlock(
+private fun BentoQuickPlaceCard(
     title: String,
     place: SavedPlaceEntity?,
     isWork: Boolean,
     icon: @Composable () -> Unit,
+    onGo: () -> Unit,
     onPickOnMap: () -> Unit,
     onUseGps: () -> Unit,
-    onDelete: (() -> Unit)?
+    onDelete: (() -> Unit)?,
+    modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            icon()
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = if (place != null) {
-                        CoordinateParser.formatCoordinates(place.latitude, place.longitude)
-                    } else {
-                        "Sin configurar todavía"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (place != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .clickable {
+                if (place != null) onGo() else onPickOnMap()
             }
-            if (onDelete != null) {
-                TextButton(
-                    onClick = onDelete,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag(if (isWork) "settings_delete_work_button" else "settings_delete_home_button")
-                ) {
+            .testTag(if (isWork) "bento_card_chamba" else "bento_card_casita")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                icon()
+                if (onDelete != null) {
                     Text(
                         text = "Quitar",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.Bold
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onDelete)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilledTonalButton(
-                onClick = onPickOnMap,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .testTag(if (isWork) "settings_pick_work_button" else "settings_pick_home_button")
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = if (place != null) {
+                    CoordinateParser.formatCoordinates(place.latitude, place.longitude)
+                } else {
+                    "Toca para fijar"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (place != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = if (place != null) "Cambiar en mapa" else "Fijar en mapa",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            OutlinedButton(
-                onClick = onUseGps,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag(if (isWork) "settings_gps_work_button" else "settings_gps_home_button")
-            ) {
-                Text("Usar mi GPS")
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onPickOnMap)
+                        .minimumInteractiveComponentSize()
+                        .testTag(if (isWork) "settings_pick_work_button" else "settings_pick_home_button")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Mapa",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onUseGps)
+                        .minimumInteractiveComponentSize()
+                        .testTag(if (isWork) "settings_gps_work_button" else "settings_gps_home_button")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Mi GPS",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SettingsSwitchRow(
+private fun BentoToggleTile(
     title: String,
     subtitle: String,
     checked: Boolean,
-    leading: @Composable () -> Unit,
+    icon: @Composable () -> Unit,
     onToggle: () -> Unit,
-    testTagName: String
+    testTagName: String,
+    modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (checked) 1.6.dp else 1.2.dp,
+            color = if (checked) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+        ),
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onToggle)
             .minimumInteractiveComponentSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag(testTagName),
-        verticalAlignment = Alignment.CenterVertically
+            .testTag(testTagName)
     ) {
-        Box(modifier = Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-            leading()
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                icon()
+                Switch(checked = checked, onCheckedChange = { onToggle() })
+            }
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(checked = checked, onCheckedChange = { onToggle() })
     }
 }
 

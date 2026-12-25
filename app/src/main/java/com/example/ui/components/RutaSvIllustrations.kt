@@ -1048,3 +1048,174 @@ fun PlayfulMenuIcon(
         }
     }
 }
+
+@Composable
+fun PupusaCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = w * 0.055f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val ink = Color(0xFF1F2937)
+
+        // Small dark comal plate base
+        drawOval(
+            color = Color(0xFF374151),
+            topLeft = Offset(w * 0.06f, h * 0.62f),
+            size = Size(w * 0.88f, h * 0.28f)
+        )
+        drawOval(
+            color = ink,
+            topLeft = Offset(w * 0.06f, h * 0.62f),
+            size = Size(w * 0.88f, h * 0.28f),
+            style = stroke
+        )
+
+        // Warm golden masa pupusa body
+        drawOval(
+            color = Color(0xFFF6C667),
+            topLeft = Offset(w * 0.14f, h * 0.28f),
+            size = Size(w * 0.72f, h * 0.50f)
+        )
+        // Melted cheese peek along center edge
+        drawOval(
+            color = Color(0xFFFFF4BD),
+            topLeft = Offset(w * 0.30f, h * 0.48f),
+            size = Size(w * 0.40f, h * 0.14f)
+        )
+        // Toasted comal spots
+        drawCircle(color = Color(0xFFB45309), radius = w * 0.055f, center = Offset(w * 0.34f, h * 0.43f))
+        drawCircle(color = Color(0xFF92400E), radius = w * 0.048f, center = Offset(w * 0.60f, h * 0.40f))
+        drawCircle(color = Color(0xFFB45309), radius = w * 0.040f, center = Offset(w * 0.48f, h * 0.58f))
+
+        drawOval(
+            color = ink,
+            topLeft = Offset(w * 0.14f, h * 0.28f),
+            size = Size(w * 0.72f, h * 0.50f),
+            style = stroke
+        )
+
+        // Little warm steam curls
+        val steam1 = Path().apply {
+            moveTo(w * 0.36f, h * 0.21f)
+            quadraticTo(w * 0.31f, h * 0.14f, w * 0.37f, h * 0.08f)
+        }
+        val steam2 = Path().apply {
+            moveTo(w * 0.58f, h * 0.20f)
+            quadraticTo(w * 0.64f, h * 0.13f, w * 0.58f, h * 0.07f)
+        }
+        drawPath(steam1, color = Color(0xFF94A3B8), style = Stroke(width = w * 0.05f, cap = StrokeCap.Round))
+        drawPath(steam2, color = Color(0xFF94A3B8), style = Stroke(width = w * 0.05f, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+fun PharmacyCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val ink = Color(0xFF1F2937)
+        val stroke = Stroke(width = w * 0.055f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Capsule/rounded shield card
+        drawRoundRect(
+            color = Color(0xFF10B981),
+            topLeft = Offset(w * 0.12f, h * 0.12f),
+            size = Size(w * 0.76f, h * 0.76f),
+            cornerRadius = CornerRadius(w * 0.24f, w * 0.24f)
+        )
+        drawRoundRect(
+            color = ink,
+            topLeft = Offset(w * 0.12f, h * 0.12f),
+            size = Size(w * 0.76f, h * 0.76f),
+            cornerRadius = CornerRadius(w * 0.24f, w * 0.24f),
+            style = stroke
+        )
+        // White medical cross
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(w * 0.41f, h * 0.27f),
+            size = Size(w * 0.18f, h * 0.46f),
+            cornerRadius = CornerRadius(w * 0.04f, w * 0.04f)
+        )
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(w * 0.27f, h * 0.41f),
+            size = Size(w * 0.46f, h * 0.18f),
+            cornerRadius = CornerRadius(w * 0.04f, w * 0.04f)
+        )
+    }
+}
+
+@Composable
+fun MotoCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp, tint: Color = Color(0xFF0B66FF)) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val ink = Color(0xFF1F2937)
+        val stroke = Stroke(width = w * 0.065f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Wheels
+        drawCircle(color = Color(0xFF334155), radius = w * 0.15f, center = Offset(w * 0.24f, h * 0.68f))
+        drawCircle(color = Color.White, radius = w * 0.065f, center = Offset(w * 0.24f, h * 0.68f))
+        drawCircle(color = Color(0xFF334155), radius = w * 0.15f, center = Offset(w * 0.76f, h * 0.68f))
+        drawCircle(color = Color.White, radius = w * 0.065f, center = Offset(w * 0.76f, h * 0.68f))
+
+        // Body & tank
+        val body = Path().apply {
+            moveTo(w * 0.24f, h * 0.64f)
+            lineTo(w * 0.42f, h * 0.46f)
+            lineTo(w * 0.62f, h * 0.46f)
+            lineTo(w * 0.76f, h * 0.64f)
+        }
+        drawPath(body, color = tint, style = Stroke(width = w * 0.14f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(body, color = ink, style = Stroke(width = w * 0.045f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+        // Handlebar & fork
+        drawLine(ink, Offset(w * 0.76f, h * 0.68f), Offset(w * 0.66f, h * 0.30f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        drawLine(ink, Offset(w * 0.56f, h * 0.30f), Offset(w * 0.76f, h * 0.28f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        // Seat
+        drawLine(Color(0xFF111827), Offset(w * 0.30f, h * 0.42f), Offset(w * 0.50f, h * 0.42f), strokeWidth = w * 0.09f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+fun CarCartoonIcon(modifier: Modifier = Modifier, size: Dp = 30.dp, tint: Color = Color(0xFF0B66FF)) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val ink = Color(0xFF1F2937)
+        val stroke = Stroke(width = w * 0.055f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Roof cabin
+        val cabin = Path().apply {
+            moveTo(w * 0.22f, h * 0.46f)
+            lineTo(w * 0.34f, h * 0.24f)
+            lineTo(w * 0.66f, h * 0.24f)
+            lineTo(w * 0.78f, h * 0.46f)
+            close()
+        }
+        drawPath(cabin, color = Color(0xFFDBEAFE))
+        drawPath(cabin, color = ink, style = stroke)
+
+        // Lower body
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.10f, h * 0.43f),
+            size = Size(w * 0.80f, h * 0.26f),
+            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f)
+        )
+        drawRoundRect(
+            color = ink,
+            topLeft = Offset(w * 0.10f, h * 0.43f),
+            size = Size(w * 0.80f, h * 0.26f),
+            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+            style = stroke
+        )
+        // Wheels
+        drawCircle(color = ink, radius = w * 0.11f, center = Offset(w * 0.27f, h * 0.71f))
+        drawCircle(color = Color.White, radius = w * 0.045f, center = Offset(w * 0.27f, h * 0.71f))
+        drawCircle(color = ink, radius = w * 0.11f, center = Offset(w * 0.73f, h * 0.71f))
+        drawCircle(color = Color.White, radius = w * 0.045f, center = Offset(w * 0.73f, h * 0.71f))
+    }
+}
+

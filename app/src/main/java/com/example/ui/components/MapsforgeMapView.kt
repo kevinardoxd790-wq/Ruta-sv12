@@ -45,6 +45,8 @@ import com.example.ui.CursorDisplayPosition
 import com.example.ui.MapFocusTarget
 import com.example.ui.RouteOverviewBounds
 import com.example.ui.SelectedPoint
+import com.example.ui.VehicleMarkerColor
+import com.example.ui.VehicleMarkerStyle
 import com.example.util.RouteGeometry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -121,6 +123,10 @@ fun MapsforgeMapView(
     rotateDeltaDegrees: Float = 0f,
     resetNorthNonce: Int = 0,
     isCrosshairMode: Boolean = false,
+    vehicleStyle: VehicleMarkerStyle = VehicleMarkerStyle.ARROW,
+    vehicleColorArgb: Int = VehicleMarkerColor.BLUE.argb,
+    selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO,
+    intermediateStops: List<SelectedPoint> = emptyList(),
     tileCacheName: String = "sv_tile_cache",
     externalMapGestures: Flow<CarMapGesture>? = null,
     onLongPressCoordinate: (Double, Double) -> Unit,
@@ -184,9 +190,25 @@ fun MapsforgeMapView(
             saved = createBookmarkPinBitmap(context),
             savedHome = createHousePinBitmap(context),
             savedWork = createBriefcasePinBitmap(context),
-            vehicle = createWazeStraightArrowBitmap(context),
+            vehicle = createWazeStraightArrowBitmap(context, VehicleMarkerColor.BLUE.argb),
             trafficSignal = createTrafficSignalBitmap(context)
         )
+    }
+
+    val customVehicleBitmap = remember(context, vehicleStyle, vehicleColorArgb, selectedMascot) {
+        when (vehicleStyle) {
+            VehicleMarkerStyle.ARROW -> createWazeStraightArrowBitmap(context, vehicleColorArgb)
+            VehicleMarkerStyle.CAR -> createTopDownCarMarkerBitmap(context, vehicleColorArgb)
+            VehicleMarkerStyle.MOTO -> createTopDownMotoMarkerBitmap(context, vehicleColorArgb)
+            VehicleMarkerStyle.MASCOT -> createMascotBadgeMarkerBitmap(context, selectedMascot, vehicleColorArgb)
+        }
+    }
+
+    LaunchedEffect(overlayHolderRef, mapViewRef, customVehicleBitmap) {
+        val holder = overlayHolderRef ?: return@LaunchedEffect
+        val mv = mapViewRef ?: return@LaunchedEffect
+        holder.vehicleMarker.bitmap = customVehicleBitmap
+        mv.layerManager.redrawLayers()
     }
 
     LaunchedEffect(context, overlayHolderRef, mapViewRef) {
@@ -352,6 +374,29 @@ fun MapsforgeMapView(
             holder.savedPlaceMarkers.add(marker)
             layers.add(insertIdx, marker)
             insertIdx++
+        }
+        mv.layerManager.redrawLayers()
+    }
+
+    // Update numbered intermediate stop markers
+    LaunchedEffect(mapViewRef, overlayHolderRef, intermediateStops) {
+        val mv = mapViewRef ?: return@LaunchedEffect
+        val holder = overlayHolderRef ?: return@LaunchedEffect
+        val layers = mv.layerManager.layers
+
+        holder.intermediateStopMarkers.forEach { layers.remove(it) }
+        holder.intermediateStopMarkers.clear()
+
+        intermediateStops.forEachIndexed { idx, stop ->
+            val bmp = createStopPinBitmap(context, idx + 1)
+            val marker = Marker(
+                LatLong(stop.latitude, stop.longitude),
+                bmp,
+                0,
+                -bmp.height / 2
+            )
+            holder.intermediateStopMarkers.add(marker)
+            layers.add(marker)
         }
         mv.layerManager.redrawLayers()
     }
@@ -1242,7 +1287,8 @@ private class MapOverlayHolder(
     val vehicleMarker: Marker,
     val originMarker: Marker,
     val destinationMarker: Marker,
-    val savedPlaceMarkers: MutableList<Marker> = mutableListOf()
+    val savedPlaceMarkers: MutableList<Marker> = mutableListOf(),
+    val intermediateStopMarkers: MutableList<Marker> = mutableListOf()
 )
 
 private class TrafficSignalsLayer(
@@ -1517,16 +1563,20 @@ private data class MarkerBitmaps(
     val trafficSignal: org.mapsforge.core.graphics.Bitmap
 )
 
-private fun createWazeStraightArrowBitmap(context: Context): org.mapsforge.core.graphics.Bitmap {
+private fun createWazeStraightArrowBitmap(
+    context: Context,
+    accentColor: Int = 0xFF0B66FF.toInt()
+): org.mapsforge.core.graphics.Bitmap {
     val density = context.resources.displayMetrics.density
     val size = (48 * density).toInt().coerceAtLeast(68)
     val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     val c = size / 2f
 
-    // Translucent outer aura like Waze's cursor
+    // Translucent outer aura tinted with chosen color
+    val auraColor = (accentColor and 0x00FFFFFF) or 0x38000000
     val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x360099FF
+        color = auraColor
         style = Paint.Style.FILL
     }
     canvas.drawCircle(c, c, size * 0.45f, auraPaint)
@@ -1553,7 +1603,7 @@ private fun createWazeStraightArrowBitmap(context: Context): org.mapsforge.core.
     canvas.save()
     canvas.translate(0f, 2.2f * density)
     canvas.drawPath(arrowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF0284C7.toInt()
+        color = darkenColor(accentColor, 0.72f)
         style = Paint.Style.FILL
     })
     canvas.drawPath(arrowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1564,9 +1614,9 @@ private fun createWazeStraightArrowBitmap(context: Context): org.mapsforge.core.
     })
     canvas.restore()
 
-    // Bright Waze cyan top chevron face + crisp white rim
+    // Bright colored top chevron face + crisp white rim
     canvas.drawPath(arrowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF00B8D9.toInt()
+        color = accentColor
         style = Paint.Style.FILL
     })
     canvas.drawPath(arrowPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1576,6 +1626,234 @@ private fun createWazeStraightArrowBitmap(context: Context): org.mapsforge.core.
         style = Paint.Style.STROKE
     })
 
+    return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
+}
+
+private fun darkenColor(argb: Int, factor: Float): Int {
+    val a = (argb ushr 24) and 0xFF
+    val r = (((argb ushr 16) and 0xFF) * factor).toInt().coerceIn(0, 255)
+    val g = (((argb ushr 8) and 0xFF) * factor).toInt().coerceIn(0, 255)
+    val b = ((argb and 0xFF) * factor).toInt().coerceIn(0, 255)
+    return (a shl 24) or (r shl 16) or (g shl 8) or b
+}
+
+private fun createTopDownCarMarkerBitmap(
+    context: Context,
+    bodyColor: Int
+): org.mapsforge.core.graphics.Bitmap {
+    val density = context.resources.displayMetrics.density
+    val size = (50 * density).toInt().coerceAtLeast(72)
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val c = size / 2f
+
+    // Aura
+    canvas.drawCircle(c, c, size * 0.44f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = (bodyColor and 0x00FFFFFF) or 0x30000000
+    })
+
+    val carW = size * 0.38f
+    val carH = size * 0.66f
+    val left = c - carW / 2f
+    val top = c - carH / 2f
+    val right = c + carW / 2f
+    val bottom = c + carH / 2f
+
+    // Shadow
+    canvas.drawRoundRect(left, top + 3f * density, right, bottom + 3f * density, carW * 0.34f, carW * 0.34f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x45000000 })
+
+    // Wheels
+    val wheelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E293B.toInt() }
+    val wW = 4.2f * density
+    val wH = 8.5f * density
+    canvas.drawRoundRect(left - wW * 0.55f, top + carH * 0.16f, left + wW * 0.55f, top + carH * 0.16f + wH, 4f, 4f, wheelPaint)
+    canvas.drawRoundRect(right - wW * 0.55f, top + carH * 0.16f, right + wW * 0.55f, top + carH * 0.16f + wH, 4f, 4f, wheelPaint)
+    canvas.drawRoundRect(left - wW * 0.55f, bottom - carH * 0.16f - wH, left + wW * 0.55f, bottom - carH * 0.16f, 4f, 4f, wheelPaint)
+    canvas.drawRoundRect(right - wW * 0.55f, bottom - carH * 0.16f - wH, right + wW * 0.55f, bottom - carH * 0.16f, 4f, 4f, wheelPaint)
+
+    // Body + white border
+    canvas.drawRoundRect(left, top, right, bottom, carW * 0.36f, carW * 0.36f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bodyColor })
+    canvas.drawRoundRect(left, top, right, bottom, carW * 0.36f, carW * 0.36f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f * density
+        })
+
+    // Windshield & rear glass
+    val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E293B.toInt() }
+    canvas.drawRoundRect(left + carW * 0.14f, top + carH * 0.22f, right - carW * 0.14f, top + carH * 0.42f, 5f * density, 5f * density, glassPaint)
+    canvas.drawRoundRect(left + carW * 0.16f, bottom - carH * 0.28f, right - carW * 0.16f, bottom - carH * 0.14f, 4f * density, 4f * density, glassPaint)
+
+    // Headlights pointing up
+    val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFEF08A.toInt() }
+    canvas.drawCircle(left + carW * 0.24f, top + carH * 0.08f, 2.2f * density, lightPaint)
+    canvas.drawCircle(right - carW * 0.24f, top + carH * 0.08f, 2.2f * density, lightPaint)
+
+    return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
+}
+
+private fun createTopDownMotoMarkerBitmap(
+    context: Context,
+    bodyColor: Int
+): org.mapsforge.core.graphics.Bitmap {
+    val density = context.resources.displayMetrics.density
+    val size = (50 * density).toInt().coerceAtLeast(72)
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val c = size / 2f
+
+    canvas.drawCircle(c, c, size * 0.42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = (bodyColor and 0x00FFFFFF) or 0x30000000
+    })
+
+    // Handlebars
+    canvas.drawLine(
+        c - size * 0.24f,
+        c - size * 0.12f,
+        c + size * 0.24f,
+        c - size * 0.12f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF0F172A.toInt()
+            strokeWidth = 4.6f * density
+            strokeCap = Paint.Cap.ROUND
+        }
+    )
+
+    // Narrow bike body + white outline
+    val bodyW = size * 0.20f
+    val bodyH = size * 0.62f
+    canvas.drawRoundRect(c - bodyW / 2f, c - bodyH / 2f, c + bodyW / 2f, c + bodyH / 2f, bodyW * 0.5f, bodyW * 0.5f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bodyColor })
+    canvas.drawRoundRect(c - bodyW / 2f, c - bodyH / 2f, c + bodyW / 2f, c + bodyH / 2f, bodyW * 0.5f, bodyW * 0.5f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 2.0f * density
+        })
+
+    // Rider helmet top circle
+    canvas.drawCircle(c, c - size * 0.02f, size * 0.13f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+    })
+    canvas.drawCircle(c, c - size * 0.02f, size * 0.105f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = darkenColor(bodyColor, 0.85f)
+    })
+    // Visor pointing forward
+    canvas.drawArc(
+        c - size * 0.09f, c - size * 0.11f, c + size * 0.09f, c + size * 0.07f,
+        215f, 110f, false,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF0F172A.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 2.8f * density
+            strokeCap = Paint.Cap.ROUND
+        }
+    )
+
+    return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
+}
+
+private fun createMascotBadgeMarkerBitmap(
+    context: Context,
+    mascot: RutaSvMascot,
+    ringColor: Int
+): org.mapsforge.core.graphics.Bitmap {
+    val density = context.resources.displayMetrics.density
+    val size = (50 * density).toInt().coerceAtLeast(72)
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val c = size / 2f
+
+    // Forward direction pointer triangle
+    val tipPath = Path().apply {
+        moveTo(c, c - size * 0.48f)
+        lineTo(c + size * 0.14f, c - size * 0.24f)
+        lineTo(c - size * 0.14f, c - size * 0.24f)
+        close()
+    }
+    canvas.drawPath(tipPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ringColor })
+
+    // Badge background
+    canvas.drawCircle(c, c + size * 0.02f, size * 0.34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+    })
+    canvas.drawCircle(c, c + size * 0.02f, size * 0.34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ringColor
+        style = Paint.Style.STROKE
+        strokeWidth = 3.2f * density
+    })
+
+    // Playful mascot glyph inside circle
+    val innerColor = when (mascot) {
+        RutaSvMascot.JALAPENO -> 0xFF16A34A.toInt()
+        RutaSvMascot.NACHO -> 0xFFF59E0B.toInt()
+        RutaSvMascot.PLATANITOS -> 0xFFEAB308.toInt()
+        RutaSvMascot.MAX_MANI -> 0xFFB45309.toInt()
+        RutaSvMascot.FRUTSI -> 0xFF0EA5E9.toInt()
+        RutaSvMascot.PUPUSAS -> 0xFFEA580C.toInt()
+    }
+    canvas.drawCircle(c, c + size * 0.02f, size * 0.23f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = innerColor
+    })
+    // Friendly eyes + smile
+    val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
+    val pupilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0F172A.toInt() }
+    canvas.drawCircle(c - size * 0.075f, c - size * 0.01f, size * 0.05f, eyePaint)
+    canvas.drawCircle(c + size * 0.075f, c - size * 0.01f, size * 0.05f, eyePaint)
+    canvas.drawCircle(c - size * 0.075f, c - size * 0.01f, size * 0.024f, pupilPaint)
+    canvas.drawCircle(c + size * 0.075f, c - size * 0.01f, size * 0.024f, pupilPaint)
+    canvas.drawArc(
+        c - size * 0.09f, c + size * 0.03f, c + size * 0.09f, c + size * 0.14f,
+        20f, 140f, false,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 2.0f * density
+            strokeCap = Paint.Cap.ROUND
+        }
+    )
+
+    return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
+}
+
+private fun createStopPinBitmap(
+    context: Context,
+    stopNumber: Int
+): org.mapsforge.core.graphics.Bitmap {
+    val density = context.resources.displayMetrics.density
+    val w = (30 * density).toInt().coerceAtLeast(42)
+    val h = (38 * density).toInt().coerceAtLeast(52)
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val cx = w / 2f
+    val r = w * 0.42f
+    val cy = r + 2f * density
+
+    // Pin tail
+    val tail = Path().apply {
+        moveTo(cx - r * 0.55f, cy + r * 0.5f)
+        lineTo(cx, h - 2f * density)
+        lineTo(cx + r * 0.55f, cy + r * 0.5f)
+        close()
+    }
+    canvas.drawPath(tail, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF59E0B.toInt() })
+    canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF59E0B.toInt() })
+    canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2.2f * density
+    })
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF0F172A.toInt()
+        textAlign = Paint.Align.CENTER
+        textSize = 13f * density
+        isFakeBoldText = true
+    }
+    val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+    canvas.drawText(stopNumber.toString(), cx, textY, textPaint)
     return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
 }
 

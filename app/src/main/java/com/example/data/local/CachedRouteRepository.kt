@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineRouteResult
 import com.example.map.RouteBlockZone
 import com.example.map.RouteProfile
@@ -96,8 +97,136 @@ class CachedRouteRepository(private val dao: CachedRouteDao) {
         val mainPoints = decodePolyline(entity.routePointsEncoded)
         if (mainPoints.size < 2) return null
         val tailPoints = decodePolyline(entity.offRoadTailEncoded)
-        val steps = runCatching {
-            json.decodeFromString<List<SerializedStep>>(entity.stepsSerialized).map {
+        val steps = decodeSteps(entity.stepsSerialized)
+        return OfflineRouteResult(
+            profile = profile,
+            origin = LatLong(entity.originLatitude, entity.originLongitude),
+            destination = LatLong(entity.destinationLatitude, entity.destinationLongitude),
+            routePoints = mainPoints,
+            offRoadTailPoints = tailPoints,
+            offRoadTailMeters = entity.offRoadTailMeters,
+            totalDistanceMeters = entity.totalDistanceMeters,
+            totalTimeMillis = entity.totalTimeMillis,
+            steps = steps,
+            corridorSummary = buildCorridorSummary(steps)
+        )
+    }
+
+    suspend fun saveUserDrivenRouteSilently(
+        route: OfflineRouteResult,
+        destinationLabel: String
+    ) {
+        if (route.routePoints.size < 2) return
+        val existingMatches = dao.getUserDrivenRoutes(USER_DRIVEN_PREFIX + "%").filter { entity ->
+            entity.profileName == route.profile.name &&
+                OfflineLocationTracker.haversineMeters(
+                    entity.originLatitude, entity.originLongitude,
+                    route.origin.latitude, route.origin.longitude
+                ) <= USER_MATCH_ORIGIN_METERS &&
+                OfflineLocationTracker.haversineMeters(
+                    entity.destinationLatitude, entity.destinationLongitude,
+                    route.destination.latitude, route.destination.longitude
+                ) <= USER_MATCH_DEST_METERS
+        }
+        val key = existingMatches.firstOrNull()?.cacheKey ?: (
+            USER_DRIVEN_PREFIX + buildCacheKey(
+                startLat = route.origin.latitude,
+                startLon = route.origin.longitude,
+                endLat = route.destination.latitude,
+                endLon = route.destination.longitude,
+                profile = route.profile
+            )
+        )
+        // Clean up any older near-duplicate entries for the same origin/destination pair
+        for (extra in existingMatches.drop(1)) {
+            dao.deleteByKey(extra.cacheKey)
+        }
+        val encodedMain = encodePolyline(route.routePoints)
+        val encodedTail = encodePolyline(route.offRoadTailPoints)
+        val stepsJson = encodeSteps(route.steps)
+        dao.upsert(
+            CachedRouteEntity(
+                cacheKey = key,
+                destinationLabel = destinationLabel.ifBlank { "Ruta offline" },
+                profileName = route.profile.name,
+                originLatitude = route.origin.latitude,
+                originLongitude = route.origin.longitude,
+                destinationLatitude = route.destination.latitude,
+                destinationLongitude = route.destination.longitude,
+                blockedSignature = USER_DRIVEN_SIGNATURE,
+                routePointsEncoded = encodedMain,
+                offRoadTailEncoded = encodedTail,
+                offRoadTailMeters = route.offRoadTailMeters,
+                totalDistanceMeters = route.totalDistanceMeters,
+                totalTimeMillis = route.totalTimeMillis,
+                stepsSerialized = stepsJson,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+        dao.trimUserDrivenOldest(MAX_USER_DRIVEN_ROUTES)
+    }
+
+    suspend fun findPreferredDrivenRoute(
+        startLat: Double,
+        startLon: Double,
+        endLat: Double,
+        endLon: Double,
+        profile: RouteProfile,
+        maxOriginMeters: Double = USER_MATCH_ORIGIN_METERS,
+        maxDestMeters: Double = USER_MATCH_DEST_METERS
+    ): OfflineRouteResult? {
+        val candidates = dao.getUserDrivenRoutes(USER_DRIVEN_PREFIX + "%")
+        val matched = candidates.firstOrNull { entity ->
+            entity.profileName == profile.name &&
+                OfflineLocationTracker.haversineMeters(
+                    entity.originLatitude, entity.originLongitude,
+                    startLat, startLon
+                ) <= maxOriginMeters &&
+                OfflineLocationTracker.haversineMeters(
+                    entity.destinationLatitude, entity.destinationLongitude,
+                    endLat, endLon
+                ) <= maxDestMeters
+        } ?: return null
+
+        val mainPoints = decodePolyline(matched.routePointsEncoded)
+        if (mainPoints.size < 2) return null
+        val tailPoints = decodePolyline(matched.offRoadTailEncoded)
+        val steps = decodeSteps(matched.stepsSerialized)
+
+        return OfflineRouteResult(
+            profile = profile,
+            origin = LatLong(startLat, startLon),
+            destination = LatLong(endLat, endLon),
+            routePoints = mainPoints,
+            offRoadTailPoints = tailPoints,
+            offRoadTailMeters = matched.offRoadTailMeters,
+            totalDistanceMeters = matched.totalDistanceMeters,
+            totalTimeMillis = matched.totalTimeMillis,
+            steps = steps,
+            corridorSummary = buildCorridorSummary(steps)
+        )
+    }
+
+    private fun encodeSteps(steps: List<RouteStep>): String {
+        return json.encodeToString(
+            steps.map {
+                SerializedStep(
+                    index = it.index,
+                    sign = it.sign,
+                    instructionText = it.instructionText,
+                    streetName = it.streetName,
+                    distanceMeters = it.distanceMeters,
+                    timeMillis = it.timeMillis,
+                    lat = it.lat,
+                    lon = it.lon
+                )
+            }
+        )
+    }
+
+    private fun decodeSteps(serialized: String): List<RouteStep> {
+        return runCatching {
+            json.decodeFromString<List<SerializedStep>>(serialized).map {
                 RouteStep(
                     index = it.index,
                     sign = it.sign,
@@ -110,18 +239,20 @@ class CachedRouteRepository(private val dao: CachedRouteDao) {
                 )
             }
         }.getOrDefault(emptyList())
+    }
 
-        return OfflineRouteResult(
-            profile = profile,
-            origin = LatLong(entity.originLatitude, entity.originLongitude),
-            destination = LatLong(entity.destinationLatitude, entity.destinationLongitude),
-            routePoints = mainPoints,
-            offRoadTailPoints = tailPoints,
-            offRoadTailMeters = entity.offRoadTailMeters,
-            totalDistanceMeters = entity.totalDistanceMeters,
-            totalTimeMillis = entity.totalTimeMillis,
-            steps = steps
-        )
+    private fun buildCorridorSummary(steps: List<RouteStep>): String {
+        val distanceByStreet = LinkedHashMap<String, Double>()
+        for (step in steps) {
+            val clean = step.streetName.trim()
+            if (clean.length < 3) continue
+            distanceByStreet[clean] = (distanceByStreet[clean] ?: 0.0) + step.distanceMeters
+        }
+        val top = distanceByStreet.entries
+            .sortedByDescending { it.value }
+            .take(2)
+            .map { it.key }
+        return if (top.isEmpty()) "" else top.joinToString(" • ")
     }
 
     suspend fun clearAll() {
@@ -130,6 +261,11 @@ class CachedRouteRepository(private val dao: CachedRouteDao) {
 
     companion object {
         private const val MAX_CACHED_ROUTES = 80
+        private const val MAX_USER_DRIVEN_ROUTES = 60
+        private const val USER_DRIVEN_PREFIX = "USER:"
+        private const val USER_DRIVEN_SIGNATURE = "USER_DRIVEN"
+        const val USER_MATCH_ORIGIN_METERS = 180.0
+        const val USER_MATCH_DEST_METERS = 150.0
 
         fun buildCacheKey(
             startLat: Double,

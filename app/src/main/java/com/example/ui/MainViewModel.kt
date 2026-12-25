@@ -39,7 +39,8 @@ data class CursorDisplayPosition(
 enum class CrosshairTarget {
     PICK_POINT,
     SET_HOME,
-    SET_WORK
+    SET_WORK,
+    SET_STOP
 }
 
 data class ArrivalSharePrompt(
@@ -96,7 +97,12 @@ data class MainUiState(
     val arrivalSharePrompt: ArrivalSharePrompt? = null,
     val showReleaseNotesDialog: Boolean = false,
     val userNickname: String = "",
-    val selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO
+    val selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO,
+    val intermediateStops: List<SelectedPoint> = emptyList(),
+    val vehicleMarkerStyle: VehicleMarkerStyle = VehicleMarkerStyle.ARROW,
+    val vehicleMarkerColor: VehicleMarkerColor = VehicleMarkerColor.BLUE,
+    val speedAlertEnabled: Boolean = true,
+    val speedAlertOffsetKmh: Int = SpeedAlertOptions.DEFAULT_OFFSET_KMH
 )
 
 data class RouteOverviewBounds(
@@ -215,6 +221,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setUserNickname(nickname: String) = controller.setUserNickname(nickname)
 
     fun setSelectedMascot(mascot: RutaSvMascot) = controller.setSelectedMascot(mascot)
+
+    fun setVehicleMarkerStyle(style: VehicleMarkerStyle) = controller.setVehicleMarkerStyle(style)
+
+    fun setVehicleMarkerColor(color: VehicleMarkerColor) = controller.setVehicleMarkerColor(color)
+
+    fun setSpeedAlertEnabled(enabled: Boolean) = controller.setSpeedAlertEnabled(enabled)
+
+    fun setSpeedAlertOffsetKmh(offsetKmh: Int) = controller.setSpeedAlertOffsetKmh(offsetKmh)
+
+    fun startAddStopOnMap() = controller.startAddStopOnMap()
+
+    fun addIntermediateStop(latitude: Double, longitude: Double, label: String? = null) =
+        controller.addIntermediateStop(latitude, longitude, label)
+
+    fun removeIntermediateStop(index: Int) = controller.removeIntermediateStop(index)
+
+    fun clearIntermediateStops() = controller.clearIntermediateStops()
 
     fun saveCurrentDestination(name: String, notes: String, category: String) =
         controller.saveCurrentDestination(name, notes, category)

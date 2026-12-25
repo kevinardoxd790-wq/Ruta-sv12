@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -68,7 +67,6 @@ class MainActivity : ComponentActivity() {
     private var updateUiState by mutableStateOf<AppUpdateUiState>(AppUpdateUiState.Hidden)
     private var isCheckingUpdate by mutableStateOf(false)
     private var manualUpdateStatusText by mutableStateOf<String?>(null)
-    private var lastAutoCheckElapsedMs: Long = 0L
     private var activeDownloadId: Long = -1L
     private var activeApkFile: File? = null
     private var activeUpdateMeta: GitHubReleaseUpdate? = null
@@ -88,6 +86,7 @@ class MainActivity : ComponentActivity() {
             activeDownloadId = -1L
             activeApkFile = null
             activeUpdateMeta = null
+            GitHubAppUpdater.clearPendingDownload(this@MainActivity)
 
             if (status?.status == DownloadManager.STATUS_SUCCESSFUL && resolvedFile != null && resolvedFile.exists()) {
                 handleDownloadedApkReady(resolvedFile, updateMeta)
@@ -121,7 +120,9 @@ class MainActivity : ComponentActivity() {
         viewModel.onLocationPermissionChanged(hasLocation)
 
         handleIncomingIntent(intent)
-        checkGitHubReleaseSilently()
+        if (!restorePendingUpdateDownload() && GitHubAppUpdater.shouldRunAutoCheck(applicationContext)) {
+            checkGitHubReleaseSilently()
+        }
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -211,6 +212,9 @@ class MainActivity : ComponentActivity() {
                                 onDismissReleaseNotes = viewModel::dismissReleaseNotesDialog,
                                 onOpenReleaseNotes = viewModel::openReleaseNotesDialog,
                                 onSaveUserNickname = viewModel::setUserNickname,
+                                onStartAddStopOnMap = viewModel::startAddStopOnMap,
+                                onAddIntermediateStop = viewModel::addIntermediateStop,
+                                onRemoveIntermediateStop = viewModel::removeIntermediateStop,
                                 updateUiState = updateUiState,
                                 isCheckingUpdate = isCheckingUpdate,
                                 manualUpdateStatusText = manualUpdateStatusText,
@@ -266,12 +270,22 @@ class MainActivity : ComponentActivity() {
                             SettingsScreen(
                                 uiState = uiState,
                                 savedPlaces = savedPlaces,
+                                routeHistory = routeHistory,
                                 updateUiState = updateUiState,
                                 isCheckingUpdate = isCheckingUpdate,
                                 manualUpdateStatusText = manualUpdateStatusText,
                                 onBack = { navController.popBackStack() },
                                 onSaveUserNickname = viewModel::setUserNickname,
                                 onSelectMascot = viewModel::setSelectedMascot,
+                                onSelectVehicleStyle = viewModel::setVehicleMarkerStyle,
+                                onSelectVehicleColor = viewModel::setVehicleMarkerColor,
+                                onSetSpeedAlertEnabled = viewModel::setSpeedAlertEnabled,
+                                onSetSpeedAlertOffsetKmh = viewModel::setSpeedAlertOffsetKmh,
+                                onSelectProfile = viewModel::selectProfile,
+                                onGoHomeOrWork = { isWork ->
+                                    viewModel.onHomeOrWorkQuickClick(isWork)
+                                    navController.popBackStack()
+                                },
                                 onSelectHomeOrWorkOnMap = { isWork ->
                                     viewModel.startSelectHomeOrWork(isWork)
                                     navController.popBackStack()
@@ -333,7 +347,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun checkGitHubReleaseSilently() {
-        lastAutoCheckElapsedMs = SystemClock.elapsedRealtime()
+        GitHubAppUpdater.markAutoCheckPerformed(applicationContext)
         lifecycleScope.launch {
             val availableUpdate = GitHubAppUpdater.checkForAvailableUpdate(applicationContext)
             if (availableUpdate != null && activeDownloadId == -1L && updateUiState is AppUpdateUiState.Hidden) {
@@ -363,6 +377,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun restorePendingUpdateDownload(): Boolean {
+        val pending = GitHubAppUpdater.loadPendingDownload(applicationContext) ?: return false
+        val snap = GitHubAppUpdater.queryDownloadStatus(this, pending.downloadId)
+        if (snap == null || snap.status == DownloadManager.STATUS_FAILED) {
+            GitHubAppUpdater.clearPendingDownload(applicationContext)
+            return false
+        }
+        if (snap.status == DownloadManager.STATUS_SUCCESSFUL) {
+            val resolvedFile = snap.localFile?.takeIf { it.exists() } ?: pending.apkFile
+            GitHubAppUpdater.clearPendingDownload(applicationContext)
+            if (resolvedFile.exists()) {
+                handleDownloadedApkReady(resolvedFile, pending.update)
+                return true
+            }
+            return false
+        }
+        activeDownloadId = pending.downloadId
+        activeApkFile = pending.apkFile
+        activeUpdateMeta = pending.update
+        val pct = if (snap.totalBytes > 0L) {
+            (snap.bytesDownloaded.toFloat() / snap.totalBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
+        updateUiState = AppUpdateUiState.Downloading(pending.update, pct)
+        startDownloadPolling(pending.downloadId, pending.update)
+        return true
+    }
+
     private fun startApkUpdateDownload(update: GitHubReleaseUpdate) {
         val enqueued = GitHubAppUpdater.enqueueApkDownload(this, update)
         if (enqueued == null) {
@@ -374,8 +417,12 @@ class MainActivity : ComponentActivity() {
         activeApkFile = targetFile
         activeUpdateMeta = update
         pendingInstallApkFile = null
+        GitHubAppUpdater.savePendingDownload(applicationContext, downloadId, targetFile, update)
         updateUiState = AppUpdateUiState.Downloading(update, null)
+        startDownloadPolling(downloadId, update)
+    }
 
+    private fun startDownloadPolling(downloadId: Long, update: GitHubReleaseUpdate) {
         downloadPollJob?.cancel()
         downloadPollJob = lifecycleScope.launch {
             while (isActive && activeDownloadId == downloadId) {
@@ -386,6 +433,7 @@ class MainActivity : ComponentActivity() {
                             activeDownloadId = -1L
                             activeApkFile = null
                             activeUpdateMeta = null
+                            GitHubAppUpdater.clearPendingDownload(this@MainActivity)
                             updateUiState = AppUpdateUiState.Hidden
                             break
                         }
@@ -395,6 +443,7 @@ class MainActivity : ComponentActivity() {
                             activeDownloadId = -1L
                             activeApkFile = null
                             activeUpdateMeta = null
+                            GitHubAppUpdater.clearPendingDownload(this@MainActivity)
                             if (resolvedFile != null && resolvedFile.exists()) {
                                 handleDownloadedApkReady(resolvedFile, updateMeta)
                             } else {
@@ -473,12 +522,10 @@ class MainActivity : ComponentActivity() {
             handleDownloadedApkReady(pendingFile, activeUpdateMeta)
             return
         }
-        val now = SystemClock.elapsedRealtime()
-        if (activeDownloadId == -1L &&
-            updateUiState is AppUpdateUiState.Hidden &&
-            now - lastAutoCheckElapsedMs > 60_000L
-        ) {
-            checkGitHubReleaseSilently()
+        if (activeDownloadId == -1L && updateUiState is AppUpdateUiState.Hidden) {
+            if (!restorePendingUpdateDownload() && GitHubAppUpdater.shouldRunAutoCheck(applicationContext)) {
+                checkGitHubReleaseSilently()
+            }
         }
     }
 
@@ -502,6 +549,12 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
+            "com.example.rutasv.SHORTCUT_HOME" -> {
+                viewModel.onHomeOrWorkQuickClick(isWork = false)
+            }
+            "com.example.rutasv.SHORTCUT_WORK" -> {
+                viewModel.onHomeOrWorkQuickClick(isWork = true)
+            }
             Intent.ACTION_VIEW -> {
                 intent.dataString?.let { viewModel.onIncomingTextOrUri(it) }
             }

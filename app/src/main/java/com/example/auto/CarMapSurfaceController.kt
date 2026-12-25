@@ -120,11 +120,13 @@ class CarMapSurfaceController(
                 val localFocus by carFocusRequest.collectAsState()
 
                 val effectiveFollowing = followingCar && state.isFollowingGps
+                val currentLocalFocus = localFocus
+                val currentStateFocus = state.mapFocusRequest
                 val effectiveFocus = when {
-                    localFocus == null -> state.mapFocusRequest
-                    state.mapFocusRequest == null -> localFocus
-                    localFocus!!.nonce >= state.mapFocusRequest!!.nonce -> localFocus
-                    else -> state.mapFocusRequest
+                    currentLocalFocus == null -> currentStateFocus
+                    currentStateFocus == null -> currentLocalFocus
+                    currentLocalFocus.nonce >= currentStateFocus.nonce -> currentLocalFocus
+                    else -> currentStateFocus
                 }
 
                 RutaSVTheme(darkTheme = isDark) {

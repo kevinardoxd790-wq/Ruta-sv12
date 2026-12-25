@@ -20,7 +20,9 @@ class OfflineRoutingIntegrationTest {
     fun initializesElSalvadorOfflineGraphAndRoutesCarAndFoot() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val offlineDir = java.io.File(context.filesDir, "offline_sv").apply { mkdirs() }
-        java.io.File(offlineDir, "el-salvador.map").writeBytes(ByteArray(120_000))
+        val dummyMap = ByteArray(120_000)
+        "mapsforge binary OSM".toByteArray(Charsets.US_ASCII).copyInto(dummyMap)
+        java.io.File(offlineDir, "el-salvador.map").writeBytes(dummyMap)
         val manager = OfflineMapDataManager(context)
         try {
             val state = manager.initialize { }

@@ -70,10 +70,22 @@ fun RutaSvCategoryTilesRow(
         ) { FuelCartoonIcon(size = 28.dp) }
 
         RutaSvCategoryTile(
+            label = "Pupuserías",
+            testTagName = "category_pupusas_tile",
+            onClick = { onSearchCategory("Pupuseria") }
+        ) { PupusaCartoonIcon(size = 28.dp) }
+
+        RutaSvCategoryTile(
             label = "Comida",
             testTagName = "category_food_tile",
             onClick = { onSearchCategory("Comida") }
         ) { FoodCartoonIcon(size = 28.dp) }
+
+        RutaSvCategoryTile(
+            label = "Farmacias",
+            testTagName = "category_pharmacy_tile",
+            onClick = { onSearchCategory("Farmacia") }
+        ) { PharmacyCartoonIcon(size = 28.dp) }
 
         RutaSvCategoryTile(
             label = "Cafecito",

@@ -27,6 +27,7 @@ import com.graphhopper.routing.weighting.Weighting
 import com.graphhopper.util.EdgeIteratorState
 import com.graphhopper.util.Instruction
 import com.graphhopper.util.Parameters
+import com.graphhopper.util.shapes.GHPoint
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -43,8 +44,11 @@ import java.util.Locale
 import java.util.zip.ZipInputStream
 
 enum class RouteProfile(val ghName: String, val label: String) {
-    CAR("car", "Carro / Moto"),
-    FOOT("foot", "A pie")
+    CAR("car", "Carro"),
+    MOTO("car", "Moto"),
+    FOOT("foot", "A pie");
+
+    val isMotorized: Boolean get() = this == CAR || this == MOTO
 }
 
 data class RouteStep(
@@ -98,11 +102,12 @@ class OfflineMapDataManager(private val context: Context) {
     suspend fun initialize(onProgress: (OfflineInitState.Preparing) -> Unit): OfflineInitState =
         withContext(Dispatchers.IO) {
             mutex.withLock {
-                if (readyMapFile != null && hopper != null) {
-                    val f = readyMapFile!!
+                val existingMap = readyMapFile
+                val existingHopper = hopper
+                if (existingMap != null && existingHopper != null) {
                     return@withLock OfflineInitState.Ready(
-                        mapFile = f,
-                        mapSizeMb = f.length() / (1024.0 * 1024.0)
+                        mapFile = existingMap,
+                        mapSizeMb = existingMap.length() / (1024.0 * 1024.0)
                     )
                 }
 
@@ -110,9 +115,12 @@ class OfflineMapDataManager(private val context: Context) {
                     val offlineDir = File(context.filesDir, "offline_sv")
                     offlineDir.mkdirs()
 
-                    // 1. Copy bundled Mapsforge vector map of El Salvador (or download fallback if absent)
+                    // 1. Copy bundled Mapsforge vector map of El Salvador (or validated download fallback if absent)
                     val mapFile = File(offlineDir, "el-salvador.map")
-                    if (!mapFile.exists() || mapFile.length() < 100_000L) {
+                    if (!isValidMapsforgeFile(mapFile)) {
+                        if (mapFile.exists()) {
+                            mapFile.delete()
+                        }
                         onProgress(
                             OfflineInitState.Preparing(
                                 "Copiando mapa completo de El Salvador sin internet…",
@@ -120,19 +128,23 @@ class OfflineMapDataManager(private val context: Context) {
                             )
                         )
                         val tmpMap = File(offlineDir, "el-salvador.map.tmp")
+                        if (tmpMap.exists()) tmpMap.delete()
                         val copiedAsset = runCatching {
                             context.assets.open("el-salvador.map").use { input ->
                                 FileOutputStream(tmpMap).use { output ->
                                     input.copyTo(output, bufferSize = 65536)
                                 }
                             }
-                            true
+                            isValidMapsforgeFile(tmpMap)
                         }.getOrDefault(false)
 
                         if (!copiedAsset) {
+                            if (tmpMap.exists()) tmpMap.delete()
                             downloadFileWithProgress(
-                                "https://raw.githubusercontent.com/mabeldandoval/rutasv/main/app/src/main/assets/el-salvador.map",
-                                tmpMap
+                                urlString = "https://raw.githubusercontent.com/mabeldandoval/rutasv/main/app/src/main/assets/el-salvador.map",
+                                outputFile = tmpMap,
+                                validator = ::isValidMapsforgeFile,
+                                invalidMessage = "El archivo de mapa descargado está incompleto o dañado."
                             ) { pct ->
                                 onProgress(
                                     OfflineInitState.Preparing(
@@ -142,11 +154,10 @@ class OfflineMapDataManager(private val context: Context) {
                                 )
                             }
                         }
-                        if (mapFile.exists()) mapFile.delete()
-                        tmpMap.renameTo(mapFile)
+                        replaceFileAtomically(tmpMap, mapFile)
                     }
 
-                    // 2. Copy bundled GraphHopper routing graph for El Salvador (or download fallback)
+                    // 2. Copy bundled GraphHopper routing graph for El Salvador (or validated download fallback)
                     val ghDir = File(offlineDir, "el-salvador-gh")
                     val markerFile = File(ghDir, ".sv_graph_ready_gh53_tc5")
                     val ghZipFile = File(offlineDir, "el-salvador-gh53.zip")
@@ -157,21 +168,28 @@ class OfflineMapDataManager(private val context: Context) {
                                 0.42f
                             )
                         )
-                        if (ghZipFile.exists()) ghZipFile.delete()
-                        if (!ghZipFile.exists() || ghZipFile.length() < 100_000L) {
+                        if (ghZipFile.exists() && !isValidZipFile(ghZipFile)) {
+                            ghZipFile.delete()
+                        }
+                        if (!isValidZipFile(ghZipFile)) {
+                            val tmpZip = File(offlineDir, "el-salvador-gh53.zip.tmp")
+                            if (tmpZip.exists()) tmpZip.delete()
                             val copiedGhAsset = runCatching {
                                 context.assets.open("el-salvador-gh53.zip").use { input ->
-                                    FileOutputStream(ghZipFile).use { output ->
+                                    FileOutputStream(tmpZip).use { output ->
                                         input.copyTo(output, bufferSize = 65536)
                                     }
                                 }
-                                true
+                                isValidZipFile(tmpZip)
                             }.getOrDefault(false)
 
                             if (!copiedGhAsset) {
+                                if (tmpZip.exists()) tmpZip.delete()
                                 downloadFileWithProgress(
-                                    "https://raw.githubusercontent.com/mabeldandoval/rutasv/main/app/src/main/assets/el-salvador-gh53.zip",
-                                    ghZipFile
+                                    urlString = "https://raw.githubusercontent.com/mabeldandoval/rutasv/main/app/src/main/assets/el-salvador-gh53.zip",
+                                    outputFile = tmpZip,
+                                    validator = ::isValidZipFile,
+                                    invalidMessage = "El paquete de rutas descargado está incompleto o dañado."
                                 ) { pct ->
                                     onProgress(
                                         OfflineInitState.Preparing(
@@ -181,6 +199,7 @@ class OfflineMapDataManager(private val context: Context) {
                                     )
                                 }
                             }
+                            replaceFileAtomically(tmpZip, ghZipFile)
                         }
 
                         onProgress(
@@ -218,6 +237,10 @@ class OfflineMapDataManager(private val context: Context) {
                             }
                         }
                         markerFile.createNewFile()
+                        // Remove extracted archive to avoid doubling internal storage usage.
+                        runCatching { if (ghZipFile.exists()) ghZipFile.delete() }
+                    } else if (ghZipFile.exists()) {
+                        runCatching { ghZipFile.delete() }
                     }
 
                     // 3. Load GraphHopper in memory-mapped / fast CH mode
@@ -481,7 +504,7 @@ class OfflineMapDataManager(private val context: Context) {
             val safeBlocks = filterSafeBlockZones(startLat, startLon, endLat, endLon, blockedZones)
 
             var altPaths: List<ResponsePath> = emptyList()
-            if (profile == RouteProfile.CAR && normalizedBearing == null) {
+            if (profile.isMotorized && normalizedBearing == null) {
                 val altRsp = runCatching {
                     val req = GHRequest(startLat, startLon, endLat, endLon)
                         .setProfile(profile.ghName)
@@ -551,6 +574,48 @@ class OfflineMapDataManager(private val context: Context) {
                 if (distinct.size >= 3) break
             }
             if (distinct.isEmpty()) listOf(bestRoute) else distinct
+        }
+    }
+
+    suspend fun calculateRouteViaWaypoints(
+        waypoints: List<LatLong>,
+        profile: RouteProfile,
+        expectedDistanceMeters: Double? = null
+    ): Result<OfflineRouteResult> = withContext(Dispatchers.IO) {
+        val gh = hopper ?: return@withContext Result.failure(
+            IllegalStateException("El motor de rutas todavía se está cargando.")
+        )
+        if (waypoints.size < 2) {
+            return@withContext Result.failure(IllegalArgumentException("Se requieren al menos 2 puntos."))
+        }
+        runCatching {
+            val ghPoints = waypoints.map { GHPoint(it.latitude, it.longitude) }
+            val req = GHRequest(ghPoints)
+                .setProfile(profile.ghName)
+                .setLocale(Locale.forLanguageTag("es"))
+                .setSnapPreventions(listOf("ferry", "ford"))
+                .putHint(Parameters.CH.DISABLE, true)
+                .setAlgorithm(Parameters.Algorithms.ASTAR_BI)
+            val rsp = gh.route(req)
+            if (rsp.hasErrors() || rsp.all.isEmpty()) {
+                val errMsg = rsp.errors.firstOrNull()?.message ?: "No se pudo ajustar la ruta."
+                throw IllegalStateException(errMsg)
+            }
+            val best = rsp.best
+            if (expectedDistanceMeters != null && expectedDistanceMeters > 0.0) {
+                val maxAllowed = expectedDistanceMeters * 1.35 + 150.0
+                if (best.distance > maxAllowed) {
+                    throw IllegalStateException("La ruta ajustada se desvía demasiado del trayecto real.")
+                }
+            }
+            convertResponsePathToRoute(
+                best = best,
+                startLat = waypoints.first().latitude,
+                startLon = waypoints.first().longitude,
+                endLat = waypoints.last().latitude,
+                endLon = waypoints.last().longitude,
+                profile = profile
+            )
         }
     }
 
@@ -689,6 +754,7 @@ class OfflineMapDataManager(private val context: Context) {
             emptyList()
         }
 
+        val timeScale = if (profile == RouteProfile.MOTO) MOTO_CITY_TIME_FACTOR else 1.0
         val steps = best.instructions.mapIndexed { idx, instr ->
             val pLat = if (instr.points.size() > 0) instr.points.getLat(0) else endLat
             val pLon = if (instr.points.size() > 0) instr.points.getLon(0) else endLon
@@ -698,7 +764,7 @@ class OfflineMapDataManager(private val context: Context) {
                 instructionText = formatSpanishInstruction(instr),
                 streetName = instr.name.orEmpty(),
                 distanceMeters = instr.distance,
-                timeMillis = instr.time,
+                timeMillis = (instr.time * timeScale).toLong(),
                 lat = pLat,
                 lon = pLon
             )
@@ -712,7 +778,7 @@ class OfflineMapDataManager(private val context: Context) {
             offRoadTailPoints = offRoadTail,
             offRoadTailMeters = if (tailMeters > 25.0) tailMeters else 0.0,
             totalDistanceMeters = best.distance + if (tailMeters > 25.0) tailMeters else 0.0,
-            totalTimeMillis = best.time,
+            totalTimeMillis = (best.time * timeScale).toLong(),
             steps = steps,
             corridorSummary = buildCorridorSummary(steps)
         )
@@ -817,29 +883,127 @@ class OfflineMapDataManager(private val context: Context) {
         }
     }
 
-    private fun downloadFileWithProgress(urlString: String, outputFile: File, onProgress: (Float) -> Unit) {
-        val url = java.net.URL(urlString)
-        val connection = url.openConnection() as java.net.HttpURLConnection
-        connection.connectTimeout = 15000
-        connection.readTimeout = 30000
-        connection.connect()
-        val length = connection.contentLength.toLong()
-        BufferedInputStream(connection.inputStream).use { input ->
-            FileOutputStream(outputFile).use { output ->
-                val data = ByteArray(8192)
-                var total: Long = 0
-                var count: Int
-                while (input.read(data).also { count = it } != -1) {
-                    total += count.toLong()
-                    output.write(data, 0, count)
-                    if (length > 0) {
-                        onProgress(total.toFloat() / length.toFloat())
+    private fun downloadFileWithProgress(
+        urlString: String,
+        outputFile: File,
+        validator: (File) -> Boolean,
+        invalidMessage: String,
+        onProgress: (Float) -> Unit
+    ) {
+        var currentUrl = urlString
+        var connection: java.net.HttpURLConnection? = null
+        try {
+            var redirects = 0
+            while (true) {
+                val parsed = java.net.URI(currentUrl)
+                if (!parsed.scheme.equals("https", ignoreCase = true)) {
+                    throw java.io.IOException("URL de descarga insegura rechazada.")
+                }
+                val conn = (parsed.toURL().openConnection() as java.net.HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "RutaSV-Offline-Android")
+                }
+                connection = conn
+                conn.connect()
+                val code = conn.responseCode
+                if (code in 300..399 && redirects < 5) {
+                    val location = conn.getHeaderField("Location")
+                        ?: throw java.io.IOException("Redirección sin destino (HTTP $code).")
+                    currentUrl = parsed.resolve(location).toString()
+                    conn.disconnect()
+                    connection = null
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) {
+                    throw java.io.IOException("No se pudo descargar el mapa (HTTP $code). Verifica tu conexión e intenta de nuevo.")
+                }
+                val expectedLength = conn.contentLengthLong
+                var total = 0L
+                BufferedInputStream(conn.inputStream).use { input ->
+                    FileOutputStream(outputFile).use { output ->
+                        val data = ByteArray(16_384)
+                        var count: Int
+                        while (input.read(data).also { count = it } != -1) {
+                            total += count.toLong()
+                            output.write(data, 0, count)
+                            if (expectedLength > 0L) {
+                                onProgress((total.toFloat() / expectedLength.toFloat()).coerceIn(0f, 1f))
+                            }
+                        }
+                        output.flush()
                     }
                 }
-                output.flush()
+                if (expectedLength > 0L && total != expectedLength) {
+                    throw java.io.IOException("Descarga incompleta ($total de $expectedLength bytes).")
+                }
+                if (!validator(outputFile)) {
+                    throw java.io.IOException(invalidMessage)
+                }
+                break
             }
+        } catch (e: Exception) {
+            runCatching { if (outputFile.exists()) outputFile.delete() }
+            throw e
+        } finally {
+            runCatching { connection?.disconnect() }
         }
-        connection.disconnect()
+    }
+
+    private fun replaceFileAtomically(source: File, target: File) {
+        if (target.exists() && !target.delete()) {
+            throw java.io.IOException("No se pudo reemplazar el archivo anterior: ${target.name}")
+        }
+        if (source.renameTo(target)) return
+        // Fallback when renameTo fails across filesystems or locked handles
+        try {
+            source.inputStream().use { input ->
+                FileOutputStream(target).use { output ->
+                    input.copyTo(output, bufferSize = 65_536)
+                    output.flush()
+                }
+            }
+            if (target.length() != source.length()) {
+                runCatching { target.delete() }
+                throw java.io.IOException("No se pudo copiar completamente ${target.name}.")
+            }
+        } finally {
+            runCatching { if (source.exists()) source.delete() }
+        }
+    }
+
+    private fun isValidMapsforgeFile(file: File): Boolean {
+        if (!file.exists() || file.length() < MIN_OFFLINE_ASSET_BYTES) return false
+        val expectedHeader = "mapsforge binary OSM".toByteArray(Charsets.US_ASCII)
+        return runCatching {
+            file.inputStream().use { input ->
+                val header = ByteArray(expectedHeader.size)
+                var read = 0
+                while (read < header.size) {
+                    val r = input.read(header, read, header.size - read)
+                    if (r == -1) return@use false
+                    read += r
+                }
+                header.contentEquals(expectedHeader)
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun isValidZipFile(file: File): Boolean {
+        if (!file.exists() || file.length() < MIN_OFFLINE_ASSET_BYTES) return false
+        return runCatching {
+            file.inputStream().use { input ->
+                val sig = ByteArray(4)
+                val read = input.read(sig)
+                read == 4 &&
+                    sig[0] == 0x50.toByte() &&
+                    sig[1] == 0x4B.toByte() &&
+                    (sig[2] == 0x03.toByte() || sig[2] == 0x05.toByte()) &&
+                    (sig[3] == 0x04.toByte() || sig[3] == 0x06.toByte())
+            }
+        }.getOrDefault(false)
     }
 
     private fun executeRouteQuery(
@@ -859,7 +1023,7 @@ class OfflineMapDataManager(private val context: Context) {
 
         // Always use flexible ASTAR_BI for CAR so runtime fastest weighting + turn restrictions +
         // strict one-way/access rules are always applied (avoiding stale CH shortcuts).
-        if (profile == RouteProfile.CAR || bearingDeg != null || blocks.isNotEmpty()) {
+        if (profile.isMotorized || bearingDeg != null || blocks.isNotEmpty()) {
             req.putHint(Parameters.CH.DISABLE, true)
             req.algorithm = Parameters.Algorithms.ASTAR_BI
             if (bearingDeg != null) {
@@ -874,6 +1038,8 @@ class OfflineMapDataManager(private val context: Context) {
     }
 
     companion object {
+        const val MOTO_CITY_TIME_FACTOR = 0.78
+        private const val MIN_OFFLINE_ASSET_BYTES = 100_000L
         private const val QUERY_POINT_CLEARANCE_METERS = 6.0
         private const val MAX_BLOCK_ZONES_PER_REQUEST = 40
         private const val SAME_DESTINATION_RADIUS_METERS = 35.0

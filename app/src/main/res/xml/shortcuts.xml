@@ -1,0 +1,25 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="go_home_casita"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_home"
+        android:shortcutShortLabel="@string/shortcut_casita_short"
+        android:shortcutLongLabel="@string/shortcut_casita_long">
+        <intent
+            android:action="com.example.rutasv.SHORTCUT_HOME"
+            android:targetPackage="com.aistudio.rutasv.kxmpzq"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="go_work_chamba"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_work"
+        android:shortcutShortLabel="@string/shortcut_chamba_short"
+        android:shortcutLongLabel="@string/shortcut_chamba_long">
+        <intent
+            android:action="com.example.rutasv.SHORTCUT_WORK"
+            android:targetPackage="com.aistudio.rutasv.kxmpzq"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

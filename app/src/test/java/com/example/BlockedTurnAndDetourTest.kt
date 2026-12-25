@@ -185,7 +185,9 @@ class BlockedTurnAndDetourTest {
     fun bundledTurnRestrictedGraphRoutesCarWithHeadingAndBlockArea() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val offlineDir = java.io.File(app.filesDir, "offline_sv").apply { mkdirs() }
-        java.io.File(offlineDir, "el-salvador.map").writeBytes(ByteArray(120_000))
+        val dummyMap = ByteArray(120_000)
+        "mapsforge binary OSM".toByteArray(Charsets.US_ASCII).copyInto(dummyMap)
+        java.io.File(offlineDir, "el-salvador.map").writeBytes(dummyMap)
         val manager = OfflineMapDataManager(app)
         val init = manager.initialize {}
         assertTrue("Expected Ready init state, got $init", init is com.example.map.OfflineInitState.Ready)
@@ -628,14 +630,14 @@ class BlockedTurnAndDetourTest {
     }
 
     @Test
-    fun releaseNotesVersionIs120AndPersistsDismissal() {
+    fun releaseNotesVersionIs121AndPersistsDismissal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.20", OfflineNavigationController.APP_RELEASE_VERSION)
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.20"))
-
-        OfflineNavigationController.markReleaseNotesSeen(app, "1.20")
-        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.20"))
+        assertEquals("1.21", OfflineNavigationController.APP_RELEASE_VERSION)
         assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.21"))
+
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.21")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.21"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.22"))
     }
 
     @Test
@@ -751,7 +753,7 @@ class BlockedTurnAndDetourTest {
     @Test
     fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.20", GitHubAppUpdater.getInstalledVersionName(app))
+        assertEquals("1.21", GitHubAppUpdater.getInstalledVersionName(app))
 
         assertEquals("1.20", GitHubAppUpdater.normalizeVersionTag("v1.20"))
         assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
@@ -833,6 +835,25 @@ class BlockedTurnAndDetourTest {
         val bestFromArray = GitHubAppUpdater.parseHighestReleaseFromArrayJson(arrayJson)
         assertNotNull(bestFromArray)
         assertEquals("1.0.5", bestFromArray!!.remoteVersion)
+
+        // Auto-check throttles to 12 hours
+        val t0 = 1_700_000_000_000L
+        assertTrue(GitHubAppUpdater.shouldRunAutoCheck(app, t0))
+        GitHubAppUpdater.markAutoCheckPerformed(app, t0)
+        assertFalse(GitHubAppUpdater.shouldRunAutoCheck(app, t0 + 60_000L))
+        assertFalse(GitHubAppUpdater.shouldRunAutoCheck(app, t0 + GitHubAppUpdater.AUTO_CHECK_INTERVAL_MS - 1L))
+        assertTrue(GitHubAppUpdater.shouldRunAutoCheck(app, t0 + GitHubAppUpdater.AUTO_CHECK_INTERVAL_MS))
+
+        // Pending APK download persists across Activity recreation and clears cleanly
+        val testApk = java.io.File(app.cacheDir, "RutaSV-Offline-1.21.apk")
+        GitHubAppUpdater.savePendingDownload(app, 42L, testApk, parsed)
+        val restored = GitHubAppUpdater.loadPendingDownload(app)
+        assertNotNull(restored)
+        assertEquals(42L, restored!!.downloadId)
+        assertEquals("1.21", restored.update.remoteVersion)
+        assertEquals(testApk.absolutePath, restored.apkFile.absolutePath)
+        GitHubAppUpdater.clearPendingDownload(app)
+        assertNull(GitHubAppUpdater.loadPendingDownload(app))
     }
 
     @Test
