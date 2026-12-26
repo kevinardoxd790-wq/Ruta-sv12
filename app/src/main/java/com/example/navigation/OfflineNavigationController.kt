@@ -29,18 +29,13 @@ import com.example.map.OfflineRouteResult
 import com.example.map.OsmHazardPoint
 import com.example.map.OsmRoadAlerts
 import com.example.map.RouteProfile
+import com.example.map.RouteRoadLevel
 import com.example.ui.ArrivalSharePrompt
 import com.example.ui.CrosshairTarget
 import com.example.ui.CursorDisplayPosition
 import com.example.ui.MainUiState
 import com.example.ui.MapFocusTarget
 import com.example.ui.RouteOverviewBounds
-import com.example.ui.components.RutaSvMascot
-import android.media.AudioManager
-import android.media.ToneGenerator
-import com.example.ui.SpeedAlertOptions
-import com.example.ui.VehicleMarkerColor
-import com.example.ui.VehicleMarkerStyle
 import com.example.ui.SelectedPoint
 import com.example.util.CoordinateParseResult
 import com.example.util.CoordinateParser
@@ -126,6 +121,9 @@ class OfflineNavigationController private constructor(context: Context) {
     private var lastRoadLookupElapsedMs: Long = 0L
     private var lastReliableHeadingDeg: Float? = null
     private var lastReliableHeadingElapsedMs: Long = 0L
+    private var cachedCumDistRouteRef: OfflineRouteResult? = null
+    private var cachedCumDist: DoubleArray = DoubleArray(0)
+    private var lastSpokenLevelCueKey: String? = null
     private var allowEmptyBackupOverwrite: Boolean = false
     @Volatile
     private var trafficSignalsLat: DoubleArray = DoubleArray(0)
@@ -140,17 +138,11 @@ class OfflineNavigationController private constructor(context: Context) {
     private var tripProfile: RouteProfile = RouteProfile.CAR
     private var tripStartedElapsedMs: Long = 0L
     private var tripHadReroute: Boolean = false
-    private var lastSpeedBeepElapsedMs: Long = 0L
 
     init {
         _uiState.update {
             it.copy(
-                userNickname = loadUserNickname(appContext),
-                selectedMascot = loadSelectedMascot(appContext),
-                vehicleMarkerStyle = loadVehicleMarkerStyle(appContext),
-                vehicleMarkerColor = loadVehicleMarkerColor(appContext),
-                speedAlertEnabled = loadSpeedAlertEnabled(appContext),
-                speedAlertOffsetKmh = loadSpeedAlertOffsetKmh(appContext)
+                userNickname = loadUserNickname(appContext)
             )
         }
         startBackupSync()
@@ -288,13 +280,22 @@ class OfflineNavigationController private constructor(context: Context) {
                 val updatedState = _uiState.updateAndGet { state ->
                     val route = state.routeResult
                     val prevCursor = state.cursorPosition
+                    val effectiveHeading = resolveEffectiveDepartureBearing(
+                        gps = pos,
+                        lastReliableHeadingDeg = lastReliableHeadingDeg,
+                        lastReliableHeadingElapsedMs = lastReliableHeadingElapsedMs,
+                        nowElapsedMs = SystemClock.elapsedRealtime(),
+                        profile = state.selectedProfile,
+                        isReroute = true
+                    )
                     val snap = if (route != null) {
                         RouteGeometry.analyzePositionOnRoute(
                             lat = pos.latitude,
                             lon = pos.longitude,
                             route = route,
                             previousSegmentIndex = if (prevCursor?.isSnappedToRoute == true) prevCursor.nearestSegmentIndex else null,
-                            previousProgressMeters = if (prevCursor?.isSnappedToRoute == true) prevCursor.distanceAlongRouteMeters else null
+                            previousProgressMeters = if (prevCursor?.isSnappedToRoute == true) prevCursor.distanceAlongRouteMeters else null,
+                            headingDegrees = effectiveHeading
                         )
                     } else {
                         null
@@ -394,7 +395,25 @@ class OfflineNavigationController private constructor(context: Context) {
                         null
                     }
 
-                    updatedNav.copy(activeRoadAlert = computedAlert)
+                    val levelCue = if (updatedNav.isNavigating && snapped && route != null && snap != null && route.levelSpans.isNotEmpty()) {
+                        if (cachedCumDistRouteRef !== route) {
+                            cachedCumDistRouteRef = route
+                            cachedCumDist = RouteGeometry.computeCumulativeDistances(route.routePoints)
+                        }
+                        RouteGeometry.evaluateRouteLevelCue(
+                            route = route,
+                            cumulativeDistances = cachedCumDist,
+                            currentProgressMeters = snap.distanceAlongRouteMeters,
+                            lookAheadMeters = 130.0
+                        )
+                    } else {
+                        null
+                    }
+
+                    updatedNav.copy(
+                        activeRoadAlert = computedAlert,
+                        currentRoadLevelCue = levelCue
+                    )
                 }
 
                 voiceNavigator.onNavigationProgress(
@@ -413,25 +432,38 @@ class OfflineNavigationController private constructor(context: Context) {
                         isVoiceEnabled = updatedState.isVoiceEnabled
                     )
                 }
+                val levelCue = updatedState.currentRoadLevelCue
+                if (levelCue != null && updatedState.isNavigating && updatedState.routeResult != null) {
+                    val cueKey = "level_${updatedState.routeResult.hashCode()}_${levelCue.spanKey}_${levelCue.level.name}"
+                    if (cueKey != lastSpokenLevelCueKey && (!levelCue.isApproaching || levelCue.distanceMeters <= 110.0)) {
+                        lastSpokenLevelCueKey = cueKey
+                        val phrase = when (levelCue.level) {
+                            RouteRoadLevel.TUNNEL -> if (levelCue.isApproaching) {
+                                "Más adelante, sigue por abajo en el paso a desnivel."
+                            } else {
+                                "Sigue por abajo en el paso a desnivel."
+                            }
+                            RouteRoadLevel.BRIDGE -> if (levelCue.isApproaching) {
+                                "Más adelante, sube por el paso a desnivel."
+                            } else {
+                                "Continúa por arriba en el puente."
+                            }
+                            RouteRoadLevel.NORMAL -> ""
+                        }
+                        if (phrase.isNotEmpty()) {
+                            voiceNavigator.speakAutomaticAlert(
+                                alertKey = cueKey,
+                                phrase = phrase,
+                                isVoiceEnabled = updatedState.isVoiceEnabled
+                            )
+                        }
+                    }
+                } else if (!updatedState.isNavigating) {
+                    lastSpokenLevelCueKey = null
+                }
 
                 if (updatedState.isNavigating && updatedState.manualOrigin == null) {
                     recordTripBreadcrumb(pos)
-                }
-
-                if (updatedState.isNavigating &&
-                    updatedState.speedAlertEnabled &&
-                    updatedState.isVoiceEnabled &&
-                    updatedState.selectedProfile.isMotorized
-                ) {
-                    val limit = updatedState.currentSpeedLimitKmh
-                    val curSpeedKmh = kotlin.math.round(pos.speedMps * 3.6f).toInt().coerceAtLeast(0)
-                    if (limit != null && curSpeedKmh > limit + updatedState.speedAlertOffsetKmh) {
-                        val nowElapsed = SystemClock.elapsedRealtime()
-                        if (nowElapsed - lastSpeedBeepElapsedMs >= SPEED_ALERT_BEEP_COOLDOWN_MS) {
-                            lastSpeedBeepElapsedMs = nowElapsed
-                            playGentleSpeedAlertBeep()
-                        }
-                    }
                 }
 
                 if (shouldTriggerArrivalPrompt) {
@@ -800,7 +832,20 @@ class OfflineNavigationController private constructor(context: Context) {
                         ) {
                             return@updateAndGet state
                         }
-                        val snap = RouteGeometry.analyzePositionOnRoute(gps.latitude, gps.longitude, newRoute)
+                        val heading = resolveEffectiveDepartureBearing(
+                            gps = gps,
+                            lastReliableHeadingDeg = lastReliableHeadingDeg,
+                            lastReliableHeadingElapsedMs = lastReliableHeadingElapsedMs,
+                            nowElapsedMs = SystemClock.elapsedRealtime(),
+                            profile = state.selectedProfile,
+                            isReroute = true
+                        )
+                        val snap = RouteGeometry.analyzePositionOnRoute(
+                            gps.latitude,
+                            gps.longitude,
+                            newRoute,
+                            headingDegrees = heading
+                        )
                         val snapped = snap.distanceToRouteMeters <= SNAP_TO_ROUTE_MAX_METERS
                         val cursor = CursorDisplayPosition(
                             latitude = if (snapped) snap.snappedLat else gps.latitude,
@@ -1138,8 +1183,21 @@ class OfflineNavigationController private constructor(context: Context) {
                     val route = routes.first()
                     val latest = _uiState.updateAndGet { current ->
                         val gps = current.gpsPosition
+                        val heading = resolveEffectiveDepartureBearing(
+                            gps = gps,
+                            lastReliableHeadingDeg = lastReliableHeadingDeg,
+                            lastReliableHeadingElapsedMs = lastReliableHeadingElapsedMs,
+                            nowElapsedMs = SystemClock.elapsedRealtime(),
+                            profile = current.selectedProfile,
+                            isReroute = true
+                        )
                         val snap = if (gps != null) {
-                            RouteGeometry.analyzePositionOnRoute(gps.latitude, gps.longitude, route)
+                            RouteGeometry.analyzePositionOnRoute(
+                                gps.latitude,
+                                gps.longitude,
+                                route,
+                                headingDegrees = heading
+                            )
                         } else null
                         val snapped = snap != null && snap.distanceToRouteMeters <= SNAP_TO_ROUTE_MAX_METERS
                         val updatedCursor = if (gps != null) {
@@ -1238,8 +1296,21 @@ class OfflineNavigationController private constructor(context: Context) {
                 return@updateAndGet current
             }
             val gps = current.gpsPosition
+            val heading = resolveEffectiveDepartureBearing(
+                gps = gps,
+                lastReliableHeadingDeg = lastReliableHeadingDeg,
+                lastReliableHeadingElapsedMs = lastReliableHeadingElapsedMs,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+                profile = current.selectedProfile,
+                isReroute = true
+            )
             val snap = if (gps != null) {
-                RouteGeometry.analyzePositionOnRoute(gps.latitude, gps.longitude, chosen)
+                RouteGeometry.analyzePositionOnRoute(
+                    gps.latitude,
+                    gps.longitude,
+                    chosen,
+                    headingDegrees = heading
+                )
             } else null
             val snapped = snap != null && snap.distanceToRouteMeters <= SNAP_TO_ROUTE_MAX_METERS
             val updatedCursor = if (gps != null) {
@@ -1348,7 +1419,8 @@ class OfflineNavigationController private constructor(context: Context) {
         clearTripRecording()
         voiceNavigator.resetRouteState()
         latestTileHazards = emptyList()
-        _uiState.update { it.copy(isNavigating = false, activeRoadAlert = null) }
+        lastSpokenLevelCueKey = null
+        _uiState.update { it.copy(isNavigating = false, activeRoadAlert = null, currentRoadLevelCue = null) }
     }
 
     fun clearRoute() {
@@ -1360,6 +1432,7 @@ class OfflineNavigationController private constructor(context: Context) {
         consecutiveOffRouteFixes = 0
         clearTripRecording()
         latestTileHazards = emptyList()
+        lastSpokenLevelCueKey = null
         voiceNavigator.resetRouteState()
         _uiState.update {
             it.copy(
@@ -1373,6 +1446,7 @@ class OfflineNavigationController private constructor(context: Context) {
                 showRouteOptionsSheet = false,
                 arrivalSharePrompt = null,
                 activeRoadAlert = null,
+                currentRoadLevelCue = null,
                 remainingDistanceMeters = 0.0,
                 remainingTimeMillis = 0L,
                 intermediateStops = emptyList()
@@ -1823,37 +1897,6 @@ class OfflineNavigationController private constructor(context: Context) {
         }
     }
 
-    fun setSelectedMascot(mascot: RutaSvMascot) {
-        saveSelectedMascot(appContext, mascot)
-        _uiState.update {
-            it.copy(
-                selectedMascot = mascot,
-                pendingMessage = "Mascota actualizada: ${mascot.label}"
-            )
-        }
-    }
-
-    fun setVehicleMarkerStyle(style: VehicleMarkerStyle) {
-        saveVehicleMarkerStyle(appContext, style)
-        _uiState.update { it.copy(vehicleMarkerStyle = style) }
-    }
-
-    fun setVehicleMarkerColor(color: VehicleMarkerColor) {
-        saveVehicleMarkerColor(appContext, color)
-        _uiState.update { it.copy(vehicleMarkerColor = color) }
-    }
-
-    fun setSpeedAlertEnabled(enabled: Boolean) {
-        saveSpeedAlertEnabled(appContext, enabled)
-        _uiState.update { it.copy(speedAlertEnabled = enabled) }
-    }
-
-    fun setSpeedAlertOffsetKmh(offsetKmh: Int) {
-        val safe = offsetKmh.coerceIn(5, 25)
-        saveSpeedAlertOffsetKmh(appContext, safe)
-        _uiState.update { it.copy(speedAlertOffsetKmh = safe) }
-    }
-
     fun startAddStopOnMap() {
         val state = _uiState.value
         if (state.destination == null) return
@@ -1922,20 +1965,6 @@ class OfflineNavigationController private constructor(context: Context) {
         _uiState.update { it.copy(intermediateStops = emptyList()) }
         if (hadStops && _uiState.value.destination != null) {
             calculateCurrentRoute()
-        }
-    }
-
-    private fun playGentleSpeedAlertBeep() {
-        scope.launch(Dispatchers.Default) {
-            runCatching {
-                val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 65)
-                try {
-                    tone.startTone(ToneGenerator.TONE_PROP_BEEP, 180)
-                    delay(220L)
-                } finally {
-                    tone.release()
-                }
-            }
         }
     }
 
@@ -2024,15 +2053,9 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val CURRENT_POI_INDEX_VERSION = 3
         private const val KEY_SEEN_RELEASE_NOTES_VERSION = "seen_release_notes_version_r2"
         private const val KEY_USER_NICKNAME = "user_nickname"
-        private const val KEY_SELECTED_MASCOT = "selected_mascot"
-        private const val KEY_VEHICLE_STYLE = "vehicle_marker_style"
-        private const val KEY_VEHICLE_COLOR = "vehicle_marker_color"
-        private const val KEY_SPEED_ALERT_ENABLED = "speed_alert_enabled"
-        private const val KEY_SPEED_ALERT_OFFSET_KMH = "speed_alert_offset_kmh"
-        private const val SPEED_ALERT_BEEP_COOLDOWN_MS = 12_000L
         const val MAX_INTERMEDIATE_STOPS = 3
         private const val MAX_NICKNAME_LENGTH = 24
-        const val APP_RELEASE_VERSION = "1.21"
+        const val APP_RELEASE_VERSION = "1.22"
 
         internal fun sanitizeUserNickname(raw: String): String =
             raw.replace("\n", " ")
@@ -2051,66 +2074,6 @@ class OfflineNavigationController private constructor(context: Context) {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_USER_NICKNAME, clean)
-                .apply()
-        }
-
-        internal fun loadSelectedMascot(context: Context): RutaSvMascot {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            return RutaSvMascot.fromId(prefs.getString(KEY_SELECTED_MASCOT, RutaSvMascot.JALAPENO.id))
-        }
-
-        internal fun saveSelectedMascot(context: Context, mascot: RutaSvMascot) {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_SELECTED_MASCOT, mascot.id)
-                .apply()
-        }
-
-        internal fun loadVehicleMarkerStyle(context: Context): VehicleMarkerStyle {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            return VehicleMarkerStyle.fromId(prefs.getString(KEY_VEHICLE_STYLE, VehicleMarkerStyle.ARROW.id))
-        }
-
-        internal fun saveVehicleMarkerStyle(context: Context, style: VehicleMarkerStyle) {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_VEHICLE_STYLE, style.id)
-                .apply()
-        }
-
-        internal fun loadVehicleMarkerColor(context: Context): VehicleMarkerColor {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            return VehicleMarkerColor.fromId(prefs.getString(KEY_VEHICLE_COLOR, VehicleMarkerColor.BLUE.id))
-        }
-
-        internal fun saveVehicleMarkerColor(context: Context, color: VehicleMarkerColor) {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putString(KEY_VEHICLE_COLOR, color.id)
-                .apply()
-        }
-
-        internal fun loadSpeedAlertEnabled(context: Context): Boolean {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            return prefs.getBoolean(KEY_SPEED_ALERT_ENABLED, true)
-        }
-
-        internal fun saveSpeedAlertEnabled(context: Context, enabled: Boolean) {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_SPEED_ALERT_ENABLED, enabled)
-                .apply()
-        }
-
-        internal fun loadSpeedAlertOffsetKmh(context: Context): Int {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            return prefs.getInt(KEY_SPEED_ALERT_OFFSET_KMH, SpeedAlertOptions.DEFAULT_OFFSET_KMH)
-        }
-
-        internal fun saveSpeedAlertOffsetKmh(context: Context, offsetKmh: Int) {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putInt(KEY_SPEED_ALERT_OFFSET_KMH, offsetKmh)
                 .apply()
         }
 

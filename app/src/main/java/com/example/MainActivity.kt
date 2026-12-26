@@ -16,7 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
@@ -33,7 +34,6 @@ import com.example.data.local.OfflineBackupManager
 import com.example.navigation.OfflineNavigationController
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppInfoDialog
-import com.example.ui.components.LocalRutaSvMascot
 import com.example.ui.components.UpdateBannerOverlay
 import com.example.ui.screens.MapScreen
 import com.example.ui.screens.SavedPlacesScreen
@@ -146,13 +146,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(uiState.isNightMode) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !uiState.isNightMode
+                controller.isAppearanceLightNavigationBars = !uiState.isNightMode
+            }
+
             RutaSVTheme(darkTheme = uiState.isNightMode) {
-                CompositionLocalProvider(LocalRutaSvMascot provides uiState.selectedMascot) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = RouteMap
-                        ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = RouteMap
+                    ) {
                         composable<RouteMap> {
                             MapScreen(
                                 uiState = uiState,
@@ -276,22 +281,7 @@ class MainActivity : ComponentActivity() {
                                 manualUpdateStatusText = manualUpdateStatusText,
                                 onBack = { navController.popBackStack() },
                                 onSaveUserNickname = viewModel::setUserNickname,
-                                onSelectMascot = viewModel::setSelectedMascot,
-                                onSelectVehicleStyle = viewModel::setVehicleMarkerStyle,
-                                onSelectVehicleColor = viewModel::setVehicleMarkerColor,
-                                onSetSpeedAlertEnabled = viewModel::setSpeedAlertEnabled,
-                                onSetSpeedAlertOffsetKmh = viewModel::setSpeedAlertOffsetKmh,
                                 onSelectProfile = viewModel::selectProfile,
-                                onGoHomeOrWork = { isWork ->
-                                    viewModel.onHomeOrWorkQuickClick(isWork)
-                                    navController.popBackStack()
-                                },
-                                onSelectHomeOrWorkOnMap = { isWork ->
-                                    viewModel.startSelectHomeOrWork(isWork)
-                                    navController.popBackStack()
-                                },
-                                onUseGpsForHomeOrWork = viewModel::saveCurrentGpsAsHomeOrWork,
-                                onDeletePlace = viewModel::deleteSavedPlace,
                                 onOpenSavedPlaces = { navController.navigate(RouteSavedPlaces) },
                                 onToggleNightMode = viewModel::toggleNightMode,
                                 onToggleVoice = viewModel::toggleVoiceGuidance,
@@ -339,7 +329,6 @@ class MainActivity : ComponentActivity() {
                             },
                             modifier = Modifier.align(Alignment.TopCenter)
                         )
-                    }
                     }
                 }
             }
@@ -549,12 +538,6 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
-            "com.example.rutasv.SHORTCUT_HOME" -> {
-                viewModel.onHomeOrWorkQuickClick(isWork = false)
-            }
-            "com.example.rutasv.SHORTCUT_WORK" -> {
-                viewModel.onHomeOrWorkQuickClick(isWork = true)
-            }
             Intent.ACTION_VIEW -> {
                 intent.dataString?.let { viewModel.onIncomingTextOrUri(it) }
             }

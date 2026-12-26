@@ -2,6 +2,8 @@ package com.example.util
 
 import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineRouteResult
+import com.example.map.RouteLevelSpan
+import com.example.map.RouteRoadLevel
 import org.mapsforge.core.model.LatLong
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -28,6 +30,18 @@ data class RouteSample(
     val distanceAlongRouteMeters: Double
 )
 
+data class LeveledRouteSegment(
+    val level: RouteRoadLevel,
+    val points: List<LatLong>
+)
+
+data class RouteLevelCue(
+    val level: RouteRoadLevel,
+    val isApproaching: Boolean,
+    val distanceMeters: Double,
+    val spanKey: Int
+)
+
 object RouteGeometry {
 
     fun computeCumulativeDistances(points: List<LatLong>): DoubleArray {
@@ -51,7 +65,8 @@ object RouteGeometry {
         lon: Double,
         route: OfflineRouteResult,
         previousSegmentIndex: Int? = null,
-        previousProgressMeters: Double? = null
+        previousProgressMeters: Double? = null,
+        headingDegrees: Float? = null
     ): RouteSnapAnalysis {
         val points = route.routePoints
         if (points.isEmpty()) {
@@ -92,6 +107,7 @@ object RouteGeometry {
         val metersPerDegLon = (111_320.0 * cos(Math.toRadians(lat))).coerceAtLeast(1000.0)
 
         var bestDistSq = Double.MAX_VALUE
+        var bestScore = Double.MAX_VALUE
         var bestSnapLat = points[0].latitude
         var bestSnapLon = points[0].longitude
         var bestSegIdx = 0
@@ -99,12 +115,14 @@ object RouteGeometry {
         var bestBearing = 0f
 
         var fwdDistSq = Double.MAX_VALUE
+        var fwdScore = Double.MAX_VALUE
         var fwdSnapLat = points[0].latitude
         var fwdSnapLon = points[0].longitude
         var fwdSegIdx = -1
         var fwdT = 0.0
         var fwdBearing = 0f
 
+        val validHeading = headingDegrees?.takeIf { it.isFinite() }
         val minForwardSeg = previousSegmentIndex?.coerceIn(0, points.size - 2) ?: 0
 
         for (i in 0 until points.size - 1) {
@@ -128,23 +146,40 @@ object RouteGeometry {
             val px = ax + t * dx
             val py = ay + t * dy
             val distSq = px * px + py * py
+            val dist = sqrt(distSq)
+            val segBearing = bearingDegrees(a.latitude, a.longitude, b.latitude, b.longitude)
 
-            if (distSq < bestDistSq) {
+            // At overpasses/underpasses (stacked or crossing streets), horizontal distance alone
+            // cannot distinguish the lower collector road from the upper main road. Penalize
+            // segments whose bearing diverges from the user's travel heading while preserving
+            // the true physical distance for off-route detection.
+            val headingPenalty = if (validHeading != null && dist <= 45.0) {
+                computeHeadingMismatchPenaltyMeters(validHeading, segBearing)
+            } else {
+                0.0
+            }
+            val candidateScore = dist + headingPenalty
+
+            if (candidateScore < bestScore || (candidateScore == bestScore && distSq < bestDistSq)) {
+                bestScore = candidateScore
                 bestDistSq = distSq
                 bestSegIdx = i
                 bestT = t
                 bestSnapLat = a.latitude + t * (b.latitude - a.latitude)
                 bestSnapLon = a.longitude + t * (b.longitude - a.longitude)
-                bestBearing = bearingDegrees(a.latitude, a.longitude, b.latitude, b.longitude)
+                bestBearing = segBearing
             }
 
-            if (previousSegmentIndex != null && i >= minForwardSeg && distSq < fwdDistSq) {
+            if (previousSegmentIndex != null && i >= minForwardSeg &&
+                (candidateScore < fwdScore || (candidateScore == fwdScore && distSq < fwdDistSq))
+            ) {
+                fwdScore = candidateScore
                 fwdDistSq = distSq
                 fwdSegIdx = i
                 fwdT = t
                 fwdSnapLat = a.latitude + t * (b.latitude - a.latitude)
                 fwdSnapLon = a.longitude + t * (b.longitude - a.longitude)
-                fwdBearing = bearingDegrees(a.latitude, a.longitude, b.latitude, b.longitude)
+                fwdBearing = segBearing
             }
         }
 
@@ -156,7 +191,8 @@ object RouteGeometry {
             fwdSegIdx >= 0 &&
             bestSegIdx < minForwardSeg &&
             fwdDist <= 35.0 &&
-            (fwdDist - bestDist) <= 15.0
+            (fwdDist - bestDist) <= 15.0 &&
+            (fwdScore - bestScore) <= 18.0
 
         val chosenSegIdx = if (useForward) fwdSegIdx else bestSegIdx
         val chosenT = if (useForward) fwdT else bestT
@@ -288,6 +324,132 @@ object RouteGeometry {
             remaining.add(points.last())
         }
         return remaining
+    }
+
+    /**
+     * Splits the remaining portion of the route starting at [startDistanceMeters] into contiguous
+     * NORMAL / BRIDGE / TUNNEL polylines so underpasses render dashed underneath crossing streets
+     * and bridges/overpasses render elevated on top without straight connector artifacts.
+     */
+    fun buildRemainingLeveledSegments(
+        points: List<LatLong>,
+        cumulativeDistances: DoubleArray,
+        levelSpans: List<RouteLevelSpan>,
+        startDistanceMeters: Double
+    ): List<LeveledRouteSegment> {
+        if (points.size < 2 || cumulativeDistances.size != points.size) return emptyList()
+        val total = cumulativeDistances.last()
+        if (startDistanceMeters >= total - 0.3) return emptyList()
+
+        if (levelSpans.isEmpty()) {
+            val pts = buildRemainingPolylineFromDistance(points, cumulativeDistances, startDistanceMeters)
+            return if (pts.size >= 2) listOf(LeveledRouteSegment(RouteRoadLevel.NORMAL, pts)) else emptyList()
+        }
+
+        val edgeCount = points.size - 1
+        val edgeLevels = Array(edgeCount) { RouteRoadLevel.NORMAL }
+        for (span in levelSpans) {
+            val from = span.fromPointIndex.coerceIn(0, edgeCount - 1)
+            val toExclusive = span.toPointIndex.coerceIn(0, edgeCount)
+            for (e in from until toExclusive) {
+                edgeLevels[e] = span.level
+            }
+        }
+
+        val start = samplePointAtDistance(points, cumulativeDistances, startDistanceMeters, 0.0)
+        val startEdge = start.segmentIndex.coerceIn(0, edgeCount - 1)
+        val startPoint = LatLong(start.latitude, start.longitude)
+
+        val segments = ArrayList<LeveledRouteSegment>()
+        var currentLevel = edgeLevels[startEdge]
+        var currentPoints = ArrayList<LatLong>()
+        currentPoints.add(startPoint)
+
+        for (e in startEdge until edgeCount) {
+            val lvl = edgeLevels[e]
+            val edgeEnd = points[e + 1]
+            if (lvl != currentLevel) {
+                if (currentPoints.size >= 2) {
+                    segments.add(LeveledRouteSegment(currentLevel, currentPoints))
+                }
+                val bridgeStart = currentPoints.last()
+                currentLevel = lvl
+                currentPoints = ArrayList()
+                currentPoints.add(bridgeStart)
+            }
+            val prev = currentPoints.last()
+            val isDup = abs(edgeEnd.latitude - prev.latitude) < 1e-7 &&
+                abs(edgeEnd.longitude - prev.longitude) < 1e-7
+            if (!isDup || e == edgeCount - 1) {
+                currentPoints.add(edgeEnd)
+            }
+        }
+
+        if (currentPoints.size >= 2) {
+            segments.add(LeveledRouteSegment(currentLevel, currentPoints))
+        }
+        return segments
+    }
+
+    /**
+     * Evaluates whether the driver is currently inside or approaching a bridge/overpass or
+     * tunnel/underpass span along [route] within [lookAheadMeters].
+     */
+    fun evaluateRouteLevelCue(
+        route: OfflineRouteResult,
+        cumulativeDistances: DoubleArray,
+        currentProgressMeters: Double,
+        lookAheadMeters: Double = 130.0
+    ): RouteLevelCue? {
+        val spans = route.levelSpans
+        if (spans.isEmpty() || cumulativeDistances.size != route.routePoints.size || route.routePoints.size < 2) {
+            return null
+        }
+        val maxIdx = cumulativeDistances.lastIndex
+        // First check if currently inside a bridge/tunnel span
+        for (idx in spans.indices) {
+            val span = spans[idx]
+            val startDist = cumulativeDistances[span.fromPointIndex.coerceIn(0, maxIdx)]
+            val endDist = cumulativeDistances[span.toPointIndex.coerceIn(0, maxIdx)]
+            if (currentProgressMeters in startDist..endDist && (endDist - startDist) >= 8.0) {
+                return RouteLevelCue(
+                    level = span.level,
+                    isApproaching = false,
+                    distanceMeters = (endDist - currentProgressMeters).coerceAtLeast(0.0),
+                    spanKey = idx
+                )
+            }
+        }
+        // Otherwise check upcoming span within lookAheadMeters
+        var bestUpcoming: RouteLevelCue? = null
+        for (idx in spans.indices) {
+            val span = spans[idx]
+            val startDist = cumulativeDistances[span.fromPointIndex.coerceIn(0, maxIdx)]
+            val endDist = cumulativeDistances[span.toPointIndex.coerceIn(0, maxIdx)]
+            if ((endDist - startDist) < 12.0) continue
+            val ahead = startDist - currentProgressMeters
+            if (ahead > 0.0 && ahead <= lookAheadMeters) {
+                if (bestUpcoming == null || ahead < bestUpcoming.distanceMeters) {
+                    bestUpcoming = RouteLevelCue(
+                        level = span.level,
+                        isApproaching = true,
+                        distanceMeters = ahead,
+                        spanKey = idx
+                    )
+                }
+            }
+        }
+        return bestUpcoming
+    }
+
+    internal fun computeHeadingMismatchPenaltyMeters(headingDeg: Float, segmentBearingDeg: Float): Double {
+        val diff = shortestAngleDiffDegrees(headingDeg, segmentBearingDeg)
+        return when {
+            diff <= 35f -> 0.0
+            diff <= 70f -> ((diff - 35f) / 35f) * 10.0
+            diff <= 115f -> 18.0
+            else -> 26.0
+        }
     }
 
     private fun findSegmentIndexForDistance(cumulativeDistances: DoubleArray, d: Double): Int {

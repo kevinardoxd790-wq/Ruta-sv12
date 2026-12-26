@@ -4,10 +4,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.RouteHistoryEntity
 import com.example.map.RouteProfile
-import com.example.navigation.OfflineNavigationController
-import com.example.ui.SpeedAlertOptions
-import com.example.ui.VehicleMarkerColor
-import com.example.ui.VehicleMarkerStyle
 import com.example.util.TripStatsCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,23 +53,5 @@ class BentoFeaturesUnitTest {
         assertTrue(RouteProfile.MOTO.isMotorized)
         assertTrue(RouteProfile.CAR.isMotorized)
         assertFalse(RouteProfile.FOOT.isMotorized)
-    }
-
-    @Test
-    fun `vehicle style color and speed alert preferences persist cleanly`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals(VehicleMarkerStyle.ARROW, VehicleMarkerStyle.fromId("unknown"))
-        assertEquals(VehicleMarkerColor.BLUE, VehicleMarkerColor.fromId("unknown"))
-
-        OfflineNavigationController.saveVehicleMarkerStyle(context, VehicleMarkerStyle.MOTO)
-        OfflineNavigationController.saveVehicleMarkerColor(context, VehicleMarkerColor.EMERALD)
-        OfflineNavigationController.saveSpeedAlertEnabled(context, false)
-        OfflineNavigationController.saveSpeedAlertOffsetKmh(context, 15)
-
-        assertEquals(VehicleMarkerStyle.MOTO, OfflineNavigationController.loadVehicleMarkerStyle(context))
-        assertEquals(VehicleMarkerColor.EMERALD, OfflineNavigationController.loadVehicleMarkerColor(context))
-        assertFalse(OfflineNavigationController.loadSpeedAlertEnabled(context))
-        assertEquals(15, OfflineNavigationController.loadSpeedAlertOffsetKmh(context))
-        assertTrue(SpeedAlertOptions.offsetsKmh.contains(15))
     }
 }

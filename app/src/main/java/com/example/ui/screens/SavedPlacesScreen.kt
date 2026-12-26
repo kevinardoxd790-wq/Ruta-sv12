@@ -61,11 +61,7 @@ import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SearchedLocationEntity
 import com.example.ui.MainViewModel
 import com.example.ui.components.BookmarkCartoonIcon
-import com.example.ui.components.BriefcaseCartoonIcon
-import com.example.ui.components.BuddyMood
-import com.example.ui.components.HouseCartoonIcon
 import com.example.ui.components.KeepScreenOnEffect
-import com.example.ui.components.RutaSvBuddyMascot
 import com.example.ui.theme.AppIcons
 import com.example.util.CoordinateParseResult
 import com.example.util.CoordinateParser
@@ -165,10 +161,20 @@ fun SavedPlacesScreen(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        RutaSvBuddyMascot(
-                            size = 86.dp,
-                            mood = BuddyMood.WAVING
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(72.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AppIcons.Bookmark,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(14.dp))
                         Text(
                             text = "Sin puntos guardados todavía",
@@ -203,14 +209,19 @@ fun SavedPlacesScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        val isHome = place.category.equals("Casa", ignoreCase = true) ||
-                                            place.name.equals("Casa", ignoreCase = true)
-                                        val isWork = place.category.equals("Trabajo", ignoreCase = true) ||
-                                            place.name.equals("Trabajo", ignoreCase = true)
-                                        when {
-                                            isHome -> HouseCartoonIcon(size = 26.dp)
-                                            isWork -> BriefcaseCartoonIcon(size = 26.dp)
-                                            else -> BookmarkCartoonIcon(size = 24.dp)
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = AppIcons.Bookmark,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                         Spacer(Modifier.width(8.dp))
                                         Surface(
@@ -280,10 +291,20 @@ fun SavedPlacesScreen(
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            RutaSvBuddyMascot(
-                                size = 86.dp,
-                                mood = BuddyMood.HAPPY
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.size(72.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(14.dp))
                             Text(
                                 text = "Tu historial de rutas aparecerá aquí",

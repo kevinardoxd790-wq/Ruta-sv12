@@ -249,7 +249,6 @@ fun LocationInputSheet(
                     Spacer(Modifier.height(10.dp))
                     RutaSvQuickDashboardGrid(
                         savedPlaces = savedPlaces,
-                        onQuickHomeOrWork = onQuickHomeOrWork,
                         onOpenSavedPlaces = {
                             onDismiss()
                             onOpenSavedPlaces()
@@ -258,7 +257,15 @@ fun LocationInputSheet(
                             onDismiss()
                             onOpenCrosshair()
                         },
-                        onOpenSavedPlace = onOpenSavedPlace
+                        onOpenSavedPlace = onOpenSavedPlace,
+                        onOpenContacts = {
+                            onDismiss()
+                            onOpenContacts()
+                        },
+                        onOpenCalendar = {
+                            onDismiss()
+                            onOpenCalendar()
+                        }
                     )
                     Spacer(Modifier.height(12.dp))
                     RutaSvCategoryTilesRow(
@@ -427,13 +434,9 @@ fun LocationInputSheet(
                 if (query.trim().isEmpty()) {
                     rutaSvSearchHomeSections(
                         routeHistory = routeHistory,
-                        homePlace = homePlace,
-                        workPlace = workPlace,
                         onOpenHistoryItem = onOpenHistoryItem,
                         onDeleteHistoryItem = onDeleteHistoryItem,
                         onClearHistory = onClearHistory,
-                        onStartSelectHomeOrWork = onStartSelectHomeOrWork,
-                        onOpenCrosshair = onOpenCrosshair,
                         onPasteLinkClick = {
                             val text = clipboard.getText()?.text
                             if (!text.isNullOrBlank()) {
@@ -442,9 +445,6 @@ fun LocationInputSheet(
                                 onPasteLinkClick()
                             }
                         },
-                        onOpenSavedPlaces = onOpenSavedPlaces,
-                        onOpenContacts = onOpenContacts,
-                        onOpenCalendar = onOpenCalendar,
                         keyPrefix = "sheet",
                         userNickname = userNickname
                     )

@@ -68,6 +68,18 @@ data class RouteBlockZone(
     val radiusMeters: Double = 14.0
 )
 
+enum class RouteRoadLevel {
+    NORMAL,
+    BRIDGE,
+    TUNNEL
+}
+
+data class RouteLevelSpan(
+    val fromPointIndex: Int,
+    val toPointIndex: Int,
+    val level: RouteRoadLevel
+)
+
 data class OfflineRouteResult(
     val profile: RouteProfile,
     val origin: LatLong,
@@ -78,7 +90,8 @@ data class OfflineRouteResult(
     val totalDistanceMeters: Double,
     val totalTimeMillis: Long,
     val steps: List<RouteStep>,
-    val corridorSummary: String = ""
+    val corridorSummary: String = "",
+    val levelSpans: List<RouteLevelSpan> = emptyList()
 )
 
 sealed class OfflineInitState {
@@ -770,6 +783,8 @@ class OfflineMapDataManager(private val context: Context) {
             )
         }
 
+        val levelSpans = extractRouteLevelSpans(best, routePoints.size)
+
         return OfflineRouteResult(
             profile = profile,
             origin = LatLong(startLat, startLon),
@@ -780,8 +795,35 @@ class OfflineMapDataManager(private val context: Context) {
             totalDistanceMeters = best.distance + if (tailMeters > 25.0) tailMeters else 0.0,
             totalTimeMillis = (best.time * timeScale).toLong(),
             steps = steps,
-            corridorSummary = buildCorridorSummary(steps)
+            corridorSummary = buildCorridorSummary(steps),
+            levelSpans = levelSpans
         )
+    }
+
+    private fun extractRouteLevelSpans(best: ResponsePath, pointCount: Int): List<RouteLevelSpan> {
+        if (pointCount < 2) return emptyList()
+        val details = runCatching { best.pathDetails[RoadEnvironment.KEY] }.getOrNull() ?: return emptyList()
+        if (details.isEmpty()) return emptyList()
+        val maxIdx = pointCount - 1
+        val raw = ArrayList<RouteLevelSpan>()
+        for (detail in details) {
+            val env = detail.value?.toString()?.trim()?.lowercase(Locale.ROOT) ?: continue
+            val level = when (env) {
+                "bridge" -> RouteRoadLevel.BRIDGE
+                "tunnel" -> RouteRoadLevel.TUNNEL
+                else -> continue
+            }
+            val from = detail.first.coerceIn(0, maxIdx)
+            val to = detail.last.coerceIn(0, maxIdx)
+            if (to <= from) continue
+            val prev = raw.lastOrNull()
+            if (prev != null && prev.level == level && from <= prev.toPointIndex) {
+                raw[raw.lastIndex] = prev.copy(toPointIndex = maxOf(prev.toPointIndex, to))
+            } else {
+                raw.add(RouteLevelSpan(fromPointIndex = from, toPointIndex = to, level = level))
+            }
+        }
+        return raw
     }
 
     private fun buildCorridorSummary(steps: List<RouteStep>): String {
@@ -1020,6 +1062,7 @@ class OfflineMapDataManager(private val context: Context) {
             .setProfile(profile.ghName)
             .setLocale(Locale.forLanguageTag("es"))
             .setSnapPreventions(listOf("ferry", "ford"))
+            .setPathDetails(listOf(RoadEnvironment.KEY))
 
         // Always use flexible ASTAR_BI for CAR so runtime fastest weighting + turn restrictions +
         // strict one-way/access rules are always applied (avoiding stale CH shortcuts).

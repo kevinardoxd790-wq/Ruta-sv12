@@ -41,12 +41,12 @@ import com.example.data.ElSalvadorPlaces
 import com.example.data.local.SavedPlaceEntity
 import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineRouteResult
+import com.example.map.RouteRoadLevel
 import com.example.ui.CursorDisplayPosition
 import com.example.ui.MapFocusTarget
 import com.example.ui.RouteOverviewBounds
 import com.example.ui.SelectedPoint
-import com.example.ui.VehicleMarkerColor
-import com.example.ui.VehicleMarkerStyle
+import com.example.util.LeveledRouteSegment
 import com.example.util.RouteGeometry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +54,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import org.mapsforge.core.graphics.Cap
+import org.mapsforge.core.graphics.Join
 import org.mapsforge.core.graphics.Style
 import org.mapsforge.core.model.BoundingBox
 import org.mapsforge.core.model.LatLong
@@ -123,9 +125,6 @@ fun MapsforgeMapView(
     rotateDeltaDegrees: Float = 0f,
     resetNorthNonce: Int = 0,
     isCrosshairMode: Boolean = false,
-    vehicleStyle: VehicleMarkerStyle = VehicleMarkerStyle.ARROW,
-    vehicleColorArgb: Int = VehicleMarkerColor.BLUE.argb,
-    selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO,
     intermediateStops: List<SelectedPoint> = emptyList(),
     tileCacheName: String = "sv_tile_cache",
     externalMapGestures: Flow<CarMapGesture>? = null,
@@ -190,25 +189,9 @@ fun MapsforgeMapView(
             saved = createBookmarkPinBitmap(context),
             savedHome = createHousePinBitmap(context),
             savedWork = createBriefcasePinBitmap(context),
-            vehicle = createWazeStraightArrowBitmap(context, VehicleMarkerColor.BLUE.argb),
+            vehicle = createWazeStraightArrowBitmap(context),
             trafficSignal = createTrafficSignalBitmap(context)
         )
-    }
-
-    val customVehicleBitmap = remember(context, vehicleStyle, vehicleColorArgb, selectedMascot) {
-        when (vehicleStyle) {
-            VehicleMarkerStyle.ARROW -> createWazeStraightArrowBitmap(context, vehicleColorArgb)
-            VehicleMarkerStyle.CAR -> createTopDownCarMarkerBitmap(context, vehicleColorArgb)
-            VehicleMarkerStyle.MOTO -> createTopDownMotoMarkerBitmap(context, vehicleColorArgb)
-            VehicleMarkerStyle.MASCOT -> createMascotBadgeMarkerBitmap(context, selectedMascot, vehicleColorArgb)
-        }
-    }
-
-    LaunchedEffect(overlayHolderRef, mapViewRef, customVehicleBitmap) {
-        val holder = overlayHolderRef ?: return@LaunchedEffect
-        val mv = mapViewRef ?: return@LaunchedEffect
-        holder.vehicleMarker.bitmap = customVehicleBitmap
-        mv.layerManager.redrawLayers()
     }
 
     LaunchedEffect(context, overlayHolderRef, mapViewRef) {
@@ -251,8 +234,7 @@ fun MapsforgeMapView(
             tileCacheRef?.purge()
         }
         if (holder != null) {
-            holder.outlinePaint.color = if (isNightMode) 0xFF0C4A6E.toInt() else 0xFF3B0764.toInt()
-            holder.routePaint.color = if (isNightMode) 0xFF38BDF8.toInt() else 0xFF7C2AE8.toInt()
+            holder.leveledRouteLayer.updatePalette(isNightMode)
             holder.altRouteOutlinePaint.color = if (isNightMode) 0xAA1E293B.toInt() else 0xAA475569.toInt()
             holder.altRoutePaint.color = if (isNightMode) 0xBB64748B.toInt() else 0xCC94A3B8.toInt()
         }
@@ -474,16 +456,16 @@ fun MapsforgeMapView(
         val currentCursor = cursorPosition
         if (routeResult != null && routeResult.routePoints.size >= 2) {
             if (currentCursor == null || !currentCursor.isSnappedToRoute) {
-                holder.outlinePolyline.setPoints(routeResult.routePoints)
-                holder.routePolyline.setPoints(routeResult.routePoints)
-                holder.outlinePolyline.isVisible = true
-                holder.routePolyline.isVisible = true
+                val fullSegments = RouteGeometry.buildRemainingLeveledSegments(
+                    points = routeResult.routePoints,
+                    cumulativeDistances = cumulativeDistances,
+                    levelSpans = routeResult.levelSpans,
+                    startDistanceMeters = 0.0
+                )
+                holder.leveledRouteLayer.updateSegments(fullSegments)
             }
         } else {
-            holder.outlinePolyline.setPoints(emptyList())
-            holder.routePolyline.setPoints(emptyList())
-            holder.outlinePolyline.isVisible = false
-            holder.routePolyline.isVisible = false
+            holder.leveledRouteLayer.updateSegments(emptyList())
         }
 
         animState.forceRenderDirty = true
@@ -737,27 +719,21 @@ fun MapsforgeMapView(
                         holder.accuracyCircle.isVisible = true
 
                         if (activeSnapped && route != null) {
-                            val remainingPts = RouteGeometry.buildRemainingPolylineFromDistance(
+                            val leveledSegments = RouteGeometry.buildRemainingLeveledSegments(
                                 points = route.routePoints,
                                 cumulativeDistances = cumDist,
+                                levelSpans = route.levelSpans,
                                 startDistanceMeters = trimDistance
                             )
-                            if (remainingPts.size >= 2) {
-                                holder.outlinePolyline.setPoints(remainingPts)
-                                holder.routePolyline.setPoints(remainingPts)
-                                holder.outlinePolyline.isVisible = true
-                                holder.routePolyline.isVisible = true
-                            } else {
-                                holder.outlinePolyline.setPoints(emptyList())
-                                holder.routePolyline.setPoints(emptyList())
-                                holder.outlinePolyline.isVisible = false
-                                holder.routePolyline.isVisible = false
-                            }
+                            holder.leveledRouteLayer.updateSegments(leveledSegments)
                         } else if (route != null && route.routePoints.size >= 2) {
-                            holder.outlinePolyline.setPoints(route.routePoints)
-                            holder.routePolyline.setPoints(route.routePoints)
-                            holder.outlinePolyline.isVisible = true
-                            holder.routePolyline.isVisible = true
+                            val fullSegments = RouteGeometry.buildRemainingLeveledSegments(
+                                points = route.routePoints,
+                                cumulativeDistances = cumDist,
+                                levelSpans = route.levelSpans,
+                                startDistanceMeters = 0.0
+                            )
+                            holder.leveledRouteLayer.updateSegments(fullSegments)
                         }
 
                         if (isActiveDriveFollow) {
@@ -1117,16 +1093,6 @@ fun MapsforgeMapView(
                     strokeWidth = (5.8f * density.density).coerceAtLeast(10f)
                     setStyle(Style.STROKE)
                 }
-                val outlinePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
-                    color = if (isNightMode) 0xFF0C4A6E.toInt() else 0xFF3B0764.toInt()
-                    strokeWidth = (11.5f * density.density).coerceAtLeast(22f)
-                    setStyle(Style.STROKE)
-                }
-                val routePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
-                    color = if (isNightMode) 0xFF38BDF8.toInt() else 0xFF7C2AE8.toInt()
-                    strokeWidth = (8.0f * density.density).coerceAtLeast(14f)
-                    setStyle(Style.STROKE)
-                }
                 val tailPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
                     color = 0xFFF59E0B.toInt()
                     strokeWidth = 9f
@@ -1155,12 +1121,7 @@ fun MapsforgeMapView(
                 val altRoute2Polyline = Polyline(altRoutePaint, AndroidGraphicFactory.INSTANCE).apply {
                     isVisible = false
                 }
-                val outlinePolyline = Polyline(outlinePaint, AndroidGraphicFactory.INSTANCE).apply {
-                    isVisible = false
-                }
-                val routePolyline = Polyline(routePaint, AndroidGraphicFactory.INSTANCE).apply {
-                    isVisible = false
-                }
+                val leveledRouteLayer = LeveledRouteLayer(density.density, isNightMode)
                 val offRoadTailPolyline = Polyline(tailPaint, AndroidGraphicFactory.INSTANCE).apply {
                     isVisible = false
                 }
@@ -1202,15 +1163,12 @@ fun MapsforgeMapView(
                 val holder = MapOverlayHolder(
                     altRouteOutlinePaint = altRouteOutlinePaint,
                     altRoutePaint = altRoutePaint,
-                    outlinePaint = outlinePaint,
-                    routePaint = routePaint,
+                    leveledRouteLayer = leveledRouteLayer,
                     trafficSignalsLayer = trafficSignalsLayer,
                     altRoute1OutlinePolyline = altRoute1OutlinePolyline,
                     altRoute1Polyline = altRoute1Polyline,
                     altRoute2OutlinePolyline = altRoute2OutlinePolyline,
                     altRoute2Polyline = altRoute2Polyline,
-                    outlinePolyline = outlinePolyline,
-                    routePolyline = routePolyline,
                     offRoadTailPolyline = offRoadTailPolyline,
                     accuracyCircle = accuracyCircle,
                     vehicleMarker = vehicleMarker,
@@ -1225,8 +1183,7 @@ fun MapsforgeMapView(
                 layers.add(altRoute1Polyline)
                 layers.add(altRoute2OutlinePolyline)
                 layers.add(altRoute2Polyline)
-                layers.add(outlinePolyline)
-                layers.add(routePolyline)
+                layers.add(leveledRouteLayer)
                 layers.add(offRoadTailPolyline)
                 layers.add(accuracyCircle)
                 layers.add(vehicleMarker)
@@ -1273,15 +1230,12 @@ private class AnimDriveState {
 private class MapOverlayHolder(
     val altRouteOutlinePaint: org.mapsforge.core.graphics.Paint,
     val altRoutePaint: org.mapsforge.core.graphics.Paint,
-    val outlinePaint: org.mapsforge.core.graphics.Paint,
-    val routePaint: org.mapsforge.core.graphics.Paint,
+    val leveledRouteLayer: LeveledRouteLayer,
     val trafficSignalsLayer: TrafficSignalsLayer,
     val altRoute1OutlinePolyline: Polyline,
     val altRoute1Polyline: Polyline,
     val altRoute2OutlinePolyline: Polyline,
     val altRoute2Polyline: Polyline,
-    val outlinePolyline: Polyline,
-    val routePolyline: Polyline,
     val offRoadTailPolyline: Polyline,
     val accuracyCircle: Circle,
     val vehicleMarker: Marker,
@@ -1290,6 +1244,147 @@ private class MapOverlayHolder(
     val savedPlaceMarkers: MutableList<Marker> = mutableListOf(),
     val intermediateStopMarkers: MutableList<Marker> = mutableListOf()
 )
+
+/**
+ * Draws the active route in 3 strict Z-order passes so grade-separated roads are visually unmistakable:
+ * 1) TUNNEL / underpass ("por abajo"): dashed translucent line that reads beneath crossing streets.
+ * 2) NORMAL road: solid crisp route with dark outline.
+ * 3) BRIDGE / overpass ("por arriba"): wider elevated shadow/rail casing drawn on top of everything.
+ */
+private class LeveledRouteLayer(
+    density: Float,
+    initialNightMode: Boolean
+) : Layer() {
+    @Volatile
+    private var segments: List<LeveledRouteSegment> = emptyList()
+
+    private val tunnelOutlinePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        strokeWidth = (9.5f * density).coerceAtLeast(18f)
+        setStyle(Style.STROKE)
+        setStrokeCap(Cap.BUTT)
+        setStrokeJoin(Join.ROUND)
+        setDashPathEffect(floatArrayOf(16f * density.coerceAtLeast(1f), 11f * density.coerceAtLeast(1f)))
+    }
+    private val tunnelRoutePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        strokeWidth = (6.8f * density).coerceAtLeast(12f)
+        setStyle(Style.STROKE)
+        setStrokeCap(Cap.BUTT)
+        setStrokeJoin(Join.ROUND)
+        setDashPathEffect(floatArrayOf(16f * density.coerceAtLeast(1f), 11f * density.coerceAtLeast(1f)))
+    }
+    private val normalOutlinePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        strokeWidth = (11.5f * density).coerceAtLeast(22f)
+        setStyle(Style.STROKE)
+        setStrokeCap(Cap.ROUND)
+        setStrokeJoin(Join.ROUND)
+    }
+    private val normalRoutePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        strokeWidth = (8.0f * density).coerceAtLeast(14f)
+        setStyle(Style.STROKE)
+        setStrokeCap(Cap.ROUND)
+        setStrokeJoin(Join.ROUND)
+    }
+    private val bridgeOutlinePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        strokeWidth = (14.5f * density).coerceAtLeast(26f)
+        setStyle(Style.STROKE)
+        setStrokeCap(Cap.BUTT)
+        setStrokeJoin(Join.ROUND)
+    }
+    private val bridgeRoutePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        strokeWidth = (8.6f * density).coerceAtLeast(15f)
+        setStyle(Style.STROKE)
+        setStrokeCap(Cap.ROUND)
+        setStrokeJoin(Join.ROUND)
+    }
+
+    init {
+        updatePalette(initialNightMode)
+    }
+
+    fun updatePalette(isNightMode: Boolean) {
+        if (isNightMode) {
+            tunnelOutlinePaint.color = 0x7A082F49.toInt()
+            tunnelRoutePaint.color = 0xA638BDF8.toInt()
+            normalOutlinePaint.color = 0xFF0C4A6E.toInt()
+            normalRoutePaint.color = 0xFF38BDF8.toInt()
+            bridgeOutlinePaint.color = 0xFF020617.toInt()
+            bridgeRoutePaint.color = 0xFF7DD3FC.toInt()
+        } else {
+            tunnelOutlinePaint.color = 0x7A3B0764.toInt()
+            tunnelRoutePaint.color = 0xA68B5CF6.toInt()
+            normalOutlinePaint.color = 0xFF3B0764.toInt()
+            normalRoutePaint.color = 0xFF7C2AE8.toInt()
+            bridgeOutlinePaint.color = 0xFF1E1B4B.toInt()
+            bridgeRoutePaint.color = 0xFF7C2AE8.toInt()
+        }
+    }
+
+    fun updateSegments(newSegments: List<LeveledRouteSegment>) {
+        segments = newSegments
+    }
+
+    override fun draw(
+        boundingBox: BoundingBox,
+        zoomLevel: Byte,
+        canvas: org.mapsforge.core.graphics.Canvas,
+        topLeftPoint: Point,
+        rotation: org.mapsforge.core.model.Rotation
+    ) {
+        val current = segments
+        if (current.isEmpty()) return
+        val dm = displayModel ?: return
+        val mapSize = MercatorProjection.getMapSize(zoomLevel, dm.tileSize)
+
+        drawLevelPass(current, RouteRoadLevel.TUNNEL, tunnelOutlinePaint, tunnelRoutePaint, canvas, topLeftPoint, mapSize)
+        drawLevelPass(current, RouteRoadLevel.NORMAL, normalOutlinePaint, normalRoutePaint, canvas, topLeftPoint, mapSize)
+        drawLevelPass(current, RouteRoadLevel.BRIDGE, bridgeOutlinePaint, bridgeRoutePaint, canvas, topLeftPoint, mapSize)
+    }
+
+    private fun drawLevelPass(
+        list: List<LeveledRouteSegment>,
+        level: RouteRoadLevel,
+        outlinePaint: org.mapsforge.core.graphics.Paint,
+        corePaint: org.mapsforge.core.graphics.Paint,
+        canvas: org.mapsforge.core.graphics.Canvas,
+        topLeftPoint: Point,
+        mapSize: Long
+    ) {
+        var hasMatch = false
+        for (i in list.indices) {
+            if (list[i].level == level && list[i].points.size >= 2) {
+                hasMatch = true
+                break
+            }
+        }
+        if (!hasMatch) return
+
+        val paths = ArrayList<org.mapsforge.core.graphics.Path>()
+        for (i in list.indices) {
+            val seg = list[i]
+            if (seg.level != level || seg.points.size < 2) continue
+            val path = AndroidGraphicFactory.INSTANCE.createPath()
+            val first = seg.points[0]
+            path.moveTo(
+                (MercatorProjection.longitudeToPixelX(first.longitude, mapSize) - topLeftPoint.x).toFloat(),
+                (MercatorProjection.latitudeToPixelY(first.latitude, mapSize) - topLeftPoint.y).toFloat()
+            )
+            for (p in 1 until seg.points.size) {
+                val pt = seg.points[p]
+                path.lineTo(
+                    (MercatorProjection.longitudeToPixelX(pt.longitude, mapSize) - topLeftPoint.x).toFloat(),
+                    (MercatorProjection.latitudeToPixelY(pt.latitude, mapSize) - topLeftPoint.y).toFloat()
+                )
+            }
+            paths.add(path)
+        }
+        for (i in paths.indices) {
+            canvas.drawPath(paths[i], outlinePaint)
+        }
+        for (i in paths.indices) {
+            canvas.drawPath(paths[i], corePaint)
+        }
+    }
+}
 
 private class TrafficSignalsLayer(
     private val bitmap: org.mapsforge.core.graphics.Bitmap
@@ -1635,188 +1730,6 @@ private fun darkenColor(argb: Int, factor: Float): Int {
     val g = (((argb ushr 8) and 0xFF) * factor).toInt().coerceIn(0, 255)
     val b = ((argb and 0xFF) * factor).toInt().coerceIn(0, 255)
     return (a shl 24) or (r shl 16) or (g shl 8) or b
-}
-
-private fun createTopDownCarMarkerBitmap(
-    context: Context,
-    bodyColor: Int
-): org.mapsforge.core.graphics.Bitmap {
-    val density = context.resources.displayMetrics.density
-    val size = (50 * density).toInt().coerceAtLeast(72)
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val c = size / 2f
-
-    // Aura
-    canvas.drawCircle(c, c, size * 0.44f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = (bodyColor and 0x00FFFFFF) or 0x30000000
-    })
-
-    val carW = size * 0.38f
-    val carH = size * 0.66f
-    val left = c - carW / 2f
-    val top = c - carH / 2f
-    val right = c + carW / 2f
-    val bottom = c + carH / 2f
-
-    // Shadow
-    canvas.drawRoundRect(left, top + 3f * density, right, bottom + 3f * density, carW * 0.34f, carW * 0.34f,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x45000000 })
-
-    // Wheels
-    val wheelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E293B.toInt() }
-    val wW = 4.2f * density
-    val wH = 8.5f * density
-    canvas.drawRoundRect(left - wW * 0.55f, top + carH * 0.16f, left + wW * 0.55f, top + carH * 0.16f + wH, 4f, 4f, wheelPaint)
-    canvas.drawRoundRect(right - wW * 0.55f, top + carH * 0.16f, right + wW * 0.55f, top + carH * 0.16f + wH, 4f, 4f, wheelPaint)
-    canvas.drawRoundRect(left - wW * 0.55f, bottom - carH * 0.16f - wH, left + wW * 0.55f, bottom - carH * 0.16f, 4f, 4f, wheelPaint)
-    canvas.drawRoundRect(right - wW * 0.55f, bottom - carH * 0.16f - wH, right + wW * 0.55f, bottom - carH * 0.16f, 4f, 4f, wheelPaint)
-
-    // Body + white border
-    canvas.drawRoundRect(left, top, right, bottom, carW * 0.36f, carW * 0.36f,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bodyColor })
-    canvas.drawRoundRect(left, top, right, bottom, carW * 0.36f, carW * 0.36f,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFFFFF.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 2.2f * density
-        })
-
-    // Windshield & rear glass
-    val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E293B.toInt() }
-    canvas.drawRoundRect(left + carW * 0.14f, top + carH * 0.22f, right - carW * 0.14f, top + carH * 0.42f, 5f * density, 5f * density, glassPaint)
-    canvas.drawRoundRect(left + carW * 0.16f, bottom - carH * 0.28f, right - carW * 0.16f, bottom - carH * 0.14f, 4f * density, 4f * density, glassPaint)
-
-    // Headlights pointing up
-    val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFEF08A.toInt() }
-    canvas.drawCircle(left + carW * 0.24f, top + carH * 0.08f, 2.2f * density, lightPaint)
-    canvas.drawCircle(right - carW * 0.24f, top + carH * 0.08f, 2.2f * density, lightPaint)
-
-    return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
-}
-
-private fun createTopDownMotoMarkerBitmap(
-    context: Context,
-    bodyColor: Int
-): org.mapsforge.core.graphics.Bitmap {
-    val density = context.resources.displayMetrics.density
-    val size = (50 * density).toInt().coerceAtLeast(72)
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val c = size / 2f
-
-    canvas.drawCircle(c, c, size * 0.42f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = (bodyColor and 0x00FFFFFF) or 0x30000000
-    })
-
-    // Handlebars
-    canvas.drawLine(
-        c - size * 0.24f,
-        c - size * 0.12f,
-        c + size * 0.24f,
-        c - size * 0.12f,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF0F172A.toInt()
-            strokeWidth = 4.6f * density
-            strokeCap = Paint.Cap.ROUND
-        }
-    )
-
-    // Narrow bike body + white outline
-    val bodyW = size * 0.20f
-    val bodyH = size * 0.62f
-    canvas.drawRoundRect(c - bodyW / 2f, c - bodyH / 2f, c + bodyW / 2f, c + bodyH / 2f, bodyW * 0.5f, bodyW * 0.5f,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bodyColor })
-    canvas.drawRoundRect(c - bodyW / 2f, c - bodyH / 2f, c + bodyW / 2f, c + bodyH / 2f, bodyW * 0.5f, bodyW * 0.5f,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFFFFF.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 2.0f * density
-        })
-
-    // Rider helmet top circle
-    canvas.drawCircle(c, c - size * 0.02f, size * 0.13f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-    })
-    canvas.drawCircle(c, c - size * 0.02f, size * 0.105f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = darkenColor(bodyColor, 0.85f)
-    })
-    // Visor pointing forward
-    canvas.drawArc(
-        c - size * 0.09f, c - size * 0.11f, c + size * 0.09f, c + size * 0.07f,
-        215f, 110f, false,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF0F172A.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 2.8f * density
-            strokeCap = Paint.Cap.ROUND
-        }
-    )
-
-    return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
-}
-
-private fun createMascotBadgeMarkerBitmap(
-    context: Context,
-    mascot: RutaSvMascot,
-    ringColor: Int
-): org.mapsforge.core.graphics.Bitmap {
-    val density = context.resources.displayMetrics.density
-    val size = (50 * density).toInt().coerceAtLeast(72)
-    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bmp)
-    val c = size / 2f
-
-    // Forward direction pointer triangle
-    val tipPath = Path().apply {
-        moveTo(c, c - size * 0.48f)
-        lineTo(c + size * 0.14f, c - size * 0.24f)
-        lineTo(c - size * 0.14f, c - size * 0.24f)
-        close()
-    }
-    canvas.drawPath(tipPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ringColor })
-
-    // Badge background
-    canvas.drawCircle(c, c + size * 0.02f, size * 0.34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
-    })
-    canvas.drawCircle(c, c + size * 0.02f, size * 0.34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ringColor
-        style = Paint.Style.STROKE
-        strokeWidth = 3.2f * density
-    })
-
-    // Playful mascot glyph inside circle
-    val innerColor = when (mascot) {
-        RutaSvMascot.JALAPENO -> 0xFF16A34A.toInt()
-        RutaSvMascot.NACHO -> 0xFFF59E0B.toInt()
-        RutaSvMascot.PLATANITOS -> 0xFFEAB308.toInt()
-        RutaSvMascot.MAX_MANI -> 0xFFB45309.toInt()
-        RutaSvMascot.FRUTSI -> 0xFF0EA5E9.toInt()
-        RutaSvMascot.PUPUSAS -> 0xFFEA580C.toInt()
-    }
-    canvas.drawCircle(c, c + size * 0.02f, size * 0.23f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = innerColor
-    })
-    // Friendly eyes + smile
-    val eyePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
-    val pupilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0F172A.toInt() }
-    canvas.drawCircle(c - size * 0.075f, c - size * 0.01f, size * 0.05f, eyePaint)
-    canvas.drawCircle(c + size * 0.075f, c - size * 0.01f, size * 0.05f, eyePaint)
-    canvas.drawCircle(c - size * 0.075f, c - size * 0.01f, size * 0.024f, pupilPaint)
-    canvas.drawCircle(c + size * 0.075f, c - size * 0.01f, size * 0.024f, pupilPaint)
-    canvas.drawArc(
-        c - size * 0.09f, c + size * 0.03f, c + size * 0.09f, c + size * 0.14f,
-        20f, 140f, false,
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFFFFF.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = 2.0f * density
-            strokeCap = Paint.Cap.ROUND
-        }
-    )
-
-    return AndroidGraphicFactory.convertToBitmap(BitmapDrawable(context.resources, bmp))
 }
 
 private fun createStopPinBitmap(

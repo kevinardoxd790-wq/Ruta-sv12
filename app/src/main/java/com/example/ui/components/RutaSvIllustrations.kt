@@ -90,26 +90,6 @@ private fun CachedCartoonImage(
     )
 }
 
-@Composable
-fun RutaSvBuddyMascot(
-    modifier: Modifier = Modifier,
-    size: Dp = 68.dp,
-    mood: BuddyMood = BuddyMood.HAPPY,
-    bodyColor: Color = Color(0xFF6CE5F7),
-    cheekColor: Color = Color(0xFFFB7185),
-    interactive: Boolean = true,
-    animate: Boolean = true,
-    mascot: RutaSvMascot = LocalRutaSvMascot.current
-) {
-    SalvadoranMascotCanvas(
-        mascot = mascot,
-        mood = mood,
-        modifier = modifier,
-        size = size,
-        interactive = interactive,
-        animate = animate
-    )
-}
 
 private fun DrawScope.drawMiniSparkle(
     center: Offset,

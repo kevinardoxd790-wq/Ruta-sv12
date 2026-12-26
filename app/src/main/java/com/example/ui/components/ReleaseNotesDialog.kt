@@ -82,22 +82,22 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
+            icon = AppIcons.Directions,
+            circleColor = Color(0xFF0F766E),
+            title = "Pasos a desnivel y puentes más claros",
+            description = "La ruta ahora se ve punteada cuando vas por abajo y sólida con borde elevado cuando vas por arriba, con aviso breve en pantalla y voz."
+        ),
+        ReleaseFeatureItem(
+            icon = AppIcons.GpsFixed,
+            circleColor = Color(0xFF0284C7),
+            title = "Flecha más precisa en cruces",
+            description = "Al pasar por calles encimadas o desniveles, el mapa prioriza la dirección en la que manejas para evitar saltos a la vía equivocada."
+        ),
+        ReleaseFeatureItem(
             icon = AppIcons.Explore,
             circleColor = Color(0xFF0099FF),
-            title = "Barra inferior y nuevo tablero de ajustes",
-            description = "Cambia rápido entre Mapa, Rutas, Favoritos y Ajustes. En Mi Tablero ves tu resumen mensual offline y tus accesos de Casita y Chamba."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.Directions,
-            circleColor = Color(0xFF0284C7),
-            title = "Modo Moto, paradas y búsqueda rápida",
-            description = "Ahora puedes elegir Moto, agregar hasta 3 paradas intermedias, buscar pupuserías y farmacias, activar aviso de velocidad y usar atajos directos a Casita y Chamba."
-        ),
-        ReleaseFeatureItem(
-            icon = Icons.Default.Person,
-            circleColor = Color(0xFFF59E0B),
-            title = "Tu vehículo, tu mascota y menú clásico",
-            description = "Personaliza el estilo y color de tu marcador en el mapa, cambia voz o modo día/noche con un toque y conserva la barra lateral clásica de siempre."
+            title = "Menú flotante limpio y logo RutaSV",
+            description = "Barra de búsqueda separada sin fondo blanco, tarjetas Bento renovadas, tu flecha clásica en el mapa y el logo oficial en el menú lateral."
         )
     )
 

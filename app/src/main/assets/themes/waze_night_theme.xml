@@ -52,12 +52,10 @@
         <area fill="#0F172A" stroke="#1E293B" stroke-width="0.45" />
     </rule>
 
-    <!-- Subtle bridge & tunnel casings from OSM -->
-    <rule e="way" k="bridge" v="yes|viaduct" zoom-min="14">
-        <line stroke="#94A3B8" stroke-width="4.8" stroke-linecap="butt" />
-    </rule>
-    <rule e="way" k="tunnel" v="yes|building_passage" zoom-min="13">
-        <line stroke="#64748B" stroke-width="3.6" stroke-dasharray="6,4" stroke-linecap="butt" />
+    <!-- Lower-level tunnels & underpasses drawn beneath normal streets -->
+    <rule e="way" k="tunnel" v="yes|culvert|building_passage" zoom-min="13">
+        <line stroke="#475569" stroke-width="4.2" stroke-dasharray="5,4" stroke-linecap="butt" />
+        <line stroke="#111B2E" stroke-width="2.4" stroke-linecap="butt" />
     </rule>
 
     <rule e="way" k="highway" v="service|track|pedestrian|footway|path" zoom-min="15">
@@ -83,6 +81,30 @@
     <rule e="way" k="highway" v="motorway|trunk|motorway_link|trunk_link" zoom-min="7">
         <line stroke="#6486BA" stroke-width="4.2" stroke-linecap="round" />
         <line stroke="#253759" stroke-width="3.1" stroke-linecap="round" />
+    </rule>
+
+    <!-- Elevated bridges, viaducts & overpasses drawn ABOVE normal streets with bright side rails -->
+    <rule e="way" k="bridge" v="yes|viaduct|overpass" zoom-min="13">
+        <rule e="way" k="highway" v="residential|unclassified|living_street|service|road">
+            <line stroke="#94A3B8" stroke-width="3.4" stroke-linecap="butt" />
+            <line stroke="#22314B" stroke-width="1.9" stroke-linecap="butt" />
+        </rule>
+        <rule e="way" k="highway" v="tertiary|tertiary_link">
+            <line stroke="#94A3B8" stroke-width="4.0" stroke-linecap="butt" />
+            <line stroke="#263857" stroke-width="2.4" stroke-linecap="butt" />
+        </rule>
+        <rule e="way" k="highway" v="secondary|secondary_link">
+            <line stroke="#CBD5E1" stroke-width="4.5" stroke-linecap="butt" />
+            <line stroke="#2A3E60" stroke-width="2.8" stroke-linecap="butt" />
+        </rule>
+        <rule e="way" k="highway" v="primary|primary_link">
+            <line stroke="#CBD5E1" stroke-width="5.1" stroke-linecap="butt" />
+            <line stroke="#2E456B" stroke-width="3.2" stroke-linecap="butt" />
+        </rule>
+        <rule e="way" k="highway" v="motorway|trunk|motorway_link|trunk_link">
+            <line stroke="#E2E8F0" stroke-width="5.8" stroke-linecap="butt" />
+            <line stroke="#334E7A" stroke-width="3.6" stroke-linecap="butt" />
+        </rule>
     </rule>
 
     <rule e="way" k="boundary" v="administrative" zoom-min="7" zoom-max="12">

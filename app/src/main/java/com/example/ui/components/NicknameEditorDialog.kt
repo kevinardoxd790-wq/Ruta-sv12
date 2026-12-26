@@ -61,11 +61,21 @@ fun NicknameEditorDialog(
                     .padding(horizontal = 22.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                RutaSvBuddyMascot(
-                    size = 74.dp,
-                    mood = BuddyMood.WAVING
-                )
-                Spacer(Modifier.height(10.dp))
+                val initials = draft.trim().take(2).uppercase().ifEmpty { "SV" }
+                VibrantIconBadge(
+                    startColor = androidx.compose.ui.graphics.Color(0xFF0EA5E9),
+                    endColor = androidx.compose.ui.graphics.Color(0xFF2563EB),
+                    size = 62.dp,
+                    cornerRadius = 20.dp
+                ) {
+                    Text(
+                        text = initials,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = androidx.compose.ui.graphics.Color.White
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
                 Text(
                     text = "¿Cómo te llamamos?",
                     style = MaterialTheme.typography.headlineSmall,

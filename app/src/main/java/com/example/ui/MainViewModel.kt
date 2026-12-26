@@ -13,7 +13,6 @@ import com.example.map.OfflineInitState
 import com.example.map.OfflineRouteResult
 import com.example.map.RouteProfile
 import com.example.navigation.OfflineNavigationController
-import com.example.ui.components.RutaSvMascot
 import com.example.util.CoordinateParser
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
@@ -77,6 +76,7 @@ data class MainUiState(
     val currentRoadName: String? = null,
     val currentSpeedLimitKmh: Int? = null,
     val activeRoadAlert: ActiveRoadAlert? = null,
+    val currentRoadLevelCue: com.example.util.RouteLevelCue? = null,
     val isNightMode: Boolean = false,
     val isAutoNightMode: Boolean = true,
     val isVoiceEnabled: Boolean = true,
@@ -97,12 +97,7 @@ data class MainUiState(
     val arrivalSharePrompt: ArrivalSharePrompt? = null,
     val showReleaseNotesDialog: Boolean = false,
     val userNickname: String = "",
-    val selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO,
-    val intermediateStops: List<SelectedPoint> = emptyList(),
-    val vehicleMarkerStyle: VehicleMarkerStyle = VehicleMarkerStyle.ARROW,
-    val vehicleMarkerColor: VehicleMarkerColor = VehicleMarkerColor.BLUE,
-    val speedAlertEnabled: Boolean = true,
-    val speedAlertOffsetKmh: Int = SpeedAlertOptions.DEFAULT_OFFSET_KMH
+    val intermediateStops: List<SelectedPoint> = emptyList()
 )
 
 data class RouteOverviewBounds(
@@ -219,16 +214,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openReleaseNotesDialog() = controller.openReleaseNotesDialog()
 
     fun setUserNickname(nickname: String) = controller.setUserNickname(nickname)
-
-    fun setSelectedMascot(mascot: RutaSvMascot) = controller.setSelectedMascot(mascot)
-
-    fun setVehicleMarkerStyle(style: VehicleMarkerStyle) = controller.setVehicleMarkerStyle(style)
-
-    fun setVehicleMarkerColor(color: VehicleMarkerColor) = controller.setVehicleMarkerColor(color)
-
-    fun setSpeedAlertEnabled(enabled: Boolean) = controller.setSpeedAlertEnabled(enabled)
-
-    fun setSpeedAlertOffsetKmh(offsetKmh: Int) = controller.setSpeedAlertOffsetKmh(offsetKmh)
 
     fun startAddStopOnMap() = controller.startAddStopOnMap()
 

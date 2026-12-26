@@ -95,6 +95,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -102,6 +104,7 @@ import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -126,9 +129,7 @@ import com.example.ui.CrosshairTarget
 import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.AppInfoDialog
-import com.example.ui.components.ArrivalConfettiBurst
 import com.example.ui.components.BookmarkCartoonIcon
-import com.example.ui.components.BuddyMood
 import com.example.ui.components.CalendarEventsDialog
 import com.example.ui.components.ClipboardCartoonIcon
 import com.example.ui.components.CompassCartoonIcon
@@ -138,21 +139,19 @@ import com.example.ui.components.KeepScreenOnEffect
 import com.example.ui.components.LocationInputSheet
 import com.example.ui.components.MapPinCartoonIcon
 import com.example.ui.components.MapsforgeMapView
+import com.example.ui.components.MotoCartoonIcon
 import com.example.ui.components.NicknameEditorDialog
 import com.example.ui.components.ParkCartoonIcon
 import com.example.ui.components.PlayfulMenuIcon
 import com.example.ui.components.ReleaseNotesDialog
-import com.example.ui.components.RutaSvBuddyMascot
 import com.example.ui.components.RutaSvCategoryTilesRow
-import com.example.ui.components.RutaSvMascot
-import com.example.ui.components.RutaSvOfflineReadyPill
-import com.example.ui.components.RutaSvQuickDashboardGrid
-import com.example.ui.components.RutaSvQuickPlaceCardsRow
-import com.example.ui.components.SavePlaceDialog
-import com.example.ui.components.SparkleStarCartoonIcon
-import com.example.ui.components.MotoCartoonIcon
 import com.example.ui.components.RutaSvDockTab
 import com.example.ui.components.RutaSvFloatingDock
+import com.example.ui.components.RutaSvOfflineReadyPill
+import com.example.ui.components.RutaSvQuickDashboardGrid
+import com.example.ui.components.SavePlaceDialog
+import com.example.ui.components.SparkleStarCartoonIcon
+import com.example.ui.components.VibrantIconBadge
 import com.example.ui.components.rutaSvSearchHomeSections
 import com.example.ui.theme.AppIcons
 import com.example.update.AppUpdateUiState
@@ -366,9 +365,6 @@ fun MapScreen(
                         zoomCommandNonce = zoomCommandNonce,
                         zoomDelta = zoomDelta,
                         isCrosshairMode = uiState.isCrosshairMode,
-                        vehicleStyle = uiState.vehicleMarkerStyle,
-                        vehicleColorArgb = uiState.vehicleMarkerColor.argb,
-                        selectedMascot = uiState.selectedMascot,
                         intermediateStops = uiState.intermediateStops,
                         onLongPressCoordinate = { lat, lon ->
                             onSelectDestination(lat, lon, null)
@@ -684,7 +680,6 @@ fun MapScreen(
                     if (prompt != null) {
                         ArrivalShareBanner(
                             prompt = prompt,
-                            selectedMascot = uiState.selectedMascot,
                             onConfirmShare = {
                                 val message = LocationShareFormatter.buildShareMessage(
                                     label = prompt.destinationLabel,
@@ -753,6 +748,57 @@ fun MapScreen(
                     }
 
                     isDrivingNavigation -> {
+                        // Subtle overpass / underpass indicator pill ("Por abajo" / "Por arriba")
+                        val levelCue = uiState.currentRoadLevelCue
+                        AnimatedVisibility(
+                            visible = levelCue != null,
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
+                            if (levelCue != null) {
+                                val isUnderpass = levelCue.level == com.example.map.RouteRoadLevel.TUNNEL
+                                val distLabel = if (levelCue.isApproaching) {
+                                    "En ${((levelCue.distanceMeters / 10.0).roundToInt() * 10).coerceAtLeast(10)} m • "
+                                } else {
+                                    ""
+                                }
+                                val pillText = if (isUnderpass) {
+                                    "${distLabel}Por abajo (desnivel)"
+                                } else {
+                                    "${distLabel}Por arriba (puente)"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (isUnderpass) Color(0xFF0F766E) else Color(0xFF3730A3),
+                                    shadowElevation = 6.dp,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                    modifier = Modifier
+                                        .padding(bottom = 4.dp)
+                                        .testTag("road_level_cue_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isUnderpass) "↓" else "↑",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 14.sp
+                                        )
+                                        Text(
+                                            text = pillText,
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         // Waze Drive HUD row above compact bottom bar: Speedometer + Speed Limit (left) + Street pill (center) + Exit (right)
                         val speedKmh = ((uiState.gpsPosition?.speedMps ?: 0f) * 3.6f).roundToInt().coerceAtLeast(0)
                         val speedLimitKmh = if (uiState.selectedProfile.isMotorized) {
@@ -760,7 +806,7 @@ fun MapScreen(
                         } else {
                             null
                         }
-                        val isOverspeeding = speedLimitKmh != null && speedKmh > speedLimitKmh + uiState.speedAlertOffsetKmh
+                        val isOverspeeding = speedLimitKmh != null && speedKmh > speedLimitKmh + 5
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -915,8 +961,6 @@ fun MapScreen(
                         Box(modifier = Modifier.fillMaxWidth()) {
                             WazeSearchBottomSheet(
                                 savedPlaces = savedPlaces,
-                                homePlace = homePlace,
-                                workPlace = workPlace,
                                 routeHistory = routeHistory,
                                 maxDrawerHeightDp = maxSearchSheetHeight,
                                 onExpandedChanged = { isHistorySheetExpanded = it },
@@ -929,8 +973,6 @@ fun MapScreen(
                                         onShowSearchSheet(true)
                                     }
                                 },
-                                onQuickHomeOrWork = onHomeOrWorkQuickClick,
-                                onStartSelectHomeOrWork = onStartSelectHomeOrWork,
                                 onOpenSavedPlace = onOpenSavedPlace,
                                 onOpenCrosshair = onToggleCrosshairMode,
                                 onOpenSavedPlaces = onOpenSavedPlaces,
@@ -945,10 +987,14 @@ fun MapScreen(
                                 onClearHistory = onClearRouteHistory,
                                 onOpenHistoryQuick = { onShowHistorySheet(true) },
                                 userNickname = uiState.userNickname,
-                                selectedMascot = uiState.selectedMascot,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .padding(bottom = if (isHistorySheetExpanded) 0.dp else 72.dp)
+                                    .then(
+                                        if (isHistorySheetExpanded) Modifier
+                                        else Modifier
+                                            .navigationBarsPadding()
+                                            .padding(bottom = 86.dp)
+                                    )
                             )
 
                             androidx.compose.animation.AnimatedVisibility(
@@ -973,7 +1019,7 @@ fun MapScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .navigationBarsPadding()
-                                    .padding(bottom = 178.dp)
+                                    .padding(bottom = 172.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -2143,7 +2189,7 @@ private fun WazeRouteOptionsBottomSheet(
             MenuActionRow(
                 icon = AppIcons.BookmarkBorder,
                 title = "Guardar lugar offline",
-                subtitle = "Guarda como Casita, Chamba o favorito",
+                subtitle = "Guarda este punto en Favoritos",
                 onClick = onSavePlace
             )
             MenuActionRow(
@@ -2194,15 +2240,11 @@ private fun WazeRouteOptionsBottomSheet(
 @Composable
 private fun WazeSearchBottomSheet(
     savedPlaces: List<SavedPlaceEntity>,
-    homePlace: SavedPlaceEntity?,
-    workPlace: SavedPlaceEntity?,
     routeHistory: List<RouteHistoryEntity>,
     maxDrawerHeightDp: androidx.compose.ui.unit.Dp,
     onExpandedChanged: (Boolean) -> Unit,
     onOpenSearch: () -> Unit,
     onPasteLinkClick: () -> Unit,
-    onQuickHomeOrWork: (Boolean) -> Unit,
-    onStartSelectHomeOrWork: (Boolean) -> Unit,
     onOpenSavedPlace: (SavedPlaceEntity) -> Unit,
     onOpenCrosshair: () -> Unit,
     onOpenSavedPlaces: () -> Unit,
@@ -2214,7 +2256,6 @@ private fun WazeSearchBottomSheet(
     onClearHistory: () -> Unit,
     onOpenHistoryQuick: () -> Unit = {},
     userNickname: String = "",
-    selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -2223,7 +2264,6 @@ private fun WazeSearchBottomSheet(
         with(density) { maxDrawerHeightDp.toPx() }
     }
     val expansionFraction = remember { Animatable(0f) }
-    val miniMascotScale = remember { Animatable(1f) }
 
     val isExpanded by remember { derivedStateOf { expansionFraction.value > 0.15f } }
     LaunchedEffect(isExpanded) {
@@ -2253,11 +2293,16 @@ private fun WazeSearchBottomSheet(
         }
     }
 
+    val sheetBgAlpha by remember {
+        derivedStateOf { (expansionFraction.value / 0.14f).coerceIn(0f, 1f) }
+    }
+
+    // Transparent wrapper when collapsed so NO white box sits behind the floating search pill!
     Surface(
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp,
-        shadowElevation = 6.dp,
-        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = if (sheetBgAlpha > 0.05f) 10.dp else 0.dp,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = sheetBgAlpha),
         modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 600.dp)
@@ -2266,12 +2311,12 @@ private fun WazeSearchBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .then(if (isExpanded) Modifier.navigationBarsPadding() else Modifier)
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 14.dp),
+                .padding(bottom = if (isExpanded) 14.dp else 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Draggable RutaSV header: pull handle + search bar
+            // Draggable header: subtle handle + sleek floating search pill
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2301,19 +2346,26 @@ private fun WazeSearchBottomSheet(
                         .testTag("waze_sheet_handle"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (sheetBgAlpha > 0.3f) {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        } else {
+                            Color.White.copy(alpha = 0.92f)
+                        },
+                        shadowElevation = if (sheetBgAlpha > 0.3f) 0.dp else 3.dp,
                         modifier = Modifier
-                            .width(42.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-                    )
+                            .width(46.dp)
+                            .height(5.dp)
+                    ) {}
                 }
 
+                // Floating rounded search bar pill — crisp shadow directly over the live map!
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                    shadowElevation = if (sheetBgAlpha > 0.5f) 2.dp else 10.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -2321,71 +2373,53 @@ private fun WazeSearchBottomSheet(
                             .fillMaxWidth()
                             .clickable(onClick = onOpenSearch)
                             .minimumInteractiveComponentSize()
-                            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                            .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
                             .testTag("open_search_bar"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
+                        VibrantIconBadge(
+                            startColor = Color(0xFF0EA5E9),
+                            endColor = Color(0xFF2563EB),
+                            size = 40.dp,
+                            cornerRadius = 20.dp
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
                         Text(
                             text = "¿A dónde vamos?",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    scope.launch {
-                                        miniMascotScale.snapTo(1.24f)
-                                        miniMascotScale.animateTo(
-                                            targetValue = 1f,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                stiffness = Spring.StiffnessMedium
-                                            )
-                                        )
-                                    }
-                                }
-                                .testTag("search_bar_mini_mascot")
-                        ) {
-                            RutaSvBuddyMascot(
-                                size = 28.dp,
-                                mood = BuddyMood.HAPPY,
-                                interactive = false,
-                                animate = false,
-                                mascot = selectedMascot,
-                                modifier = Modifier.graphicsLayer {
-                                    scaleX = miniMascotScale.value
-                                    scaleY = miniMascotScale.value
-                                }
-                            )
-                        }
                         IconButton(
                             onClick = onOpenHistoryQuick,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("quick_history_button")
                         ) {
-                            Icon(
-                                imageVector = AppIcons.History,
-                                contentDescription = "Historial de rutas",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.History,
+                                        contentDescription = "Historial de rutas",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                         IconButton(
                             onClick = onPasteLinkClick,
@@ -2393,18 +2427,25 @@ private fun WazeSearchBottomSheet(
                                 .minimumInteractiveComponentSize()
                                 .testTag("quick_paste_button")
                         ) {
-                            Icon(
-                                AppIcons.ContentPaste,
-                                contentDescription = "Pegar enlace de Google Maps o coordenadas",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                            VibrantIconBadge(
+                                startColor = Color(0xFF6366F1),
+                                endColor = Color(0xFF4F46E5),
+                                size = 34.dp,
+                                cornerRadius = 17.dp
+                            ) {
+                                Icon(
+                                    AppIcons.ContentPaste,
+                                    contentDescription = "Pegar enlace de Google Maps o coordenadas",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Expanded distinctive RutaSV Offline dashboard: kept measured at constant height during drag
-            // so dragging only updates clip bounds + GPU layer alpha without frame drops.
+            // Expanded non-Waze Bento destination deck
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2425,33 +2466,11 @@ private fun WazeSearchBottomSheet(
                             }
                         }
                     }
-                    .padding(top = 12.dp)
+                    .padding(top = 14.dp)
                     .testTag("waze_pullup_history_panel")
             ) {
                 RutaSvOfflineReadyPill(
                     modifier = Modifier.align(Alignment.Start)
-                )
-
-                Spacer(Modifier.height(10.dp))
-
-                RutaSvQuickDashboardGrid(
-                    savedPlaces = savedPlaces,
-                    onQuickHomeOrWork = { isWork ->
-                        settleSheet(false)
-                        onQuickHomeOrWork(isWork)
-                    },
-                    onOpenSavedPlaces = {
-                        settleSheet(false)
-                        onOpenSavedPlaces()
-                    },
-                    onOpenCrosshair = {
-                        settleSheet(false)
-                        onOpenCrosshair()
-                    },
-                    onOpenSavedPlace = { place ->
-                        settleSheet(false)
-                        onOpenSavedPlace(place)
-                    }
                 )
 
                 Spacer(Modifier.height(12.dp))
@@ -2467,7 +2486,33 @@ private fun WazeSearchBottomSheet(
                     }
                 )
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(14.dp))
+
+                RutaSvQuickDashboardGrid(
+                    savedPlaces = savedPlaces,
+                    onOpenSavedPlaces = {
+                        settleSheet(false)
+                        onOpenSavedPlaces()
+                    },
+                    onOpenCrosshair = {
+                        settleSheet(false)
+                        onOpenCrosshair()
+                    },
+                    onOpenSavedPlace = { place ->
+                        settleSheet(false)
+                        onOpenSavedPlace(place)
+                    },
+                    onOpenContacts = {
+                        settleSheet(false)
+                        onOpenContacts()
+                    },
+                    onOpenCalendar = {
+                        settleSheet(false)
+                        onOpenCalendar()
+                    }
+                )
+
+                Spacer(Modifier.height(14.dp))
 
                 LazyColumn(
                     modifier = Modifier
@@ -2477,37 +2522,15 @@ private fun WazeSearchBottomSheet(
                 ) {
                     rutaSvSearchHomeSections(
                         routeHistory = routeHistory,
-                        homePlace = homePlace,
-                        workPlace = workPlace,
                         onOpenHistoryItem = { item ->
                             settleSheet(false)
                             onOpenHistoryItem(item)
                         },
                         onDeleteHistoryItem = onDeleteHistoryItem,
                         onClearHistory = onClearHistory,
-                        onStartSelectHomeOrWork = { isWork ->
-                            settleSheet(false)
-                            onStartSelectHomeOrWork(isWork)
-                        },
-                        onOpenCrosshair = {
-                            settleSheet(false)
-                            onOpenCrosshair()
-                        },
                         onPasteLinkClick = {
                             settleSheet(false)
                             onPasteLinkClick()
-                        },
-                        onOpenSavedPlaces = {
-                            settleSheet(false)
-                            onOpenSavedPlaces()
-                        },
-                        onOpenContacts = {
-                            settleSheet(false)
-                            onOpenContacts()
-                        },
-                        onOpenCalendar = {
-                            settleSheet(false)
-                            onOpenCalendar()
                         },
                         keyPrefix = "pullup",
                         userNickname = userNickname
@@ -2614,18 +2637,29 @@ private fun WazeVerticalMenuDrawer(
                         }
                     }
 
-                    // Friendly animated RutaSV buddy header (inspired by Screenshot 1, zero Santa)
+                    // Clean modern header (no mascot)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        RutaSvBuddyMascot(
-                            size = 82.dp,
-                            mood = BuddyMood.WAVING,
-                            animate = visible
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xFF0B325B),
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                            modifier = Modifier.size(62.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_rutasv_logo),
+                                contentDescription = "Logo RutaSV Offline",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(62.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                            )
+                        }
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             val context = LocalContext.current
@@ -2633,7 +2667,7 @@ private fun WazeVerticalMenuDrawer(
                                 GitHubAppUpdater.getInstalledSignatureShortHex(context)
                             }
                             Text(
-                                text = if (userNickname.isNotBlank()) "¡Hola, $userNickname!" else "¡Hola, viajero!",
+                                text = if (userNickname.isNotBlank()) "¡Hola, $userNickname!" else "RutaSV Offline",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -2662,9 +2696,9 @@ private fun WazeVerticalMenuDrawer(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = if (sigShort.isNotBlank()) {
-                                    "Offline • Listo pa' rodar • v${OfflineNavigationController.APP_RELEASE_VERSION} • $sigShort"
+                                    "Offline • v${OfflineNavigationController.APP_RELEASE_VERSION} • $sigShort"
                                 } else {
-                                    "Offline • Listo pa' rodar • v${OfflineNavigationController.APP_RELEASE_VERSION}"
+                                    "Offline • v${OfflineNavigationController.APP_RELEASE_VERSION}"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2683,7 +2717,7 @@ private fun WazeVerticalMenuDrawer(
                     ) {
                         IllustratedMenuActionRow(
                             title = "Configuración",
-                            subtitle = "Apodo, casita, chamba y ajustes",
+                            subtitle = "Apodo, modo de viaje y ajustes",
                             onClick = onOpenSettings,
                             testTagName = "menu_settings_button"
                         ) { GearCartoonIcon(size = 28.dp, animate = visible) }
@@ -3093,8 +3127,8 @@ private fun CrosshairPickerBar(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when (target) {
-                            CrosshairTarget.SET_HOME -> "Fija tu Casita en el mapa"
-                            CrosshairTarget.SET_WORK -> "Fija tu Chamba en el mapa"
+                            CrosshairTarget.SET_HOME -> "Fija tu ubicación de casa"
+                            CrosshairTarget.SET_WORK -> "Fija tu ubicación de trabajo"
                             CrosshairTarget.SET_STOP -> "Elige tu parada intermedia"
                             CrosshairTarget.PICK_POINT -> "Apunta la mira al destino"
                         },
@@ -3132,7 +3166,7 @@ private fun CrosshairPickerBar(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isSettingWork) "Guardar Chamba" else "Guardar Casita")
+                            Text(if (isSettingWork) "Guardar trabajo" else "Guardar casa")
                         }
                         OutlinedButton(
                             onClick = { onUseGpsForHomeOrWork(isSettingWork) },
@@ -3195,7 +3229,6 @@ private fun CrosshairPickerBar(
 @Composable
 private fun ArrivalShareBanner(
     prompt: ArrivalSharePrompt,
-    selectedMascot: RutaSvMascot = RutaSvMascot.JALAPENO,
     onConfirmShare: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -3215,10 +3248,6 @@ private fun ArrivalShareBanner(
             .testTag("arrival_share_banner")
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            ArrivalConfettiBurst(
-                triggerKey = prompt.id,
-                modifier = Modifier.matchParentSize()
-            )
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -3232,14 +3261,20 @@ private fun ArrivalShareBanner(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        RutaSvBuddyMascot(
-                            mascot = selectedMascot,
-                            size = 46.dp,
-                            mood = BuddyMood.HAPPY,
-                            interactive = false,
-                            animate = true
-                        )
-                        Spacer(Modifier.width(10.dp))
+                        VibrantIconBadge(
+                            startColor = Color(0xFF10B981),
+                            endColor = Color(0xFF059669),
+                            size = 44.dp,
+                            cornerRadius = 14.dp
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.GpsFixed,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
                                 text = "¡Ya llegamos!",
@@ -3339,10 +3374,19 @@ private fun PreparingOfflineOverlay(stepLabel: String, progress: Float) {
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                RutaSvBuddyMascot(
-                    size = 84.dp,
-                    mood = BuddyMood.READY
-                )
+                VibrantIconBadge(
+                    startColor = Color(0xFF0EA5E9),
+                    endColor = Color(0xFF2563EB),
+                    size = 64.dp,
+                    cornerRadius = 20.dp
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Explore,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
                 Spacer(Modifier.height(14.dp))
                 Text(
                     text = "Preparando mapa de El Salvador",

@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,18 +31,43 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.local.RouteHistoryEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.ui.theme.AppIcons
 
 /**
- * Playful square category cards matching Screenshot 2 — every tile runs a real
- * offline POI search against the bundled El Salvador FTS index.
+ * Reusable vibrant rounded icon badge with gradient surface so icons never look flat or dull.
+ */
+@Composable
+fun VibrantIconBadge(
+    startColor: Color,
+    endColor: Color,
+    size: Dp = 40.dp,
+    cornerRadius: Dp = 13.dp,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(
+                Brush.linearGradient(colors = listOf(startColor, endColor))
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+/**
+ * Vibrant horizontal category ribbon — each chip searches the real offline El Salvador POI index.
  */
 @Composable
 fun RutaSvCategoryTilesRow(
@@ -57,108 +81,146 @@ fun RutaSvCategoryTilesRow(
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        RutaSvCategoryTile(
-            label = "Guardados",
-            testTagName = "category_saved_tile",
-            onClick = onOpenSavedPlaces
-        ) { BookmarkCartoonIcon(size = 28.dp) }
-
-        RutaSvCategoryTile(
-            label = "Combustible",
-            testTagName = "category_fuel_tile",
-            onClick = { onSearchCategory("Gasolinera") }
-        ) { FuelCartoonIcon(size = 28.dp) }
-
-        RutaSvCategoryTile(
+        VibrantCategoryCard(
             label = "Pupuserías",
+            accentStart = Color(0xFFFF8A00),
+            accentEnd = Color(0xFFEA580C),
+            softTint = Color(0xFFFFF3E0),
             testTagName = "category_pupusas_tile",
             onClick = { onSearchCategory("Pupuseria") }
-        ) { PupusaCartoonIcon(size = 28.dp) }
+        ) { PupusaCartoonIcon(size = 24.dp) }
 
-        RutaSvCategoryTile(
-            label = "Comida",
-            testTagName = "category_food_tile",
-            onClick = { onSearchCategory("Comida") }
-        ) { FoodCartoonIcon(size = 28.dp) }
+        VibrantCategoryCard(
+            label = "Gasolineras",
+            accentStart = Color(0xFFF43F5E),
+            accentEnd = Color(0xFFE11D48),
+            softTint = Color(0xFFFFE4E6),
+            testTagName = "category_fuel_tile",
+            onClick = { onSearchCategory("Gasolinera") }
+        ) { FuelCartoonIcon(size = 22.dp) }
 
-        RutaSvCategoryTile(
+        VibrantCategoryCard(
             label = "Farmacias",
+            accentStart = Color(0xFF10B981),
+            accentEnd = Color(0xFF059669),
+            softTint = Color(0xFFD1FAE5),
             testTagName = "category_pharmacy_tile",
             onClick = { onSearchCategory("Farmacia") }
-        ) { PharmacyCartoonIcon(size = 28.dp) }
+        ) { PharmacyCartoonIcon(size = 22.dp) }
 
-        RutaSvCategoryTile(
+        VibrantCategoryCard(
+            label = "Comida",
+            accentStart = Color(0xFFEC4899),
+            accentEnd = Color(0xFFDB2777),
+            softTint = Color(0xFFFCE7F3),
+            testTagName = "category_food_tile",
+            onClick = { onSearchCategory("Comida") }
+        ) { FoodCartoonIcon(size = 22.dp) }
+
+        VibrantCategoryCard(
             label = "Cafecito",
+            accentStart = Color(0xFFD97706),
+            accentEnd = Color(0xFF92400E),
+            softTint = Color(0xFFFEF3C7),
             testTagName = "category_coffee_tile",
             onClick = { onSearchCategory("Cafe") }
-        ) { CoffeeCartoonIcon(size = 28.dp) }
+        ) { CoffeeCartoonIcon(size = 22.dp) }
 
-        RutaSvCategoryTile(
+        VibrantCategoryCard(
             label = "Salud",
+            accentStart = Color(0xFF0EA5E9),
+            accentEnd = Color(0xFF2563EB),
+            softTint = Color(0xFFE0F2FE),
             testTagName = "category_health_tile",
             onClick = { onSearchCategory("Salud") }
-        ) { HospitalCartoonIcon(size = 28.dp) }
+        ) { HospitalCartoonIcon(size = 22.dp) }
 
-        RutaSvCategoryTile(
+        VibrantCategoryCard(
             label = "Parques",
+            accentStart = Color(0xFF22C55E),
+            accentEnd = Color(0xFF15803D),
+            softTint = Color(0xFFDCFCE7),
             testTagName = "category_parks_tile",
             onClick = { onSearchCategory("Parque") }
-        ) { ParkCartoonIcon(size = 28.dp) }
+        ) { ParkCartoonIcon(size = 22.dp) }
 
-        RutaSvCategoryTile(
+        VibrantCategoryCard(
             label = "Bancos",
+            accentStart = Color(0xFF6366F1),
+            accentEnd = Color(0xFF4338CA),
+            softTint = Color(0xFFE0E7FF),
             testTagName = "category_banks_tile",
             onClick = { onSearchCategory("Banco") }
-        ) { BankCartoonIcon(size = 28.dp) }
+        ) { BankCartoonIcon(size = 22.dp) }
     }
 }
 
 @Composable
-private fun RutaSvCategoryTile(
+private fun VibrantCategoryCard(
     label: String,
+    accentStart: Color,
+    accentEnd: Color,
+    softTint: Color,
     testTagName: String,
     onClick: () -> Unit,
     iconContent: @Composable () -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.surface.red < 0.3f
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        color = if (isDark) accentEnd.copy(alpha = 0.22f) else softTint.copy(alpha = 0.9f),
+        border = BorderStroke(
+            1.dp,
+            if (isDark) accentStart.copy(alpha = 0.45f) else accentStart.copy(alpha = 0.28f)
+        ),
         modifier = Modifier
-            .width(92.dp)
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()
             .testTag(testTagName)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            iconContent()
+            VibrantIconBadge(
+                startColor = accentStart,
+                endColor = accentEnd,
+                size = 36.dp,
+                cornerRadius = 11.dp
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        iconContent()
+                    }
+                }
+            }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
 /**
- * Subtle proud offline readiness indicator highlighting RutaSV Offline's core advantage.
+ * Compact status chip highlighting 100% offline El Salvador map readiness.
  */
 @Composable
 fun RutaSvOfflineReadyPill(modifier: Modifier = Modifier) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(50),
+        color = Color(0xFF10B981).copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.35f)),
         modifier = modifier
     ) {
         Row(
@@ -170,96 +232,135 @@ fun RutaSvOfflineReadyPill(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
+                    .background(Color(0xFF10B981))
             )
             Text(
-                text = "Mapa listo sin datos • El Salvador",
+                text = "Offline listo • El Salvador",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
+                color = if (MaterialTheme.colorScheme.surface.red < 0.3f) {
+                    Color(0xFF6EE7B7)
+                } else {
+                    Color(0xFF047857)
+                }
             )
         }
     }
 }
 
 /**
- * Distinct 2x2 RutaSV quick-access dashboard replacing the horizontal Waze row.
+ * Non-Waze 2x2 Bento quick actions deck (no Casita/Chamba, no mascots).
  */
 @Composable
 fun RutaSvQuickDashboardGrid(
     savedPlaces: List<SavedPlaceEntity>,
-    onQuickHomeOrWork: (isWork: Boolean) -> Unit,
     onOpenSavedPlaces: () -> Unit,
     onOpenCrosshair: () -> Unit,
     onOpenSavedPlace: (SavedPlaceEntity) -> Unit,
+    onOpenContacts: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val extraSaved = savedPlaces.filterNot {
-        it.category.equals("Casa", ignoreCase = true) ||
-            it.name.equals("Casa", ignoreCase = true) ||
-            it.category.equals("Trabajo", ignoreCase = true) ||
-            it.name.equals("Trabajo", ignoreCase = true)
-    }
-
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            RutaSvDashboardTile(
-                label = "Casa",
-                subtitle = "Pa' la casita",
-                testTagName = "quick_home_button",
-                onClick = { onQuickHomeOrWork(false) },
-                modifier = Modifier.weight(1f)
-            ) { HouseCartoonIcon(size = 26.dp) }
-
-            RutaSvDashboardTile(
-                label = "Trabajo",
-                subtitle = "Pa' la chamba",
-                testTagName = "quick_work_button",
-                onClick = { onQuickHomeOrWork(true) },
-                modifier = Modifier.weight(1f)
-            ) { BriefcaseCartoonIcon(size = 26.dp) }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            RutaSvDashboardTile(
-                label = "Guardados",
-                subtitle = if (savedPlaces.isEmpty()) "Ver lista" else "${savedPlaces.size} lugares",
-                testTagName = "dashboard_saved_button",
-                onClick = onOpenSavedPlaces,
-                modifier = Modifier.weight(1f)
-            ) { BookmarkCartoonIcon(size = 24.dp) }
-
-            RutaSvDashboardTile(
-                label = "Fijar pin",
-                subtitle = "Elegir en mapa",
+            BentoActionCard(
+                label = "Fijar en mapa",
+                subtitle = "Elige punto exacto",
+                accentStart = Color(0xFF0EA5E9),
+                accentEnd = Color(0xFF0284C7),
                 testTagName = "dashboard_pin_button",
                 onClick = onOpenCrosshair,
                 modifier = Modifier.weight(1f)
-            ) { MapPinCartoonIcon(size = 24.dp) }
+            ) { MapPinCartoonIcon(size = 20.dp) }
+
+            BentoActionCard(
+                label = "Favoritos",
+                subtitle = if (savedPlaces.isEmpty()) "Sin lugares aún" else "${savedPlaces.size} guardados",
+                accentStart = Color(0xFFF59E0B),
+                accentEnd = Color(0xFFD97706),
+                testTagName = "dashboard_saved_button",
+                onClick = onOpenSavedPlaces,
+                modifier = Modifier.weight(1f)
+            ) { BookmarkCartoonIcon(size = 20.dp) }
         }
 
-        if (extraSaved.isNotEmpty()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            BentoActionCard(
+                label = "Contactos",
+                subtitle = "Buscar o llamar",
+                accentStart = Color(0xFFF43F5E),
+                accentEnd = Color(0xFFBE123C),
+                testTagName = "dashboard_contacts_button",
+                onClick = onOpenContacts,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = AppIcons.Explore,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            BentoActionCard(
+                label = "Calendario",
+                subtitle = "Próximos eventos",
+                accentStart = Color(0xFF8B5CF6),
+                accentEnd = Color(0xFF6D28D9),
+                testTagName = "dashboard_calendar_button",
+                onClick = onOpenCalendar,
+                modifier = Modifier.weight(1f)
+            ) { CalendarCartoonIcon(size = 20.dp) }
+        }
+
+        if (savedPlaces.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                extraSaved.forEach { place ->
-                    RutaSvQuickCard(
-                        label = place.name,
-                        testTagName = "quick_saved_${place.id}",
-                        onClick = { onOpenSavedPlace(place) }
+                savedPlaces.take(8).forEach { place ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .widthIn(min = 104.dp, max = 168.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onOpenSavedPlace(place) }
+                            .minimumInteractiveComponentSize()
+                            .testTag("quick_saved_${place.id}")
                     ) {
-                        BookmarkCartoonIcon(size = 22.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFF59E0B))
+                            )
+                            Text(
+                                text = place.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -268,44 +369,71 @@ fun RutaSvQuickDashboardGrid(
 }
 
 @Composable
-private fun RutaSvDashboardTile(
+private fun BentoActionCard(
     label: String,
     subtitle: String,
+    accentStart: Color,
+    accentEnd: Color,
     testTagName: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     iconContent: @Composable () -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.surface.red < 0.3f
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        shadowElevation = 1.dp,
+        shape = RoundedCornerShape(20.dp),
+        color = if (isDark) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (isDark) accentStart.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+        ),
+        shadowElevation = if (isDark) 0.dp else 2.dp,
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()
             .testTag(testTagName)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
+            VibrantIconBadge(
+                startColor = accentStart,
+                endColor = accentEnd,
+                size = 38.dp,
+                cornerRadius = 12.dp
             ) {
-                iconContent()
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = Color.White.copy(alpha = 0.90f),
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (testTagName == "dashboard_contacts_button") {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .background(
+                                        Brush.linearGradient(listOf(accentStart, accentEnd)),
+                                        RoundedCornerShape(9.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                iconContent()
+                            }
+                        } else {
+                            iconContent()
+                        }
+                    }
+                }
             }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -323,132 +451,80 @@ private fun RutaSvDashboardTile(
 }
 
 /**
- * Horizontal shortcut cards kept for backward compatibility.
- */
-@Composable
-fun RutaSvQuickPlaceCardsRow(
-    savedPlaces: List<SavedPlaceEntity>,
-    onQuickHomeOrWork: (isWork: Boolean) -> Unit,
-    onOpenSavedPlace: (SavedPlaceEntity) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val extraSaved = savedPlaces.filterNot {
-        it.category.equals("Casa", ignoreCase = true) ||
-            it.name.equals("Casa", ignoreCase = true) ||
-            it.category.equals("Trabajo", ignoreCase = true) ||
-            it.name.equals("Trabajo", ignoreCase = true)
-    }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        RutaSvQuickCard(
-            label = "Casa",
-            testTagName = "quick_home_button",
-            onClick = { onQuickHomeOrWork(false) }
-        ) {
-            HouseCartoonIcon(size = 26.dp)
-        }
-        RutaSvQuickCard(
-            label = "Trabajo",
-            testTagName = "quick_work_button",
-            onClick = { onQuickHomeOrWork(true) }
-        ) {
-            BriefcaseCartoonIcon(size = 26.dp)
-        }
-        extraSaved.forEach { place ->
-            RutaSvQuickCard(
-                label = place.name,
-                testTagName = "quick_saved_${place.id}",
-                onClick = { onOpenSavedPlace(place) }
-            ) {
-                BookmarkCartoonIcon(size = 24.dp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun RutaSvQuickCard(
-    label: String,
-    testTagName: String,
-    onClick: () -> Unit,
-    iconContent: @Composable () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-        shadowElevation = 2.dp,
-        modifier = Modifier
-            .widthIn(min = 112.dp, max = 164.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .minimumInteractiveComponentSize()
-            .testTag(testTagName)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                contentAlignment = Alignment.Center
-            ) {
-                iconContent()
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-/**
- * Adds the shared Waze-structured "Recientes" (route history destinations only, no counts)
- * and "Más opciones" (real offline actions with cute cartoon illustrations) sections.
+ * Clean non-Waze timeline cards for recent routes and quick paste action (no mascots, no Casita/Chamba).
  */
 fun LazyListScope.rutaSvSearchHomeSections(
     routeHistory: List<RouteHistoryEntity>,
-    homePlace: SavedPlaceEntity?,
-    workPlace: SavedPlaceEntity?,
     onOpenHistoryItem: (RouteHistoryEntity) -> Unit,
     onDeleteHistoryItem: (Int) -> Unit,
     onClearHistory: (() -> Unit)?,
-    onStartSelectHomeOrWork: (isWork: Boolean) -> Unit,
-    onOpenCrosshair: () -> Unit,
     onPasteLinkClick: () -> Unit,
-    onOpenSavedPlaces: () -> Unit,
-    onOpenContacts: () -> Unit,
-    onOpenCalendar: () -> Unit,
     keyPrefix: String,
     userNickname: String = ""
 ) {
+    item(key = "${keyPrefix}_paste_banner") {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onPasteLinkClick)
+                .minimumInteractiveComponentSize()
+                .testTag("${keyPrefix}_opt_paste")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VibrantIconBadge(
+                    startColor = Color(0xFF0099FF),
+                    endColor = Color(0xFF2563EB),
+                    size = 40.dp,
+                    cornerRadius = 12.dp
+                ) {
+                    Icon(
+                        imageVector = AppIcons.ContentPaste,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Pegar enlace o coordenadas",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Abre enlaces de Google Maps al instante sin internet",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+
     item(key = "${keyPrefix}_recents_header") {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp, bottom = 2.dp),
+                .padding(top = 4.dp, bottom = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Recientes",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "Rutas recientes",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
             )
             if (onClearHistory != null && routeHistory.isNotEmpty()) {
                 TextButton(
@@ -465,65 +541,103 @@ fun LazyListScope.rutaSvSearchHomeSections(
 
     if (routeHistory.isEmpty()) {
         item(key = "${keyPrefix}_recents_empty") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                RutaSvBuddyMascot(
-                    size = 40.dp,
-                    mood = BuddyMood.WAVING,
-                    interactive = false
-                )
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = if (userNickname.isNotBlank()) "¿A dónde vamos, $userNickname?" else "¿A dónde vamos hoy?",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Tus rutas recientes aparecerán aquí",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VibrantIconBadge(
+                        startColor = Color(0xFF0EA5E9),
+                        endColor = Color(0xFF1D4ED8),
+                        size = 42.dp,
+                        cornerRadius = 13.dp
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Explore,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = if (userNickname.isNotBlank()) "¿Listo para salir, $userNickname?" else "Tu historial está vacío",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Cada ruta que calcules aparecerá aquí como tarjeta rápida.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
         }
     } else {
         itemsIndexed(
             items = routeHistory,
             key = { _, item -> "${keyPrefix}_rh_${item.id}" }
         ) { _, item ->
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onOpenHistoryItem(item) }
+                    .minimumInteractiveComponentSize()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onOpenHistoryItem(item) }
-                        .minimumInteractiveComponentSize()
-                        .padding(start = 2.dp, end = 0.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = AppIcons.History,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        text = item.destinationLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    VibrantIconBadge(
+                        startColor = Color(0xFF38BDF8),
+                        endColor = Color(0xFF2563EB),
+                        size = 36.dp,
+                        cornerRadius = 11.dp
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Directions,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.destinationLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val km = String.format(java.util.Locale.US, "%.1f km", item.distanceMeters / 1000.0)
+                        val modeLabel = when (item.profileName.uppercase()) {
+                            "MOTO" -> "Moto"
+                            "FOOT" -> "A pie"
+                            else -> "Carro"
+                        }
+                        Text(
+                            text = "$modeLabel • $km",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     IconButton(
                         onClick = { onDeleteHistoryItem(item.id) },
                         modifier = Modifier.minimumInteractiveComponentSize()
@@ -536,164 +650,7 @@ fun LazyListScope.rutaSvSearchHomeSections(
                         )
                     }
                 }
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 40.dp),
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                )
             }
-        }
-    }
-
-    item(key = "${keyPrefix}_more_options_header") {
-        Spacer(Modifier.height(14.dp))
-        Text(
-            text = "Más opciones",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 4.dp)
-        )
-    }
-
-    if (workPlace == null) {
-        item(key = "${keyPrefix}_opt_set_work") {
-            RutaSvMoreOptionRow(
-                title = "Trabajo",
-                subtitle = "Establecer una vez e ir",
-                testTagName = "${keyPrefix}_opt_work",
-                onClick = { onStartSelectHomeOrWork(true) }
-            ) {
-                BriefcaseCartoonIcon(size = 28.dp)
-            }
-        }
-    }
-
-    if (homePlace == null) {
-        item(key = "${keyPrefix}_opt_set_home") {
-            RutaSvMoreOptionRow(
-                title = "Casa",
-                subtitle = "Establecer una vez e ir",
-                testTagName = "${keyPrefix}_opt_home",
-                onClick = { onStartSelectHomeOrWork(false) }
-            ) {
-                HouseCartoonIcon(size = 28.dp)
-            }
-        }
-    }
-
-    item(key = "${keyPrefix}_opt_contacts") {
-        RutaSvMoreOptionRow(
-            title = "Casa de un amigo o familiar",
-            subtitle = "Buscar contactos o llamar",
-            testTagName = "${keyPrefix}_opt_contacts",
-            onClick = onOpenContacts
-        ) {
-            RutaSvBuddyMascot(
-                size = 30.dp,
-                mood = BuddyMood.HAPPY,
-                bodyColor = MaterialTheme.colorScheme.secondaryContainer,
-                interactive = false
-            )
-        }
-    }
-
-    item(key = "${keyPrefix}_opt_calendar") {
-        RutaSvMoreOptionRow(
-            title = "Conectar calendario",
-            subtitle = "Llega a tiempo a tus eventos",
-            testTagName = "${keyPrefix}_opt_calendar",
-            onClick = onOpenCalendar
-        ) {
-            CalendarCartoonIcon(size = 28.dp)
-        }
-    }
-
-    item(key = "${keyPrefix}_opt_crosshair") {
-        RutaSvMoreOptionRow(
-            title = "Fijar punto en el mapa",
-            subtitle = "Elegir ubicación exacta",
-            testTagName = "${keyPrefix}_opt_crosshair",
-            onClick = onOpenCrosshair
-        ) {
-            MapPinCartoonIcon(size = 28.dp)
-        }
-    }
-
-    item(key = "${keyPrefix}_opt_paste") {
-        RutaSvMoreOptionRow(
-            title = "Pegar enlace o coordenadas",
-            subtitle = "Desde el portapapeles",
-            testTagName = "${keyPrefix}_opt_paste",
-            onClick = onPasteLinkClick
-        ) {
-            ClipboardCartoonIcon(size = 28.dp)
-        }
-    }
-
-    item(key = "${keyPrefix}_opt_saved") {
-        RutaSvMoreOptionRow(
-            title = "Lugares guardados",
-            subtitle = "Ver y administrar favoritos",
-            showDivider = false,
-            testTagName = "${keyPrefix}_opt_saved",
-            onClick = onOpenSavedPlaces
-        ) {
-            BookmarkCartoonIcon(size = 28.dp)
-        }
-    }
-}
-
-@Composable
-private fun RutaSvMoreOptionRow(
-    title: String,
-    subtitle: String,
-    showDivider: Boolean = true,
-    testTagName: String,
-    onClick: () -> Unit,
-    leadingIllustration: @Composable () -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onClick)
-                .minimumInteractiveComponentSize()
-                .padding(horizontal = 2.dp, vertical = 11.dp)
-                .testTag(testTagName),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier.size(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                leadingIllustration()
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        if (showDivider) {
-            HorizontalDivider(
-                modifier = Modifier.padding(start = 46.dp),
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-            )
         }
     }
 }
