@@ -151,37 +151,81 @@ fun LocationInputSheet(
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 20.dp)
             ) {
+                // Classic header row: "¿Adónde vas?" + offline count subtitle + X close button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "¿Adónde vas?",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val offlineSubtitle = if (indexedPlacesCount > 0) {
+                            "100% offline • $indexedPlacesCount plazas, locales y calles"
+                        } else {
+                            "100% offline • El Salvador"
+                        }
+                        Text(
+                            text = offlineSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("close_search_sheet_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Cerrar búsqueda",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Rounded outlined search field matching the screenshot
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp)
                         )
                         Spacer(Modifier.width(12.dp))
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(vertical = 10.dp),
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (query.isEmpty()) {
                                 Text(
-                                    text = "¿Para dónde vamos?",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
+                                    text = "Buscar plaza, tienda, colonia, calle o link Maps…",
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -189,7 +233,7 @@ fun LocationInputSheet(
                                 value = query,
                                 onValueChange = onQueryChanged,
                                 singleLine = true,
-                                textStyle = MaterialTheme.typography.titleMedium.copy(
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
                                     color = MaterialTheme.colorScheme.onSurface
                                 ),
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -209,26 +253,6 @@ fun LocationInputSheet(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    val text = clipboard.getText()?.text
-                                    if (!text.isNullOrBlank()) {
-                                        onQueryChanged(text)
-                                    } else {
-                                        onPasteLinkClick()
-                                    }
-                                },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("paste_clipboard_button")
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.ContentPaste,
-                                    contentDescription = "Pegar enlace o coordenadas",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
                         }
                     }
                 }
@@ -242,43 +266,25 @@ fun LocationInputSheet(
                     )
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
-                if (query.trim().isEmpty()) {
-                    RutaSvOfflineReadyPill()
-                    Spacer(Modifier.height(10.dp))
-                    RutaSvQuickDashboardGrid(
-                        savedPlaces = savedPlaces,
-                        onOpenSavedPlaces = {
-                            onDismiss()
-                            onOpenSavedPlaces()
-                        },
-                        onOpenCrosshair = {
-                            onDismiss()
-                            onOpenCrosshair()
-                        },
-                        onOpenSavedPlace = onOpenSavedPlace,
-                        onOpenContacts = {
-                            onDismiss()
-                            onOpenContacts()
-                        },
-                        onOpenCalendar = {
-                            onDismiss()
-                            onOpenCalendar()
+                ClassicMenuActionPillsRow(
+                    onPasteLinkClick = {
+                        val text = clipboard.getText()?.text
+                        if (!text.isNullOrBlank()) {
+                            onQueryChanged(text)
+                        } else {
+                            onPasteLinkClick()
                         }
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    RutaSvCategoryTilesRow(
-                        onOpenSavedPlaces = {
-                            onDismiss()
-                            onOpenSavedPlaces()
-                        },
-                        onSearchCategory = { categoryQuery ->
-                            onQueryChanged(categoryQuery)
-                        }
-                    )
-                    Spacer(Modifier.height(12.dp))
-                }
+                    },
+                    onOriginClick = {
+                        onUseGpsOrigin()
+                        onDismiss()
+                    },
+                    originLabel = "Inicio: Mi GPS"
+                )
+
+                Spacer(Modifier.height(12.dp))
 
             // Instant Coordinate Recognition Card with local naming
             when (val currentResult = parseResult) {
@@ -432,21 +438,38 @@ fun LocationInputSheet(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (query.trim().isEmpty()) {
-                    rutaSvSearchHomeSections(
+                    rutaSvClassicMenuSections(
+                        savedPlaces = savedPlaces,
+                        searchedLocations = searchedLocations,
                         routeHistory = routeHistory,
+                        includeGazetteerHighlights = true,
+                        onOpenSavedPlace = onOpenSavedPlace,
+                        onOpenSearchedLocation = { item ->
+                            onSelectSearchedDestination(
+                                item.latitude,
+                                item.longitude,
+                                item.name,
+                                item.category,
+                                item.subtitle,
+                                item.searchQuery
+                            )
+                        },
+                        onDeleteSearchedLocation = onDeleteSearchedLocation,
                         onOpenHistoryItem = onOpenHistoryItem,
                         onDeleteHistoryItem = onDeleteHistoryItem,
                         onClearHistory = onClearHistory,
-                        onPasteLinkClick = {
-                            val text = clipboard.getText()?.text
-                            if (!text.isNullOrBlank()) {
-                                onQueryChanged(text)
-                            } else {
-                                onPasteLinkClick()
-                            }
+                        onSelectGazetteerPlace = { lat, lon, name, type, dept ->
+                            onSelectSearchedDestination(lat, lon, name, type, dept, name)
                         },
-                        keyPrefix = "sheet",
-                        userNickname = userNickname
+                        onOpenCalendar = {
+                            onDismiss()
+                            onOpenCalendar()
+                        },
+                        onOpenContacts = {
+                            onDismiss()
+                            onOpenContacts()
+                        },
+                        keyPrefix = "sheet"
                     )
                 } else {
                     if (filteredSaved.isNotEmpty()) {

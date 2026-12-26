@@ -82,22 +82,22 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
-            icon = AppIcons.Directions,
-            circleColor = Color(0xFF0F766E),
-            title = "Pasos a desnivel y puentes más claros",
-            description = "La ruta ahora se ve punteada cuando vas por abajo y sólida con borde elevado cuando vas por arriba, con aviso breve en pantalla y voz."
-        ),
-        ReleaseFeatureItem(
-            icon = AppIcons.GpsFixed,
-            circleColor = Color(0xFF0284C7),
-            title = "Flecha más precisa en cruces",
-            description = "Al pasar por calles encimadas o desniveles, el mapa prioriza la dirección en la que manejas para evitar saltos a la vía equivocada."
-        ),
-        ReleaseFeatureItem(
             icon = AppIcons.Explore,
             circleColor = Color(0xFF0099FF),
-            title = "Menú flotante limpio y logo RutaSV",
-            description = "Barra de búsqueda separada sin fondo blanco, tarjetas Bento renovadas, tu flecha clásica en el mapa y el logo oficial en el menú lateral."
+            title = "Menú clásico de destinos",
+            description = "Regresó el menú claro con Tus lugares guardados, Búsquedas, Historial de rutas (con duración), puntos de El Salvador y los botones Pegar ubic. e Inicio: Mi GPS."
+        ),
+        ReleaseFeatureItem(
+            icon = Icons.Default.DateRange,
+            circleColor = Color(0xFF7C3AED),
+            title = "Calendario y Contactos abajo",
+            description = "Acceso rápido y ordenado a tu Calendario y Contactos al final del menú, manteniendo la barra flotante y la barra inferior separada."
+        ),
+        ReleaseFeatureItem(
+            icon = AppIcons.Directions,
+            circleColor = Color(0xFF0F766E),
+            title = "Pasos a desnivel y flecha precisa",
+            description = "La ruta sigue distinguiendo tramos por abajo (punteado) y por arriba (elevado), con flecha más firme en cruces y el logo oficial de RutaSV."
         )
     )
 

@@ -144,15 +144,13 @@ import com.example.ui.components.NicknameEditorDialog
 import com.example.ui.components.ParkCartoonIcon
 import com.example.ui.components.PlayfulMenuIcon
 import com.example.ui.components.ReleaseNotesDialog
-import com.example.ui.components.RutaSvCategoryTilesRow
+import com.example.ui.components.ClassicMenuActionPillsRow
 import com.example.ui.components.RutaSvDockTab
 import com.example.ui.components.RutaSvFloatingDock
-import com.example.ui.components.RutaSvOfflineReadyPill
-import com.example.ui.components.RutaSvQuickDashboardGrid
 import com.example.ui.components.SavePlaceDialog
 import com.example.ui.components.SparkleStarCartoonIcon
 import com.example.ui.components.VibrantIconBadge
-import com.example.ui.components.rutaSvSearchHomeSections
+import com.example.ui.components.rutaSvClassicMenuSections
 import com.example.ui.theme.AppIcons
 import com.example.update.AppUpdateUiState
 import com.example.update.GitHubAppUpdater
@@ -961,6 +959,7 @@ fun MapScreen(
                         Box(modifier = Modifier.fillMaxWidth()) {
                             WazeSearchBottomSheet(
                                 savedPlaces = savedPlaces,
+                                searchedLocations = searchedLocations,
                                 routeHistory = routeHistory,
                                 maxDrawerHeightDp = maxSearchSheetHeight,
                                 onExpandedChanged = { isHistorySheetExpanded = it },
@@ -974,7 +973,19 @@ fun MapScreen(
                                     }
                                 },
                                 onOpenSavedPlace = onOpenSavedPlace,
+                                onOpenSearchedLocation = { item ->
+                                    onSelectSearchedDestination(
+                                        item.latitude,
+                                        item.longitude,
+                                        item.name,
+                                        item.category,
+                                        item.subtitle,
+                                        item.searchQuery
+                                    )
+                                },
+                                onDeleteSearchedLocation = onDeleteSearchedLocation,
                                 onOpenCrosshair = onToggleCrosshairMode,
+                                onUseGpsOrigin = onUseGpsOrigin,
                                 onOpenSavedPlaces = onOpenSavedPlaces,
                                 onSearchCategory = { categoryQuery ->
                                     onSearchQueryChanged(categoryQuery)
@@ -2240,13 +2251,17 @@ private fun WazeRouteOptionsBottomSheet(
 @Composable
 private fun WazeSearchBottomSheet(
     savedPlaces: List<SavedPlaceEntity>,
+    searchedLocations: List<SearchedLocationEntity>,
     routeHistory: List<RouteHistoryEntity>,
     maxDrawerHeightDp: androidx.compose.ui.unit.Dp,
     onExpandedChanged: (Boolean) -> Unit,
     onOpenSearch: () -> Unit,
     onPasteLinkClick: () -> Unit,
     onOpenSavedPlace: (SavedPlaceEntity) -> Unit,
+    onOpenSearchedLocation: (SearchedLocationEntity) -> Unit,
+    onDeleteSearchedLocation: (Int) -> Unit,
     onOpenCrosshair: () -> Unit,
+    onUseGpsOrigin: () -> Unit,
     onOpenSavedPlaces: () -> Unit,
     onSearchCategory: (String) -> Unit,
     onOpenContacts: () -> Unit,
@@ -2445,7 +2460,7 @@ private fun WazeSearchBottomSheet(
                 }
             }
 
-            // Expanded non-Waze Bento destination deck
+            // Expanded classic menu: compact quick-action chips + full route list right below the search bar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2466,53 +2481,22 @@ private fun WazeSearchBottomSheet(
                             }
                         }
                     }
-                    .padding(top = 14.dp)
+                    .padding(top = 12.dp)
                     .testTag("waze_pullup_history_panel")
             ) {
-                RutaSvOfflineReadyPill(
-                    modifier = Modifier.align(Alignment.Start)
+                ClassicMenuActionPillsRow(
+                    onPasteLinkClick = {
+                        settleSheet(false)
+                        onPasteLinkClick()
+                    },
+                    onOriginClick = {
+                        settleSheet(false)
+                        onUseGpsOrigin()
+                    },
+                    originLabel = "Inicio: Mi GPS"
                 )
 
-                Spacer(Modifier.height(12.dp))
-
-                RutaSvCategoryTilesRow(
-                    onOpenSavedPlaces = {
-                        settleSheet(false)
-                        onOpenSavedPlaces()
-                    },
-                    onSearchCategory = { categoryQuery ->
-                        settleSheet(false)
-                        onSearchCategory(categoryQuery)
-                    }
-                )
-
-                Spacer(Modifier.height(14.dp))
-
-                RutaSvQuickDashboardGrid(
-                    savedPlaces = savedPlaces,
-                    onOpenSavedPlaces = {
-                        settleSheet(false)
-                        onOpenSavedPlaces()
-                    },
-                    onOpenCrosshair = {
-                        settleSheet(false)
-                        onOpenCrosshair()
-                    },
-                    onOpenSavedPlace = { place ->
-                        settleSheet(false)
-                        onOpenSavedPlace(place)
-                    },
-                    onOpenContacts = {
-                        settleSheet(false)
-                        onOpenContacts()
-                    },
-                    onOpenCalendar = {
-                        settleSheet(false)
-                        onOpenCalendar()
-                    }
-                )
-
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
 
                 LazyColumn(
                     modifier = Modifier
@@ -2520,20 +2504,36 @@ private fun WazeSearchBottomSheet(
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    rutaSvSearchHomeSections(
+                    rutaSvClassicMenuSections(
+                        savedPlaces = savedPlaces,
+                        searchedLocations = searchedLocations,
                         routeHistory = routeHistory,
+                        includeGazetteerHighlights = false,
+                        onOpenSavedPlace = { place ->
+                            settleSheet(false)
+                            onOpenSavedPlace(place)
+                        },
+                        onOpenSearchedLocation = { item ->
+                            settleSheet(false)
+                            onOpenSearchedLocation(item)
+                        },
+                        onDeleteSearchedLocation = onDeleteSearchedLocation,
                         onOpenHistoryItem = { item ->
                             settleSheet(false)
                             onOpenHistoryItem(item)
                         },
                         onDeleteHistoryItem = onDeleteHistoryItem,
                         onClearHistory = onClearHistory,
-                        onPasteLinkClick = {
+                        onSelectGazetteerPlace = null,
+                        onOpenCalendar = {
                             settleSheet(false)
-                            onPasteLinkClick()
+                            onOpenCalendar()
                         },
-                        keyPrefix = "pullup",
-                        userNickname = userNickname
+                        onOpenContacts = {
+                            settleSheet(false)
+                            onOpenContacts()
+                        },
+                        keyPrefix = "pullup"
                     )
                 }
             }
