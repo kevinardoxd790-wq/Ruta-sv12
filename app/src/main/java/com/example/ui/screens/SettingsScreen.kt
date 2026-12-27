@@ -226,8 +226,8 @@ fun SettingsScreen(
                                 .background(
                                     Brush.linearGradient(
                                         colors = listOf(
-                                            Color(0xFF0284C7),
-                                            Color(0xFF1D4ED8)
+                                            Color(0xFF38BDF8),
+                                            Color(0xFF0284C7)
                                         )
                                     )
                                 )
@@ -384,8 +384,8 @@ fun SettingsScreen(
                             title = "Voz",
                             subtitle = if (uiState.isVoiceEnabled) "Activa" else "Silenciada",
                             checked = uiState.isVoiceEnabled,
-                            startColor = Color(0xFF10B981),
-                            endColor = Color(0xFF059669),
+                            startColor = Color(0xFF38BDF8),
+                            endColor = Color(0xFF0284C7),
                             icon = {
                                 Icon(
                                     imageVector = if (uiState.isVoiceEnabled) AppIcons.VolumeUp else AppIcons.VolumeOff,
@@ -402,8 +402,8 @@ fun SettingsScreen(
                             title = "Mapa",
                             subtitle = if (uiState.isNightMode) "Noche" else "Día",
                             checked = uiState.isNightMode,
-                            startColor = if (uiState.isNightMode) Color(0xFF6366F1) else Color(0xFFF59E0B),
-                            endColor = if (uiState.isNightMode) Color(0xFF4338CA) else Color(0xFFD97706),
+                            startColor = if (uiState.isNightMode) Color(0xFF0284C7) else Color(0xFF7DD3FC),
+                            endColor = if (uiState.isNightMode) Color(0xFF0369A1) else Color(0xFF0EA5E9),
                             icon = {
                                 Icon(
                                     imageVector = if (uiState.isNightMode) AppIcons.DarkMode else AppIcons.LightMode,
@@ -432,8 +432,8 @@ fun SettingsScreen(
                             SettingsBadgeRow(
                                 title = "Favoritos",
                                 subtitle = if (savedPlaces.isEmpty()) "Sin lugares guardados aún" else "${savedPlaces.size} lugares guardados",
-                                startColor = Color(0xFFF59E0B),
-                                endColor = Color(0xFFD97706),
+                                startColor = Color(0xFF38BDF8),
+                                endColor = Color(0xFF0EA5E9),
                                 icon = {
                                     Icon(AppIcons.Bookmark, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                                 },
@@ -447,8 +447,8 @@ fun SettingsScreen(
                             SettingsBadgeRow(
                                 title = "Cargar respaldo local",
                                 subtitle = "Restaura tus lugares y rutas guardadas",
-                                startColor = Color(0xFF8B5CF6),
-                                endColor = Color(0xFF6D28D9),
+                                startColor = Color(0xFF0EA5E9),
+                                endColor = Color(0xFF0284C7),
                                 icon = {
                                     Icon(AppIcons.ContentPaste, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                                 },
@@ -461,7 +461,7 @@ fun SettingsScreen(
                             SettingsBadgeRow(
                                 title = "¿Qué hace RutaSV Offline?",
                                 subtitle = "Guía rápida de funciones sin internet",
-                                startColor = Color(0xFF0EA5E9),
+                                startColor = Color(0xFF38BDF8),
                                 endColor = Color(0xFF0284C7),
                                 icon = {
                                     Icon(AppIcons.Explore, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
@@ -475,8 +475,8 @@ fun SettingsScreen(
                             SettingsBadgeRow(
                                 title = "Novedades (v${OfflineNavigationController.APP_RELEASE_VERSION})",
                                 subtitle = "Resumen de cambios recientes",
-                                startColor = Color(0xFFEC4899),
-                                endColor = Color(0xFFDB2777),
+                                startColor = Color(0xFF0284C7),
+                                endColor = Color(0xFF0369A1),
                                 icon = {
                                     Icon(AppIcons.Directions, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                                 },
@@ -501,8 +501,8 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 VibrantIconBadge(
-                                    startColor = Color(0xFF10B981),
-                                    endColor = Color(0xFF047857),
+                                    startColor = Color(0xFF38BDF8),
+                                    endColor = Color(0xFF0284C7),
                                     size = 38.dp,
                                     cornerRadius = 12.dp
                                 ) {

@@ -437,16 +437,27 @@ class OfflineNavigationController private constructor(context: Context) {
                     val cueKey = "level_${updatedState.routeResult.hashCode()}_${levelCue.spanKey}_${levelCue.level.name}"
                     if (cueKey != lastSpokenLevelCueKey && (!levelCue.isApproaching || levelCue.distanceMeters <= 110.0)) {
                         lastSpokenLevelCueKey = cueKey
+                        val roundedMeters = (kotlin.math.round(levelCue.distanceMeters / 10.0).toInt() * 10).coerceAtLeast(10)
+                        val sidePhrase = when (levelCue.turnDirection) {
+                            com.example.util.RouteLevelTurnDirection.LEFT -> " a la izquierda"
+                            com.example.util.RouteLevelTurnDirection.RIGHT -> " a la derecha"
+                            com.example.util.RouteLevelTurnDirection.STRAIGHT -> ""
+                        }
+                        val placePhrase = if (levelCue.placeName.isNotBlank()) {
+                            " de ${levelCue.placeName}"
+                        } else {
+                            ""
+                        }
                         val phrase = when (levelCue.level) {
-                            RouteRoadLevel.TUNNEL -> if (levelCue.isApproaching) {
-                                "Más adelante, sigue por abajo en el paso a desnivel."
-                            } else {
-                                "Sigue por abajo en el paso a desnivel."
-                            }
                             RouteRoadLevel.BRIDGE -> if (levelCue.isApproaching) {
-                                "Más adelante, sube por el paso a desnivel."
+                                "A $roundedMeters metros, dirígete por arriba$sidePhrase al paso a desnivel$placePhrase."
                             } else {
-                                "Continúa por arriba en el puente."
+                                "Dirígete por arriba$sidePhrase al paso a desnivel$placePhrase."
+                            }
+                            RouteRoadLevel.TUNNEL -> if (levelCue.isApproaching) {
+                                "A $roundedMeters metros, sigue por abajo$sidePhrase en el paso a desnivel$placePhrase."
+                            } else {
+                                "Sigue por abajo en el paso a desnivel$placePhrase."
                             }
                             RouteRoadLevel.NORMAL -> ""
                         }
@@ -2055,7 +2066,7 @@ class OfflineNavigationController private constructor(context: Context) {
         private const val KEY_USER_NICKNAME = "user_nickname"
         const val MAX_INTERMEDIATE_STOPS = 3
         private const val MAX_NICKNAME_LENGTH = 24
-        const val APP_RELEASE_VERSION = "1.23"
+        const val APP_RELEASE_VERSION = "1.24"
 
         internal fun sanitizeUserNickname(raw: String): String =
             raw.replace("\n", " ")

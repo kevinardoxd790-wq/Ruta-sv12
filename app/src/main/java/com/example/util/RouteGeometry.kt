@@ -35,11 +35,29 @@ data class LeveledRouteSegment(
     val points: List<LatLong>
 )
 
+enum class RouteLevelTurnDirection {
+    LEFT,
+    RIGHT,
+    STRAIGHT
+}
+
+data class OverpassArrowMarker(
+    val latitude: Double,
+    val longitude: Double,
+    val bearingDegrees: Float,
+    val turnDirection: RouteLevelTurnDirection = RouteLevelTurnDirection.STRAIGHT
+)
+
 data class RouteLevelCue(
     val level: RouteRoadLevel,
     val isApproaching: Boolean,
     val distanceMeters: Double,
-    val spanKey: Int
+    val spanKey: Int,
+    val turnDirection: RouteLevelTurnDirection = RouteLevelTurnDirection.STRAIGHT,
+    val placeName: String = "",
+    val entryLat: Double = 0.0,
+    val entryLon: Double = 0.0,
+    val entryBearingDegrees: Float = 0f
 )
 
 object RouteGeometry {
@@ -409,14 +427,21 @@ object RouteGeometry {
         // First check if currently inside a bridge/tunnel span
         for (idx in spans.indices) {
             val span = spans[idx]
-            val startDist = cumulativeDistances[span.fromPointIndex.coerceIn(0, maxIdx)]
-            val endDist = cumulativeDistances[span.toPointIndex.coerceIn(0, maxIdx)]
+            val fromIdx = span.fromPointIndex.coerceIn(0, maxIdx)
+            val toIdx = span.toPointIndex.coerceIn(fromIdx, maxIdx)
+            val startDist = cumulativeDistances[fromIdx]
+            val endDist = cumulativeDistances[toIdx]
             if (currentProgressMeters in startDist..endDist && (endDist - startDist) >= 8.0) {
-                return RouteLevelCue(
-                    level = span.level,
+                return buildRouteLevelCue(
+                    route = route,
+                    cumulativeDistances = cumulativeDistances,
+                    span = span,
+                    spanKey = idx,
+                    fromIdx = fromIdx,
+                    startDist = startDist,
+                    endDist = endDist,
                     isApproaching = false,
-                    distanceMeters = (endDist - currentProgressMeters).coerceAtLeast(0.0),
-                    spanKey = idx
+                    distanceMeters = (endDist - currentProgressMeters).coerceAtLeast(0.0)
                 )
             }
         }
@@ -424,22 +449,161 @@ object RouteGeometry {
         var bestUpcoming: RouteLevelCue? = null
         for (idx in spans.indices) {
             val span = spans[idx]
-            val startDist = cumulativeDistances[span.fromPointIndex.coerceIn(0, maxIdx)]
-            val endDist = cumulativeDistances[span.toPointIndex.coerceIn(0, maxIdx)]
+            val fromIdx = span.fromPointIndex.coerceIn(0, maxIdx)
+            val toIdx = span.toPointIndex.coerceIn(fromIdx, maxIdx)
+            val startDist = cumulativeDistances[fromIdx]
+            val endDist = cumulativeDistances[toIdx]
             if ((endDist - startDist) < 12.0) continue
             val ahead = startDist - currentProgressMeters
             if (ahead > 0.0 && ahead <= lookAheadMeters) {
                 if (bestUpcoming == null || ahead < bestUpcoming.distanceMeters) {
-                    bestUpcoming = RouteLevelCue(
-                        level = span.level,
+                    bestUpcoming = buildRouteLevelCue(
+                        route = route,
+                        cumulativeDistances = cumulativeDistances,
+                        span = span,
+                        spanKey = idx,
+                        fromIdx = fromIdx,
+                        startDist = startDist,
+                        endDist = endDist,
                         isApproaching = true,
-                        distanceMeters = ahead,
-                        spanKey = idx
+                        distanceMeters = ahead
                     )
                 }
             }
         }
         return bestUpcoming
+    }
+
+    /**
+     * Returns upcoming or currently active BRIDGE/overpass entry arrow markers ahead of
+     * [startDistanceMeters] so the map draws a clear directional arrow at each overpass ramp.
+     */
+    fun buildUpcomingOverpassArrows(
+        route: OfflineRouteResult,
+        cumulativeDistances: DoubleArray,
+        startDistanceMeters: Double
+    ): List<OverpassArrowMarker> {
+        val spans = route.levelSpans
+        val points = route.routePoints
+        if (spans.isEmpty() || points.size < 2 || cumulativeDistances.size != points.size) {
+            return emptyList()
+        }
+        val maxIdx = cumulativeDistances.lastIndex
+        val result = ArrayList<OverpassArrowMarker>()
+        for (span in spans) {
+            if (span.level != RouteRoadLevel.BRIDGE) continue
+            val fromIdx = span.fromPointIndex.coerceIn(0, maxIdx)
+            val toIdx = span.toPointIndex.coerceIn(fromIdx, maxIdx)
+            val startDist = cumulativeDistances[fromIdx]
+            val endDist = cumulativeDistances[toIdx]
+            if ((endDist - startDist) < 8.0 || endDist <= startDistanceMeters) continue
+
+            val entryPoint = points[fromIdx]
+            val (entryBearing, turnDirection) = computeSpanEntryBearingAndTurn(
+                points = points,
+                cumulativeDistances = cumulativeDistances,
+                startDist = startDist,
+                endDist = endDist
+            )
+            result.add(
+                OverpassArrowMarker(
+                    latitude = entryPoint.latitude,
+                    longitude = entryPoint.longitude,
+                    bearingDegrees = entryBearing,
+                    turnDirection = turnDirection
+                )
+            )
+        }
+        return result
+    }
+
+    private fun buildRouteLevelCue(
+        route: OfflineRouteResult,
+        cumulativeDistances: DoubleArray,
+        span: RouteLevelSpan,
+        spanKey: Int,
+        fromIdx: Int,
+        startDist: Double,
+        endDist: Double,
+        isApproaching: Boolean,
+        distanceMeters: Double
+    ): RouteLevelCue {
+        val entryPoint = route.routePoints[fromIdx]
+        val (entryBearing, turnDirection) = computeSpanEntryBearingAndTurn(
+            points = route.routePoints,
+            cumulativeDistances = cumulativeDistances,
+            startDist = startDist,
+            endDist = endDist
+        )
+        val placeName = resolveNearestLevelPlaceName(
+            route = route,
+            entryLat = entryPoint.latitude,
+            entryLon = entryPoint.longitude
+        )
+        return RouteLevelCue(
+            level = span.level,
+            isApproaching = isApproaching,
+            distanceMeters = distanceMeters,
+            spanKey = spanKey,
+            turnDirection = turnDirection,
+            placeName = placeName,
+            entryLat = entryPoint.latitude,
+            entryLon = entryPoint.longitude,
+            entryBearingDegrees = entryBearing
+        )
+    }
+
+    private fun computeSpanEntryBearingAndTurn(
+        points: List<LatLong>,
+        cumulativeDistances: DoubleArray,
+        startDist: Double,
+        endDist: Double
+    ): Pair<Float, RouteLevelTurnDirection> {
+        val lookAhead = (endDist - startDist).coerceIn(4.0, 25.0)
+        val entrySample = samplePointAtDistance(
+            points = points,
+            cumulativeDistances = cumulativeDistances,
+            distanceMeters = startDist,
+            lookAheadMetersForBearing = lookAhead
+        )
+        val entryBearing = entrySample.bearingDegrees
+        val turnDirection = if (startDist >= 6.0) {
+            val backDist = (startDist - 25.0).coerceAtLeast(0.0)
+            val incomingSample = samplePointAtDistance(
+                points = points,
+                cumulativeDistances = cumulativeDistances,
+                distanceMeters = backDist,
+                lookAheadMetersForBearing = (startDist - backDist).coerceAtLeast(4.0)
+            )
+            val signedDelta = shortestSignedAngleDeltaDegrees(incomingSample.bearingDegrees, entryBearing)
+            when {
+                signedDelta < -18f -> RouteLevelTurnDirection.LEFT
+                signedDelta > 18f -> RouteLevelTurnDirection.RIGHT
+                else -> RouteLevelTurnDirection.STRAIGHT
+            }
+        } else {
+            RouteLevelTurnDirection.STRAIGHT
+        }
+        return entryBearing to turnDirection
+    }
+
+    private fun resolveNearestLevelPlaceName(
+        route: OfflineRouteResult,
+        entryLat: Double,
+        entryLon: Double
+    ): String {
+        var bestName = ""
+        var bestDist = 220.0
+        for (step in route.steps) {
+            val rawName = step.streetName.trim().trimEnd(',', '.', ';')
+            if (rawName.isBlank()) continue
+            val d = OfflineLocationTracker.haversineMeters(entryLat, entryLon, step.lat, step.lon)
+            if (d < bestDist) {
+                bestDist = d
+                bestName = rawName
+            }
+        }
+        return bestName
     }
 
     internal fun computeHeadingMismatchPenaltyMeters(headingDeg: Float, segmentBearingDeg: Float): Double {
@@ -525,11 +689,14 @@ object RouteGeometry {
         return ((theta + 360.0) % 360.0).toFloat()
     }
 
-    fun shortestAngleDiffDegrees(a: Float, b: Float): Float {
-        var diff = ((a - b + 540f) % 360f) - 180f
+    fun shortestSignedAngleDeltaDegrees(fromDeg: Float, toDeg: Float): Float {
+        var diff = ((toDeg - fromDeg + 540f) % 360f) - 180f
         if (diff < -180f) diff += 360f
-        return abs(diff)
+        return diff
     }
+
+    fun shortestAngleDiffDegrees(a: Float, b: Float): Float =
+        abs(shortestSignedAngleDeltaDegrees(b, a))
 
     fun projectPointMeters(
         lat: Double,

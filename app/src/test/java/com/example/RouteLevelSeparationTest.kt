@@ -134,4 +134,53 @@ class RouteLevelSeparationTest {
         // Past tunnel
         assertNull(RouteGeometry.evaluateRouteLevelCue(route, cum, cum[2] + 10.0, lookAheadMeters = 130.0))
     }
+
+    @Test
+    fun overpassCueDetectsLeftTurnPlaceNameAndEntryArrow() {
+        // Approach heading East (90°), then turn North (0° = LEFT) onto a bridge/overpass
+        val points = listOf(
+            LatLong(13.70000, -89.22120),
+            LatLong(13.70000, -89.22020), // ~108 m eastbound approach
+            LatLong(13.70090, -89.22020), // ~100 m northbound BRIDGE (left turn)
+            LatLong(13.70180, -89.22020)  // ~100 m normal exit
+        )
+        val cum = RouteGeometry.computeCumulativeDistances(points)
+        val step = com.example.map.RouteStep(
+            index = 0,
+            sign = -2,
+            instructionText = "Gira a la izquierda",
+            streetName = "Bulevar Los Próceres",
+            distanceMeters = 100.0,
+            timeMillis = 15_000L,
+            lat = 13.70002,
+            lon = -89.22020
+        )
+        val route = OfflineRouteResult(
+            profile = RouteProfile.CAR,
+            origin = points.first(),
+            destination = points.last(),
+            routePoints = points,
+            offRoadTailPoints = emptyList(),
+            offRoadTailMeters = 0.0,
+            totalDistanceMeters = cum.last(),
+            totalTimeMillis = 60_000L,
+            steps = listOf(step),
+            levelSpans = listOf(RouteLevelSpan(fromPointIndex = 1, toPointIndex = 2, level = RouteRoadLevel.BRIDGE))
+        )
+
+        val cue = RouteGeometry.evaluateRouteLevelCue(route, cum, cum[1] - 70.0, lookAheadMeters = 130.0)
+        assertNotNull(cue)
+        assertEquals(RouteRoadLevel.BRIDGE, cue!!.level)
+        assertTrue(cue.isApproaching)
+        assertEquals(com.example.util.RouteLevelTurnDirection.LEFT, cue.turnDirection)
+        assertEquals("Bulevar Los Próceres", cue.placeName)
+
+        val arrowsBefore = RouteGeometry.buildUpcomingOverpassArrows(route, cum, startDistanceMeters = 10.0)
+        assertEquals(1, arrowsBefore.size)
+        assertEquals(com.example.util.RouteLevelTurnDirection.LEFT, arrowsBefore.first().turnDirection)
+        assertTrue("Bridge heading north should be near 0°/360°", arrowsBefore.first().bearingDegrees < 10f || arrowsBefore.first().bearingDegrees > 350f)
+
+        val arrowsAfter = RouteGeometry.buildUpcomingOverpassArrows(route, cum, startDistanceMeters = cum[2] + 5.0)
+        assertTrue("Past overpass arrow should disappear after exiting bridge", arrowsAfter.isEmpty())
+    }
 }

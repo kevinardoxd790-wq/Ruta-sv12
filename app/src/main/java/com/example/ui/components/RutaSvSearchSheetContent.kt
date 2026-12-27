@@ -460,8 +460,8 @@ fun LazyListScope.rutaSvClassicMenuSections(
             title = "Calendario",
             subtitle = "Ver próximos eventos y lugares",
             leadingIcon = Icons.Default.DateRange,
-            iconTint = Color(0xFF7C3AED),
-            iconContainerColor = Color(0xFF7C3AED).copy(alpha = 0.14f),
+            iconTint = Color(0xFF0284C7),
+            iconContainerColor = Color(0xFFE0F2FE),
             onClick = onOpenCalendar,
             testTagName = "${keyPrefix}_calendar_button"
         )
@@ -471,8 +471,8 @@ fun LazyListScope.rutaSvClassicMenuSections(
             title = "Contactos",
             subtitle = "Buscar direcciones de tus contactos",
             leadingIcon = Icons.Default.Person,
-            iconTint = Color(0xFFE11D48),
-            iconContainerColor = Color(0xFFE11D48).copy(alpha = 0.14f),
+            iconTint = Color(0xFF0EA5E9),
+            iconContainerColor = Color(0xFFE0F2FE),
             onClick = onOpenContacts,
             testTagName = "${keyPrefix}_contacts_button"
         )

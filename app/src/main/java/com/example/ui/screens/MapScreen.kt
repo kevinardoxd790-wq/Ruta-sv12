@@ -760,18 +760,24 @@ fun MapScreen(
                                 } else {
                                     ""
                                 }
+                                val sideText = when (levelCue.turnDirection) {
+                                    com.example.util.RouteLevelTurnDirection.LEFT -> " a la izquierda"
+                                    com.example.util.RouteLevelTurnDirection.RIGHT -> " a la derecha"
+                                    com.example.util.RouteLevelTurnDirection.STRAIGHT -> ""
+                                }
+                                val placeSuffix = if (levelCue.placeName.isNotBlank()) " • ${levelCue.placeName}" else ""
                                 val pillText = if (isUnderpass) {
-                                    "${distLabel}Por abajo (desnivel)"
+                                    "${distLabel}Por abajo$sideText$placeSuffix"
                                 } else {
-                                    "${distLabel}Por arriba (puente)"
+                                    "${distLabel}Por arriba$sideText$placeSuffix"
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(50),
-                                    color = if (isUnderpass) Color(0xFF0F766E) else Color(0xFF3730A3),
+                                    color = if (isUnderpass) Color(0xFF0369A1) else Color(0xFF0284C7),
                                     shadowElevation = 6.dp,
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                    border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.55f)),
                                     modifier = Modifier
-                                        .padding(bottom = 4.dp)
+                                        .padding(bottom = 4.dp, start = 16.dp, end = 16.dp)
                                         .testTag("road_level_cue_pill")
                                 ) {
                                     Row(
@@ -790,7 +796,8 @@ fun MapScreen(
                                             color = Color.White,
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -2393,8 +2400,8 @@ private fun WazeSearchBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         VibrantIconBadge(
-                            startColor = Color(0xFF0EA5E9),
-                            endColor = Color(0xFF2563EB),
+                            startColor = Color(0xFF38BDF8),
+                            endColor = Color(0xFF0284C7),
                             size = 40.dp,
                             cornerRadius = 20.dp
                         ) {
@@ -2443,8 +2450,8 @@ private fun WazeSearchBottomSheet(
                                 .testTag("quick_paste_button")
                         ) {
                             VibrantIconBadge(
-                                startColor = Color(0xFF6366F1),
-                                endColor = Color(0xFF4F46E5),
+                                startColor = Color(0xFF0EA5E9),
+                                endColor = Color(0xFF0369A1),
                                 size = 34.dp,
                                 cornerRadius = 17.dp
                             ) {
@@ -3262,8 +3269,8 @@ private fun ArrivalShareBanner(
                         modifier = Modifier.weight(1f)
                     ) {
                         VibrantIconBadge(
-                            startColor = Color(0xFF10B981),
-                            endColor = Color(0xFF059669),
+                            startColor = Color(0xFF38BDF8),
+                            endColor = Color(0xFF0284C7),
                             size = 44.dp,
                             cornerRadius = 14.dp
                         ) {
@@ -3375,8 +3382,8 @@ private fun PreparingOfflineOverlay(stepLabel: String, progress: Float) {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 VibrantIconBadge(
-                    startColor = Color(0xFF0EA5E9),
-                    endColor = Color(0xFF2563EB),
+                    startColor = Color(0xFF38BDF8),
+                    endColor = Color(0xFF0284C7),
                     size = 64.dp,
                     cornerRadius = 20.dp
                 ) {

@@ -463,9 +463,17 @@ fun MapsforgeMapView(
                     startDistanceMeters = 0.0
                 )
                 holder.leveledRouteLayer.updateSegments(fullSegments)
+                holder.leveledRouteLayer.updateOverpassArrows(
+                    RouteGeometry.buildUpcomingOverpassArrows(
+                        route = routeResult,
+                        cumulativeDistances = cumulativeDistances,
+                        startDistanceMeters = 0.0
+                    )
+                )
             }
         } else {
             holder.leveledRouteLayer.updateSegments(emptyList())
+            holder.leveledRouteLayer.updateOverpassArrows(emptyList())
         }
 
         animState.forceRenderDirty = true
@@ -726,6 +734,13 @@ fun MapsforgeMapView(
                                 startDistanceMeters = trimDistance
                             )
                             holder.leveledRouteLayer.updateSegments(leveledSegments)
+                            holder.leveledRouteLayer.updateOverpassArrows(
+                                RouteGeometry.buildUpcomingOverpassArrows(
+                                    route = route,
+                                    cumulativeDistances = cumDist,
+                                    startDistanceMeters = trimDistance
+                                )
+                            )
                         } else if (route != null && route.routePoints.size >= 2) {
                             val fullSegments = RouteGeometry.buildRemainingLeveledSegments(
                                 points = route.routePoints,
@@ -734,6 +749,13 @@ fun MapsforgeMapView(
                                 startDistanceMeters = 0.0
                             )
                             holder.leveledRouteLayer.updateSegments(fullSegments)
+                            holder.leveledRouteLayer.updateOverpassArrows(
+                                RouteGeometry.buildUpcomingOverpassArrows(
+                                    route = route,
+                                    cumulativeDistances = cumDist,
+                                    startDistanceMeters = 0.0
+                                )
+                            )
                         }
 
                         if (isActiveDriveFollow) {
@@ -1252,11 +1274,13 @@ private class MapOverlayHolder(
  * 3) BRIDGE / overpass ("por arriba"): wider elevated shadow/rail casing drawn on top of everything.
  */
 private class LeveledRouteLayer(
-    density: Float,
+    private val density: Float,
     initialNightMode: Boolean
 ) : Layer() {
     @Volatile
     private var segments: List<LeveledRouteSegment> = emptyList()
+    @Volatile
+    private var overpassArrows: List<com.example.util.OverpassArrowMarker> = emptyList()
 
     private val tunnelOutlinePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
         strokeWidth = (9.5f * density).coerceAtLeast(18f)
@@ -1296,6 +1320,29 @@ private class LeveledRouteLayer(
         setStrokeCap(Cap.ROUND)
         setStrokeJoin(Join.ROUND)
     }
+    private val overpassBadgeShadowPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        color = 0x45000000
+        setStyle(Style.FILL)
+    }
+    private val overpassBadgeFillPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        color = 0xFF0284C7.toInt()
+        setStyle(Style.FILL)
+    }
+    private val overpassBadgeRingPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        color = 0xFFFFFFFF.toInt()
+        strokeWidth = (2.2f * density).coerceAtLeast(3.5f)
+        setStyle(Style.STROKE)
+    }
+    private val overpassArrowPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        color = 0xFFFFFFFF.toInt()
+        setStyle(Style.FILL)
+    }
+    private val overpassArrowStemPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        color = 0xFFFFFFFF.toInt()
+        strokeWidth = (3.0f * density).coerceAtLeast(4.5f)
+        setStyle(Style.STROKE)
+        setStrokeCap(Cap.ROUND)
+    }
 
     init {
         updatePalette(initialNightMode)
@@ -1309,6 +1356,7 @@ private class LeveledRouteLayer(
             normalRoutePaint.color = 0xFF38BDF8.toInt()
             bridgeOutlinePaint.color = 0xFF020617.toInt()
             bridgeRoutePaint.color = 0xFF7DD3FC.toInt()
+            overpassBadgeFillPaint.color = 0xFF0EA5E9.toInt()
         } else {
             tunnelOutlinePaint.color = 0x7A3B0764.toInt()
             tunnelRoutePaint.color = 0xA68B5CF6.toInt()
@@ -1316,11 +1364,16 @@ private class LeveledRouteLayer(
             normalRoutePaint.color = 0xFF7C2AE8.toInt()
             bridgeOutlinePaint.color = 0xFF1E1B4B.toInt()
             bridgeRoutePaint.color = 0xFF7C2AE8.toInt()
+            overpassBadgeFillPaint.color = 0xFF0284C7.toInt()
         }
     }
 
     fun updateSegments(newSegments: List<LeveledRouteSegment>) {
         segments = newSegments
+    }
+
+    fun updateOverpassArrows(newArrows: List<com.example.util.OverpassArrowMarker>) {
+        overpassArrows = newArrows
     }
 
     override fun draw(
@@ -1338,6 +1391,47 @@ private class LeveledRouteLayer(
         drawLevelPass(current, RouteRoadLevel.TUNNEL, tunnelOutlinePaint, tunnelRoutePaint, canvas, topLeftPoint, mapSize)
         drawLevelPass(current, RouteRoadLevel.NORMAL, normalOutlinePaint, normalRoutePaint, canvas, topLeftPoint, mapSize)
         drawLevelPass(current, RouteRoadLevel.BRIDGE, bridgeOutlinePaint, bridgeRoutePaint, canvas, topLeftPoint, mapSize)
+
+        if (zoomLevel >= 14) {
+            drawOverpassArrowBadges(overpassArrows, canvas, topLeftPoint, mapSize)
+        }
+    }
+
+    private fun drawOverpassArrowBadges(
+        arrows: List<com.example.util.OverpassArrowMarker>,
+        canvas: org.mapsforge.core.graphics.Canvas,
+        topLeftPoint: Point,
+        mapSize: Long
+    ) {
+        if (arrows.isEmpty()) return
+        val radius = (13.5f * density).coerceAtLeast(20f)
+        val shadowOffset = (2.0f * density).coerceAtLeast(2.5f)
+        for (marker in arrows) {
+            val cx = (MercatorProjection.longitudeToPixelX(marker.longitude, mapSize) - topLeftPoint.x).toInt()
+            val cy = (MercatorProjection.latitudeToPixelY(marker.latitude, mapSize) - topLeftPoint.y).toInt()
+            canvas.drawCircle(cx, (cy + shadowOffset).toInt(), radius.toInt(), overpassBadgeShadowPaint)
+            canvas.drawCircle(cx, cy, radius.toInt(), overpassBadgeFillPaint)
+            canvas.drawCircle(cx, cy, radius.toInt(), overpassBadgeRingPaint)
+
+            // Rotate directional arrow in map coordinates (0° = North = -Y, 90° = East = +X)
+            val rad = Math.toRadians(marker.bearingDegrees.toDouble())
+            val cosR = kotlin.math.cos(rad).toFloat()
+            val sinR = kotlin.math.sin(rad).toFloat()
+            fun rotX(lx: Float, ly: Float): Float = cx + lx * cosR - ly * sinR
+            fun rotY(lx: Float, ly: Float): Float = cy + lx * sinR + ly * cosR
+
+            val stemPath = AndroidGraphicFactory.INSTANCE.createPath()
+            stemPath.moveTo(rotX(0f, radius * 0.50f), rotY(0f, radius * 0.50f))
+            stemPath.lineTo(rotX(0f, -radius * 0.22f), rotY(0f, -radius * 0.22f))
+            canvas.drawPath(stemPath, overpassArrowStemPaint)
+
+            val headPath = AndroidGraphicFactory.INSTANCE.createPath()
+            headPath.moveTo(rotX(0f, -radius * 0.62f), rotY(0f, -radius * 0.62f))
+            headPath.lineTo(rotX(radius * 0.44f, -radius * 0.04f), rotY(radius * 0.44f, -radius * 0.04f))
+            headPath.lineTo(rotX(-radius * 0.44f, -radius * 0.04f), rotY(-radius * 0.44f, -radius * 0.04f))
+            headPath.close()
+            canvas.drawPath(headPath, overpassArrowPaint)
+        }
     }
 
     private fun drawLevelPass(

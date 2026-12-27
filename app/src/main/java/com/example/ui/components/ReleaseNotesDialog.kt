@@ -71,33 +71,33 @@ fun ReleaseNotesDialog(
     onDismiss: () -> Unit
 ) {
     val surfaceBg = if (isNightMode) Color(0xFF061326) else Color(0xFFFFFFFF)
-    val cardBg = if (isNightMode) Color(0xFF0D2038).copy(alpha = 0.94f) else Color(0xFFF6F7FA)
-    val cardBorder = if (isNightMode) Color(0xFF1E3F66) else Color(0xFFE5E9F0)
-    val titleColor = if (isNightMode) Color(0xFFF8FAFC) else Color(0xFF141B2D)
-    val subtitleColor = if (isNightMode) Color(0xFFCBD5E1) else Color(0xFF56637A)
-    val brandBlue = if (isNightMode) Color(0xFF38BDF8) else Color(0xFF0099FF)
-    val dividerTint = if (isNightMode) Color(0xFF1E4E78) else Color(0xFF94A3B8).copy(alpha = 0.45f)
-    val ctaContainer = if (isNightMode) Color(0xFF38BDF8) else Color(0xFF0099FF)
+    val cardBg = if (isNightMode) Color(0xFF0D2038).copy(alpha = 0.94f) else Color(0xFFF4FAFF)
+    val cardBorder = if (isNightMode) Color(0xFF1E3F66) else Color(0xFFBAE6FD)
+    val titleColor = if (isNightMode) Color(0xFFF8FAFC) else Color(0xFF0F2537)
+    val subtitleColor = if (isNightMode) Color(0xFFCBD5E1) else Color(0xFF476278)
+    val brandBlue = if (isNightMode) Color(0xFF38BDF8) else Color(0xFF0EA5E9)
+    val dividerTint = if (isNightMode) Color(0xFF1E4E78) else Color(0xFF7DD3FC).copy(alpha = 0.55f)
+    val ctaContainer = if (isNightMode) Color(0xFF38BDF8) else Color(0xFF0EA5E9)
     val ctaContent = if (isNightMode) Color(0xFF05182B) else Color.White
 
     val items = listOf(
         ReleaseFeatureItem(
             icon = AppIcons.Explore,
-            circleColor = Color(0xFF0099FF),
-            title = "Menú clásico de destinos",
-            description = "Regresó el menú claro con Tus lugares guardados, Búsquedas, Historial de rutas (con duración), puntos de El Salvador y los botones Pegar ubic. e Inicio: Mi GPS."
-        ),
-        ReleaseFeatureItem(
-            icon = Icons.Default.DateRange,
-            circleColor = Color(0xFF7C3AED),
-            title = "Calendario y Contactos abajo",
-            description = "Acceso rápido y ordenado a tu Calendario y Contactos al final del menú, manteniendo la barra flotante y la barra inferior separada."
+            circleColor = Color(0xFF0EA5E9),
+            title = "Menús en celeste y blanco",
+            description = "Todos los menús, botones y la barra flotante ahora lucen celeste y blanco limpios, manteniendo el mapa tal como estaba."
         ),
         ReleaseFeatureItem(
             icon = AppIcons.Directions,
-            circleColor = Color(0xFF0F766E),
-            title = "Pasos a desnivel y flecha precisa",
-            description = "La ruta sigue distinguiendo tramos por abajo (punteado) y por arriba (elevado), con flecha más firme en cruces y el logo oficial de RutaSV."
+            circleColor = Color(0xFF0284C7),
+            title = "Flecha y voz en pasos a desnivel",
+            description = "Cuando la ruta sube por un paso a desnivel, verás una flecha celeste en la entrada y escucharás la indicación con distancia, lado y lugar."
+        ),
+        ReleaseFeatureItem(
+            icon = Icons.Default.DateRange,
+            circleColor = Color(0xFF38BDF8),
+            title = "Menú clásico con agenda abajo",
+            description = "Tus lugares guardados, búsquedas, historial de rutas y acceso a Calendario y Contactos siempre a mano."
         )
     )
 
@@ -186,7 +186,7 @@ fun ReleaseNotesDialog(
                                 lineTo(0f, h)
                                 close()
                             }
-                            drawPath(bottomLeftNavy, Color(0xFF0B3C5D).copy(alpha = 0.88f))
+                            drawPath(bottomLeftNavy, Color(0xFF0284C7).copy(alpha = 0.85f))
                             val bottomRightBlue = Path().apply {
                                 moveTo(w * 0.62f, h)
                                 cubicTo(
@@ -197,7 +197,7 @@ fun ReleaseNotesDialog(
                                 lineTo(w, h)
                                 close()
                             }
-                            drawPath(bottomRightBlue, Color(0xFF0099FF).copy(alpha = 0.68f))
+                            drawPath(bottomRightBlue, Color(0xFF38BDF8).copy(alpha = 0.72f))
                         }
                     }
             ) {
