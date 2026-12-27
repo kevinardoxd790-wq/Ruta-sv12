@@ -254,4 +254,48 @@ class WazeThemeAndVoiceTest {
         assertEquals(2, backend.spokenTexts.size)
         assertEquals("Desvío listo, recalculando ruta.", backend.spokenTexts[1])
     }
+
+    @Test
+    fun voiceNavigatorAnnouncesEnteringNewStreetWhenNextTurnIsOver65mAway() {
+        val backend = FakeSpeechBackend()
+        val navigator = OfflineVoiceNavigator(backend) { 1_000L }
+        val route = OfflineRouteResult(
+            profile = RouteProfile.CAR,
+            origin = LatLong(13.69, -89.22),
+            destination = LatLong(13.70, -89.21),
+            routePoints = emptyList(),
+            offRoadTailPoints = emptyList(),
+            offRoadTailMeters = 0.0,
+            totalDistanceMeters = 700.0,
+            totalTimeMillis = 60_000L,
+            steps = listOf(
+                RouteStep(0, Instruction.CONTINUE_ON_STREET, "Continúa", "17 Av. Norte", 250.0, 20_000L, 13.69, -89.22),
+                RouteStep(1, Instruction.TURN_RIGHT, "Gira a la derecha", "17 Av. Sur", 220.0, 20_000L, 13.695, -89.22),
+                RouteStep(2, Instruction.TURN_SLIGHT_RIGHT, "Desvíate", "CA-1", 230.0, 20_000L, 13.695, -89.21)
+            )
+        )
+
+        // User turns onto 17 Av. Sur with 220 m until the highway deviation
+        navigator.onNavigationProgress(
+            route = route,
+            activeStepIndex = 1,
+            distanceToTurnMeters = 220.0,
+            isNavigating = true,
+            isVoiceEnabled = true
+        )
+        assertEquals(1, backend.spokenTexts.size)
+        assertTrue(backend.spokenTexts[0].startsWith("Ahora en 17 Av. Sur."))
+        assertTrue(backend.spokenTexts[0].contains("desvíate levemente a la derecha hacia CA-1."))
+
+        // Same street shouldn't repeat after speech finishes
+        backend.finishCurrentUtterance()
+        navigator.onNavigationProgress(
+            route = route,
+            activeStepIndex = 1,
+            distanceToTurnMeters = 200.0,
+            isNavigating = true,
+            isVoiceEnabled = true
+        )
+        assertEquals(1, backend.spokenTexts.size)
+    }
 }

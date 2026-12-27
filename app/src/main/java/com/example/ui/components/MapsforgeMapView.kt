@@ -470,10 +470,23 @@ fun MapsforgeMapView(
                         startDistanceMeters = 0.0
                     )
                 )
+                holder.leveledRouteLayer.updateManeuverArrow(
+                    if (isNavigating) {
+                        RouteGeometry.buildUpcomingManeuverBendArrow(
+                            route = routeResult,
+                            cumulativeDistances = cumulativeDistances,
+                            activeStepIndex = activeStepIndex,
+                            startDistanceMeters = 0.0
+                        )
+                    } else {
+                        null
+                    }
+                )
             }
         } else {
             holder.leveledRouteLayer.updateSegments(emptyList())
             holder.leveledRouteLayer.updateOverpassArrows(emptyList())
+            holder.leveledRouteLayer.updateManeuverArrow(null)
         }
 
         animState.forceRenderDirty = true
@@ -741,6 +754,18 @@ fun MapsforgeMapView(
                                     startDistanceMeters = trimDistance
                                 )
                             )
+                            holder.leveledRouteLayer.updateManeuverArrow(
+                                if (latestNavigating) {
+                                    RouteGeometry.buildUpcomingManeuverBendArrow(
+                                        route = route,
+                                        cumulativeDistances = cumDist,
+                                        activeStepIndex = latestActiveStepIndex,
+                                        startDistanceMeters = trimDistance
+                                    )
+                                } else {
+                                    null
+                                }
+                            )
                         } else if (route != null && route.routePoints.size >= 2) {
                             val fullSegments = RouteGeometry.buildRemainingLeveledSegments(
                                 points = route.routePoints,
@@ -755,6 +780,18 @@ fun MapsforgeMapView(
                                     cumulativeDistances = cumDist,
                                     startDistanceMeters = 0.0
                                 )
+                            )
+                            holder.leveledRouteLayer.updateManeuverArrow(
+                                if (latestNavigating) {
+                                    RouteGeometry.buildUpcomingManeuverBendArrow(
+                                        route = route,
+                                        cumulativeDistances = cumDist,
+                                        activeStepIndex = latestActiveStepIndex,
+                                        startDistanceMeters = 0.0
+                                    )
+                                } else {
+                                    null
+                                }
                             )
                         }
 
@@ -1281,6 +1318,8 @@ private class LeveledRouteLayer(
     private var segments: List<LeveledRouteSegment> = emptyList()
     @Volatile
     private var overpassArrows: List<com.example.util.OverpassArrowMarker> = emptyList()
+    @Volatile
+    private var maneuverArrow: com.example.util.RouteManeuverArrow? = null
 
     private val tunnelOutlinePaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
         strokeWidth = (9.5f * density).coerceAtLeast(18f)
@@ -1343,6 +1382,37 @@ private class LeveledRouteLayer(
         setStyle(Style.STROKE)
         setStrokeCap(Cap.ROUND)
     }
+    private val maneuverShadowShaftPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        color = 0x3A000000
+        strokeWidth = (8.4f * density).coerceAtLeast(13.5f)
+        setStyle(Style.STROKE)
+        setStrokeCap(Cap.BUTT)
+        setStrokeJoin(Join.ROUND)
+    }
+    private val maneuverOutlineShaftPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        color = 0xFF0F172A.toInt()
+        strokeWidth = (8.0f * density).coerceAtLeast(13.0f)
+        setStyle(Style.STROKE)
+        setStrokeCap(Cap.BUTT)
+        setStrokeJoin(Join.ROUND)
+    }
+    private val maneuverCoreShaftPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        color = 0xFFFFFFFF.toInt()
+        strokeWidth = (5.0f * density).coerceAtLeast(8.0f)
+        setStyle(Style.STROKE)
+        setStrokeCap(Cap.BUTT)
+        setStrokeJoin(Join.ROUND)
+    }
+    private val maneuverOutlineHeadPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        color = 0xFF0F172A.toInt()
+        strokeWidth = (3.2f * density).coerceAtLeast(5.0f)
+        setStyle(Style.STROKE)
+        setStrokeJoin(Join.ROUND)
+    }
+    private val maneuverCoreHeadPaint = AndroidGraphicFactory.INSTANCE.createPaint().apply {
+        color = 0xFFFFFFFF.toInt()
+        setStyle(Style.FILL)
+    }
 
     init {
         updatePalette(initialNightMode)
@@ -1357,6 +1427,8 @@ private class LeveledRouteLayer(
             bridgeOutlinePaint.color = 0xFF020617.toInt()
             bridgeRoutePaint.color = 0xFF7DD3FC.toInt()
             overpassBadgeFillPaint.color = 0xFF0EA5E9.toInt()
+            maneuverOutlineShaftPaint.color = 0xFF082F49.toInt()
+            maneuverOutlineHeadPaint.color = 0xFF082F49.toInt()
         } else {
             tunnelOutlinePaint.color = 0x7A3B0764.toInt()
             tunnelRoutePaint.color = 0xA68B5CF6.toInt()
@@ -1365,6 +1437,8 @@ private class LeveledRouteLayer(
             bridgeOutlinePaint.color = 0xFF1E1B4B.toInt()
             bridgeRoutePaint.color = 0xFF7C2AE8.toInt()
             overpassBadgeFillPaint.color = 0xFF0284C7.toInt()
+            maneuverOutlineShaftPaint.color = 0xFF0F172A.toInt()
+            maneuverOutlineHeadPaint.color = 0xFF0F172A.toInt()
         }
     }
 
@@ -1374,6 +1448,10 @@ private class LeveledRouteLayer(
 
     fun updateOverpassArrows(newArrows: List<com.example.util.OverpassArrowMarker>) {
         overpassArrows = newArrows
+    }
+
+    fun updateManeuverArrow(newArrow: com.example.util.RouteManeuverArrow?) {
+        maneuverArrow = newArrow
     }
 
     override fun draw(
@@ -1395,6 +1473,113 @@ private class LeveledRouteLayer(
         if (zoomLevel >= 14) {
             drawOverpassArrowBadges(overpassArrows, canvas, topLeftPoint, mapSize)
         }
+        val activeBend = maneuverArrow
+        if (zoomLevel >= 13 && activeBend != null && activeBend.points.size >= 2) {
+            drawManeuverBendArrow(activeBend, canvas, topLeftPoint, mapSize)
+        }
+    }
+
+    private fun drawManeuverBendArrow(
+        arrow: com.example.util.RouteManeuverArrow,
+        canvas: org.mapsforge.core.graphics.Canvas,
+        topLeftPoint: Point,
+        mapSize: Long
+    ) {
+        val pts = arrow.points
+        val n = pts.size
+        val xs = FloatArray(n)
+        val ys = FloatArray(n)
+        var totalPx = 0f
+        for (i in 0 until n) {
+            xs[i] = (MercatorProjection.longitudeToPixelX(pts[i].longitude, mapSize) - topLeftPoint.x).toFloat()
+            ys[i] = (MercatorProjection.latitudeToPixelY(pts[i].latitude, mapSize) - topLeftPoint.y).toFloat()
+            if (i > 0) {
+                val dx = xs[i] - xs[i - 1]
+                val dy = ys[i] - ys[i - 1]
+                totalPx += kotlin.math.sqrt(dx * dx + dy * dy)
+            }
+        }
+        if (totalPx < 18f * density) return
+
+        val headLen = (13.5f * density).coerceIn(18f, (totalPx * 0.42f).coerceAtLeast(18f))
+        val headHalfW = headLen * 0.64f
+        val trimBackPx = headLen * 0.68f
+
+        // Compute outgoing unit vector at tip using the last meaningful segment
+        val tipX = xs[n - 1]
+        val tipY = ys[n - 1]
+        var refIdx = n - 2
+        var dirDx = tipX - xs[refIdx]
+        var dirDy = tipY - ys[refIdx]
+        var dirLen = kotlin.math.sqrt(dirDx * dirDx + dirDy * dirDy)
+        while (refIdx > 0 && dirLen < 6f * density) {
+            refIdx--
+            dirDx = tipX - xs[refIdx]
+            dirDy = tipY - ys[refIdx]
+            dirLen = kotlin.math.sqrt(dirDx * dirDx + dirDy * dirDy)
+        }
+        if (dirLen < 1f) return
+        val ux = dirDx / dirLen
+        val uy = dirDy / dirLen
+        val px = -uy
+        val py = ux
+
+        // Build shaft path trimmed before arrowhead base so no round cap pokes past the triangle
+        var rem = trimBackPx
+        var stopIdx = n - 1
+        var stopX = tipX
+        var stopY = tipY
+        for (i in n - 1 downTo 1) {
+            val sx = xs[i] - xs[i - 1]
+            val sy = ys[i] - ys[i - 1]
+            val segLen = kotlin.math.sqrt(sx * sx + sy * sy)
+            if (segLen >= rem && segLen > 1e-3f) {
+                val frac = rem / segLen
+                stopX = xs[i] - sx * frac
+                stopY = ys[i] - sy * frac
+                stopIdx = i
+                break
+            } else {
+                rem -= segLen
+                stopIdx = i - 1
+                stopX = xs[i - 1]
+                stopY = ys[i - 1]
+            }
+        }
+
+        val shaftPath = AndroidGraphicFactory.INSTANCE.createPath()
+        shaftPath.moveTo(xs[0], ys[0])
+        for (i in 1 until stopIdx) {
+            shaftPath.lineTo(xs[i], ys[i])
+        }
+        if (stopIdx >= 1) {
+            shaftPath.lineTo(stopX, stopY)
+        }
+
+        val baseCenterX = tipX - ux * headLen
+        val baseCenterY = tipY - uy * headLen
+        val headPath = AndroidGraphicFactory.INSTANCE.createPath()
+        headPath.moveTo(tipX, tipY)
+        headPath.lineTo(baseCenterX + px * headHalfW, baseCenterY + py * headHalfW)
+        headPath.lineTo(baseCenterX - px * headHalfW, baseCenterY - py * headHalfW)
+        headPath.close()
+
+        // Slight drop shadow offset in canvas space for crisp elevation over the route line
+        val shadowDy = (1.6f * density).coerceAtLeast(2.0f)
+        val shadowShaft = AndroidGraphicFactory.INSTANCE.createPath()
+        shadowShaft.moveTo(xs[0], ys[0] + shadowDy)
+        for (i in 1 until stopIdx) {
+            shadowShaft.lineTo(xs[i], ys[i] + shadowDy)
+        }
+        if (stopIdx >= 1) {
+            shadowShaft.lineTo(stopX, stopY + shadowDy)
+        }
+
+        canvas.drawPath(shadowShaft, maneuverShadowShaftPaint)
+        canvas.drawPath(shaftPath, maneuverOutlineShaftPaint)
+        canvas.drawPath(headPath, maneuverOutlineHeadPaint)
+        canvas.drawPath(shaftPath, maneuverCoreShaftPaint)
+        canvas.drawPath(headPath, maneuverCoreHeadPaint)
     }
 
     private fun drawOverpassArrowBadges(

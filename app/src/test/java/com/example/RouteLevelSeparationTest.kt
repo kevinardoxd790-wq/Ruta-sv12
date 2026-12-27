@@ -183,4 +183,53 @@ class RouteLevelSeparationTest {
         val arrowsAfter = RouteGeometry.buildUpcomingOverpassArrows(route, cum, startDistanceMeters = cum[2] + 5.0)
         assertTrue("Past overpass arrow should disappear after exiting bridge", arrowsAfter.isEmpty())
     }
+
+    @Test
+    fun maneuverBendArrowHugsTurnCornerOnlyWhenWithinLookAhead() {
+        // Northbound straight road turning RIGHT (East) onto 17 Av. Sur
+        val points = listOf(
+            LatLong(13.69200, -89.22000),
+            LatLong(13.69800, -89.22000), // ~668 m north
+            LatLong(13.69800, -89.21900)  // ~108 m east (90° right turn)
+        )
+        val cum = RouteGeometry.computeCumulativeDistances(points)
+        val route = OfflineRouteResult(
+            profile = RouteProfile.CAR,
+            origin = points.first(),
+            destination = points.last(),
+            routePoints = points,
+            offRoadTailPoints = emptyList(),
+            offRoadTailMeters = 0.0,
+            totalDistanceMeters = cum.last(),
+            totalTimeMillis = 90_000L,
+            steps = listOf(
+                com.example.map.RouteStep(0, com.graphhopper.util.Instruction.CONTINUE_ON_STREET, "Continúa", "17 Av. Norte", 668.0, 60_000L, 13.69200, -89.22000),
+                com.example.map.RouteStep(1, com.graphhopper.util.Instruction.TURN_RIGHT, "Gira a la derecha", "17 Av. Sur", 108.0, 20_000L, 13.69800, -89.22000),
+                com.example.map.RouteStep(2, com.graphhopper.util.Instruction.FINISH, "Llega", "", 0.0, 0L, 13.69800, -89.21900)
+            )
+        )
+
+        // Too far away (> 650 m) -> no arrow clutter on map
+        assertNull(
+            RouteGeometry.buildUpcomingManeuverBendArrow(
+                route = route,
+                cumulativeDistances = cum,
+                activeStepIndex = 0,
+                startDistanceMeters = 0.0
+            )
+        )
+
+        // Approaching corner (~180 m before turn) -> arrow hugs exact corner vertex!
+        val approachingStart = cum[1] - 180.0
+        val arrow = RouteGeometry.buildUpcomingManeuverBendArrow(
+            route = route,
+            cumulativeDistances = cum,
+            activeStepIndex = 0,
+            startDistanceMeters = approachingStart
+        )
+        assertNotNull(arrow)
+        assertEquals("17 Av. Sur", arrow!!.streetName)
+        assertTrue("Arrow should bend through at least 3 points (incoming, corner, outgoing)", arrow.points.size >= 3)
+        assertTrue("Outgoing tip bearing should point East (~90°)", arrow.headTipBearingDegrees in 80f..100f)
+    }
 }

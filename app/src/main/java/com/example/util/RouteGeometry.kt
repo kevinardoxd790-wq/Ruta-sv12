@@ -4,6 +4,7 @@ import com.example.location.OfflineLocationTracker
 import com.example.map.OfflineRouteResult
 import com.example.map.RouteLevelSpan
 import com.example.map.RouteRoadLevel
+import com.graphhopper.util.Instruction
 import org.mapsforge.core.model.LatLong
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -46,6 +47,13 @@ data class OverpassArrowMarker(
     val longitude: Double,
     val bearingDegrees: Float,
     val turnDirection: RouteLevelTurnDirection = RouteLevelTurnDirection.STRAIGHT
+)
+
+data class RouteManeuverArrow(
+    val points: List<LatLong>,
+    val headTipBearingDegrees: Float,
+    val streetName: String = "",
+    val sign: Int = 0
 )
 
 data class RouteLevelCue(
@@ -513,6 +521,171 @@ object RouteGeometry {
                     turnDirection = turnDirection
                 )
             )
+        }
+        return result
+    }
+
+    /**
+     * Returns true when a GraphHopper maneuver sign represents an actual turn, exit,
+     * highway fork, roundabout transition, or U-turn where a driver must deviate.
+     */
+    fun isManeuverBendSign(sign: Int): Boolean = when (sign) {
+        Instruction.TURN_SLIGHT_LEFT,
+        Instruction.TURN_LEFT,
+        Instruction.TURN_SHARP_LEFT,
+        Instruction.TURN_SLIGHT_RIGHT,
+        Instruction.TURN_RIGHT,
+        Instruction.TURN_SHARP_RIGHT,
+        Instruction.KEEP_LEFT,
+        Instruction.KEEP_RIGHT,
+        Instruction.USE_ROUNDABOUT,
+        Instruction.LEAVE_ROUNDABOUT,
+        Instruction.U_TURN_LEFT,
+        Instruction.U_TURN_RIGHT,
+        Instruction.U_TURN_UNKNOWN -> true
+        else -> false
+    }
+
+    /**
+     * Builds ONE bend-following maneuver arrow sitting strictly over the next upcoming turn,
+     * crossing, or highway exit/fork (never scattered across the entire map).
+     *
+     * The returned points follow the actual polyline vertices from [tailBackMeters] before
+     * the maneuver through [headForwardMeters] past it so the arrow hugs the exact road bend.
+     */
+    fun buildUpcomingManeuverBendArrow(
+        route: OfflineRouteResult,
+        cumulativeDistances: DoubleArray,
+        activeStepIndex: Int,
+        startDistanceMeters: Double,
+        maxLookAheadMeters: Double = 650.0,
+        tailBackMeters: Double = 28.0,
+        headForwardMeters: Double = 32.0
+    ): RouteManeuverArrow? {
+        val points = route.routePoints
+        val steps = route.steps
+        if (points.size < 2 || steps.isEmpty() || cumulativeDistances.size != points.size) {
+            return null
+        }
+        val total = cumulativeDistances.last()
+        if (total < 15.0) return null
+
+        val firstCandidate = (activeStepIndex + 1).coerceAtLeast(1)
+        if (firstCandidate > steps.lastIndex) return null
+
+        for (stepIdx in firstCandidate..steps.lastIndex) {
+            val step = steps[stepIdx]
+            if (!isManeuverBendSign(step.sign)) continue
+
+            val stepDist = findClosestDistanceAlongRoute(
+                points = points,
+                cumulativeDistances = cumulativeDistances,
+                targetLat = step.lat,
+                targetLon = step.lon,
+                minDistanceMeters = (startDistanceMeters - 20.0).coerceAtLeast(0.0)
+            ) ?: continue
+
+            val ahead = stepDist - startDistanceMeters
+            if (ahead < -15.0) continue
+            if (ahead > maxLookAheadMeters) return null
+
+            val tailDist = (stepDist - tailBackMeters)
+                .coerceAtLeast(startDistanceMeters)
+                .coerceAtLeast(0.0)
+            val headDist = (stepDist + headForwardMeters)
+                .coerceAtMost(total)
+            if (headDist - tailDist < 12.0) return null
+
+            val arrowPoints = slicePolylineBetweenDistances(points, cumulativeDistances, tailDist, headDist)
+            if (arrowPoints.size < 2) return null
+
+            val tipSample = samplePointAtDistance(
+                points = points,
+                cumulativeDistances = cumulativeDistances,
+                distanceMeters = (headDist - 8.0).coerceAtLeast(tailDist),
+                lookAheadMetersForBearing = 10.0
+            )
+            return RouteManeuverArrow(
+                points = arrowPoints,
+                headTipBearingDegrees = tipSample.bearingDegrees,
+                streetName = step.streetName.trim(),
+                sign = step.sign
+            )
+        }
+        return null
+    }
+
+    private fun findClosestDistanceAlongRoute(
+        points: List<LatLong>,
+        cumulativeDistances: DoubleArray,
+        targetLat: Double,
+        targetLon: Double,
+        minDistanceMeters: Double
+    ): Double? {
+        val metersPerDegLat = 111_320.0
+        val metersPerDegLon = (111_320.0 * cos(Math.toRadians(targetLat))).coerceAtLeast(1000.0)
+        var bestDistSq = Double.MAX_VALUE
+        var bestAlong = -1.0
+        var fallbackDistSq = Double.MAX_VALUE
+        var fallbackAlong = -1.0
+
+        for (i in 0 until points.size - 1) {
+            val a = points[i]
+            val b = points[i + 1]
+            val ax = (a.longitude - targetLon) * metersPerDegLon
+            val ay = (a.latitude - targetLat) * metersPerDegLat
+            val bx = (b.longitude - targetLon) * metersPerDegLon
+            val by = (b.latitude - targetLat) * metersPerDegLat
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq > 1e-6) ((-ax * dx - ay * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
+            val px = ax + t * dx
+            val py = ay + t * dy
+            val distSq = px * px + py * py
+            val along = cumulativeDistances[i] + (cumulativeDistances[i + 1] - cumulativeDistances[i]) * t
+
+            if (distSq < fallbackDistSq) {
+                fallbackDistSq = distSq
+                fallbackAlong = along
+            }
+            if (along >= minDistanceMeters && distSq < bestDistSq) {
+                bestDistSq = distSq
+                bestAlong = along
+            }
+        }
+        return when {
+            bestAlong >= 0.0 && bestDistSq <= 40.0 * 40.0 -> bestAlong
+            fallbackAlong >= 0.0 && fallbackDistSq <= 40.0 * 40.0 -> fallbackAlong
+            else -> null
+        }
+    }
+
+    private fun slicePolylineBetweenDistances(
+        points: List<LatLong>,
+        cumulativeDistances: DoubleArray,
+        startDist: Double,
+        endDist: Double
+    ): List<LatLong> {
+        val result = ArrayList<LatLong>()
+        val startSample = samplePointAtDistance(points, cumulativeDistances, startDist, 0.0)
+        val endSample = samplePointAtDistance(points, cumulativeDistances, endDist, 0.0)
+        result.add(LatLong(startSample.latitude, startSample.longitude))
+
+        for (i in (startSample.segmentIndex + 1) until points.size) {
+            val d = cumulativeDistances[i]
+            if (d <= startDist + 0.6) continue
+            if (d >= endDist - 0.6) break
+            val pt = points[i]
+            val prev = result.last()
+            if (abs(pt.latitude - prev.latitude) > 1e-6 || abs(pt.longitude - prev.longitude) > 1e-6) {
+                result.add(pt)
+            }
+        }
+
+        val last = result.last()
+        if (abs(endSample.latitude - last.latitude) > 1e-6 || abs(endSample.longitude - last.longitude) > 1e-6) {
+            result.add(LatLong(endSample.latitude, endSample.longitude))
         }
         return result
     }

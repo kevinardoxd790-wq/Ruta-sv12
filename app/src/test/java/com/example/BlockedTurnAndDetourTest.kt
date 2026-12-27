@@ -630,14 +630,14 @@ class BlockedTurnAndDetourTest {
     }
 
     @Test
-    fun releaseNotesVersionIs124AndPersistsDismissal() {
+    fun releaseNotesVersionIs125AndPersistsDismissal() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.24", OfflineNavigationController.APP_RELEASE_VERSION)
-        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.24"))
-
-        OfflineNavigationController.markReleaseNotesSeen(app, "1.24")
-        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.24"))
+        assertEquals("1.25", OfflineNavigationController.APP_RELEASE_VERSION)
         assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.25"))
+
+        OfflineNavigationController.markReleaseNotesSeen(app, "1.25")
+        assertFalse(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.25"))
+        assertTrue(OfflineNavigationController.shouldShowReleaseNotesOnLaunch(app, "1.26"))
     }
 
     @Test
@@ -730,14 +730,14 @@ class BlockedTurnAndDetourTest {
     @Test
     fun gitHubUpdaterParsesReleasesAndComparesVersionsSilently() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals("1.24", GitHubAppUpdater.getInstalledVersionName(app))
+        assertEquals("1.25", GitHubAppUpdater.getInstalledVersionName(app))
 
         assertEquals("1.20", GitHubAppUpdater.normalizeVersionTag("v1.20"))
         assertEquals("2.1.0", GitHubAppUpdater.normalizeVersionTag(" V2.1.0 "))
 
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.20", "1.0.9"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.20", "1.19"))
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.24", "1.23"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer("1.25", "1.24"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("v1.20.1", "1.20"))
         assertTrue(GitHubAppUpdater.isRemoteVersionNewer("2.0.0", "1.20"))
         assertFalse(GitHubAppUpdater.isRemoteVersionNewer("1.20", "1.20"))
@@ -745,28 +745,28 @@ class BlockedTurnAndDetourTest {
 
         val validJson = """
             {
-              "tag_name": "v1.24",
+              "tag_name": "v1.25",
               "draft": false,
               "assets": [
                 {
                   "name": "checksums.txt",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.24/checksums.txt"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.25/checksums.txt"
                 },
                 {
                   "name": "RutaSV-Offline-release.apk",
-                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.24/RutaSV-Offline-release.apk"
+                  "browser_download_url": "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.25/RutaSV-Offline-release.apk"
                 }
               ]
             }
         """.trimIndent()
         val parsed = GitHubAppUpdater.parseLatestReleaseJson(validJson)
         assertNotNull(parsed)
-        assertEquals("1.24", parsed!!.remoteVersion)
+        assertEquals("1.25", parsed!!.remoteVersion)
         assertEquals(
-            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.24/RutaSV-Offline-release.apk",
+            "https://github.com/kevinardoxd790-wq/Ruta-sv12/releases/download/v1.25/RutaSV-Offline-release.apk",
             parsed.apkDownloadUrl
         )
-        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.23"))
+        assertTrue(GitHubAppUpdater.isRemoteVersionNewer(parsed.remoteVersion, "1.24"))
 
         // Untrusted non-GitHub or HTTP URL must be rejected
         val untrustedJson = """
@@ -822,12 +822,12 @@ class BlockedTurnAndDetourTest {
         assertTrue(GitHubAppUpdater.shouldRunAutoCheck(app, t0 + GitHubAppUpdater.AUTO_CHECK_INTERVAL_MS))
 
         // Pending APK download persists across Activity recreation and clears cleanly
-        val testApk = java.io.File(app.cacheDir, "RutaSV-Offline-1.24.apk")
+        val testApk = java.io.File(app.cacheDir, "RutaSV-Offline-1.25.apk")
         GitHubAppUpdater.savePendingDownload(app, 42L, testApk, parsed)
         val restored = GitHubAppUpdater.loadPendingDownload(app)
         assertNotNull(restored)
         assertEquals(42L, restored!!.downloadId)
-        assertEquals("1.24", restored.update.remoteVersion)
+        assertEquals("1.25", restored.update.remoteVersion)
         assertEquals(testApk.absolutePath, restored.apkFile.absolutePath)
         GitHubAppUpdater.clearPendingDownload(app)
         assertNull(GitHubAppUpdater.loadPendingDownload(app))

@@ -82,22 +82,22 @@ fun ReleaseNotesDialog(
 
     val items = listOf(
         ReleaseFeatureItem(
-            icon = AppIcons.Explore,
+            icon = AppIcons.Directions,
             circleColor = Color(0xFF0EA5E9),
-            title = "Menús en celeste y blanco",
-            description = "Todos los menús, botones y la barra flotante ahora lucen celeste y blanco limpios, manteniendo el mapa tal como estaba."
+            title = "Flecha blanca en cada giro y desvío",
+            description = "Ahora aparece una flecha blanca siguiendo el quiebre exacto de la calle solo en tu próximo cruce o salida de carretera."
         ),
         ReleaseFeatureItem(
-            icon = AppIcons.Directions,
+            icon = AppIcons.Explore,
             circleColor = Color(0xFF0284C7),
-            title = "Flecha y voz en pasos a desnivel",
-            description = "Cuando la ruta sube por un paso a desnivel, verás una flecha celeste en la entrada y escucharás la indicación con distancia, lado y lugar."
+            title = "Voz al entrar a calles y desniveles",
+            description = "La voz te confirma al entrar a cada calle nueva, anuncia desvíos leves en carretera y guía con distancia, lado y lugar en pasos a desnivel."
         ),
         ReleaseFeatureItem(
             icon = Icons.Default.DateRange,
             circleColor = Color(0xFF38BDF8),
-            title = "Menú clásico con agenda abajo",
-            description = "Tus lugares guardados, búsquedas, historial de rutas y acceso a Calendario y Contactos siempre a mano."
+            title = "Descarga de mapa corregida y menús celestes",
+            description = "Se corrigió la descarga inicial del mapa offline de El Salvador desde Mapsforge y se afinó el estilo celeste y blanco de los menús."
         )
     )
 

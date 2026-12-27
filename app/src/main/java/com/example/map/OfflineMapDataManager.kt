@@ -154,14 +154,14 @@ class OfflineMapDataManager(private val context: Context) {
                         if (!copiedAsset) {
                             if (tmpMap.exists()) tmpMap.delete()
                             downloadFileWithProgress(
-                                urlString = "https://raw.githubusercontent.com/mabeldandoval/rutasv/main/app/src/main/assets/el-salvador.map",
+                                urlString = "https://download.mapsforge.org/maps/v5/central-america/el-salvador.map",
                                 outputFile = tmpMap,
                                 validator = ::isValidMapsforgeFile,
                                 invalidMessage = "El archivo de mapa descargado está incompleto o dañado."
                             ) { pct ->
                                 onProgress(
                                     OfflineInitState.Preparing(
-                                        "Descargando mapa (${(pct * 100).toInt()}%)...",
+                                        "Descargando mapa de El Salvador (${(pct * 100).toInt()}%)...",
                                         0.10f + pct * 0.30f
                                     )
                                 )

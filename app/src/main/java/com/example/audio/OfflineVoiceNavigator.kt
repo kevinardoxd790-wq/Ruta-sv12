@@ -237,6 +237,7 @@ class OfflineVoiceNavigator internal constructor(
     private val lastAlertSpokenAtMs = HashMap<String, Long>()
     private var lastAnyAlertSpokenAtMs: Long = 0L
     private var pendingNewRouteAnnouncement: Boolean = false
+    private var lastAnnouncedEnteredStreet: String? = null
     private var latestSnapshot: NavProgressSnapshot? = null
 
     private var activeUtteranceId: String? = null
@@ -299,6 +300,7 @@ class OfflineVoiceNavigator internal constructor(
             if (lastRouteRef !== route) {
                 lastRouteRef = route
                 announcedByTargetStep.clear()
+                lastAnnouncedEnteredStreet = null
                 pendingNewRouteAnnouncement = true
             }
 
@@ -349,6 +351,7 @@ class OfflineVoiceNavigator internal constructor(
             lastAlertSpokenAtMs.clear()
             lastAnyAlertSpokenAtMs = 0L
             pendingNewRouteAnnouncement = false
+            lastAnnouncedEnteredStreet = null
             latestSnapshot = null
             activeUtteranceId = null
             activeUtteranceStartedAtMs = 0L
@@ -463,12 +466,41 @@ class OfflineVoiceNavigator internal constructor(
             return reserveUtteranceLocked(phrase)
         }
 
+        // 3b. Announce entering a new named street right after completing a turn/exit
+        // (only when next turn/arrival is > 65 m ahead so it never delays urgent turn cues).
+        val currentStreetName = currentStep.streetName.trim().takeIf { it.isNotBlank() }
+        val prevStreetName = if (clampedActive > 0) {
+            route.steps[clampedActive - 1].streetName.trim().takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val isNewStreetEntry = clampedActive > 0 &&
+            currentStreetName != null &&
+            !currentStreetName.equals(prevStreetName, ignoreCase = true) &&
+            !currentStreetName.equals(lastAnnouncedEnteredStreet, ignoreCase = true) &&
+            distance > ENTERED_STREET_MIN_DIST_TO_NEXT_METERS
+        if (isNewStreetEntry) {
+            lastAnnouncedEnteredStreet = currentStreetName
+            pendingNewRouteAnnouncement = false
+            val phrase = if (distance > START_CUE_MIN_METERS && targetStep.sign != Instruction.FINISH) {
+                spokenSet.add(VoiceThreshold.START_SEGMENT)
+                val rounded = roundMetersForSpeech(distance)
+                "Ahora en $currentStreetName. En $rounded, ${buildManeuverPhrase(targetStep, now = false)}"
+            } else {
+                "Ahora en $currentStreetName."
+            }
+            return reserveUtteranceLocked(phrase)
+        }
+
         // 4. Segment start / route start cue when > 180 m ahead
         if (distance > START_CUE_MIN_METERS && spokenSet.add(VoiceThreshold.START_SEGMENT)) {
             val wasNewRoute = pendingNewRouteAnnouncement
             pendingNewRouteAnnouncement = false
             val rounded = roundMetersForSpeech(distance)
-            val street = currentStep.streetName.takeIf { it.isNotBlank() }
+            val street = currentStreetName
+            if (street != null) {
+                lastAnnouncedEnteredStreet = street
+            }
             val phrase = if (wasNewRoute) {
                 buildNewRoutePhrase(currentStep, targetStep, rounded)
             } else if (street != null) {
@@ -525,10 +557,10 @@ class OfflineVoiceNavigator internal constructor(
         val street = step.streetName.takeIf { it.isNotBlank() }
         val onto = if (street != null) " hacia $street" else ""
         val verb = when (step.sign) {
-            Instruction.TURN_SLIGHT_LEFT -> "gira levemente a la izquierda$onto"
+            Instruction.TURN_SLIGHT_LEFT -> "desvíate levemente a la izquierda$onto"
             Instruction.TURN_LEFT -> "gira a la izquierda$onto"
             Instruction.TURN_SHARP_LEFT -> "gira cerrado a la izquierda$onto"
-            Instruction.TURN_SLIGHT_RIGHT -> "gira levemente a la derecha$onto"
+            Instruction.TURN_SLIGHT_RIGHT -> "desvíate levemente a la derecha$onto"
             Instruction.TURN_RIGHT -> "gira a la derecha$onto"
             Instruction.TURN_SHARP_RIGHT -> "gira cerrado a la derecha$onto"
             Instruction.KEEP_LEFT -> "mantente a la izquierda$onto"
@@ -553,6 +585,7 @@ class OfflineVoiceNavigator internal constructor(
         private const val AUTOMATIC_ALERT_COOLDOWN_MS = 18_000L
         private const val GLOBAL_ALERT_GAP_MS = 6_000L
         private const val IMMEDIATE_CUE_MAX_METERS = 45.0
+        private const val ENTERED_STREET_MIN_DIST_TO_NEXT_METERS = 65.0
         private const val NEAR_CUE_MIN_METERS = 75.0
         private const val NEAR_CUE_MAX_METERS = 160.0
         private const val FAR_CUE_MIN_METERS = 260.0
